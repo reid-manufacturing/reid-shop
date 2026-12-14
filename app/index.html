@@ -36,10 +36,19 @@
 
   <section id="mine" hidden>
     <div id="clockBar" class="clock card"></div>
+    <div class="card quick">
+      <div class="row"><input id="quickTitle" list="quickOpts" placeholder="What are you working on? Pick or type…" style="flex:1">
+        <input id="quickJob" placeholder="Job # (optional)" style="width:150px"><button id="quickGo" class="btn">▶ Clock in</button></div>
+      <datalist id="quickOpts"></datalist>
+      <div id="quickChips" class="chips"></div>
+      <div class="soft small">Not on the list? Type it and it's added for everyone. Clocking in on one clocks you out of the other.</div>
+    </div>
     <div class="row between"><h2>My tasks</h2><button id="newTask" class="btn">+ New task</button></div>
     <p class="soft small">Drag tasks to put them in the order you'll do them. The top one is your Next up.</p>
     <div id="myList"></div>
     <p id="mineEmpty" class="soft" hidden>Nothing on your list right now.</p>
+    <h3 id="comingH" hidden>Coming up (waiting on earlier steps)</h3>
+    <div id="comingList"></div>
   </section>
 
   <section id="needs" hidden>
@@ -77,6 +86,9 @@
   </section>
 
   <section id="lead" hidden>
+    <div class="row between"><h2>Workflows</h2><button id="wfNew" class="btn">+ New workflow</button></div>
+    <p class="soft">The standard steps for each kind of work. Start one on a job and every step lands on the right person's list, dated back from the finish date. Later steps wake up as earlier ones finish; Innergy step moves check steps off by themselves.</p>
+    <div id="wfList"></div>
     <h2>Slipping</h2><div id="slipList"></div>
     <h2>Claude's picks waiting for you</h2><div id="suggestList"></div>
     <h2>Everyone</h2><div id="peopleList" class="people"></div>
@@ -140,6 +152,7 @@
       <h2 id="pTitle" style="margin:2px 0"></h2>
       <div id="pMeta" class="soft"></div>
     </div>
+    <div class="row nav"><button id="pPrev" class="chip" title="Previous task (←)">‹</button><span id="pNavPos" class="soft small"></span><button id="pNext" class="chip" title="Next task (→)">›</button></div>
     <button id="pClose" class="link">✕ Close</button>
   </div>
   <div class="prog wide"><div id="pBar"></div></div>
@@ -150,6 +163,7 @@
       <div id="pAskBox"></div>
       <h3>Thread</h3>
       <div id="pDecisions"></div>
+      <div id="pThreadN" class="soft small"></div>
       <div id="pThread" class="thread"></div>
       <div class="composer">
         <textarea id="pMsg" rows="2" placeholder="Write a message…"></textarea>
@@ -199,6 +213,7 @@
   <div class="prog wide"><div id="jBar"></div></div>
   <div id="jBarText" class="soft small"></div>
   <div id="jMoney"></div>
+  <div id="jFlow" class="flowbar"></div>
   <div class="cols">
     <div>
       <div class="row between"><h3>Tasks</h3><button id="jNewTask" class="chip">+ Task for this job</button></div>
@@ -217,6 +232,38 @@
       <div id="jEmails"></div>
     </div>
   </div>
+</dialog>
+
+<!-- Workflow editor -->
+<dialog id="wfDlg" class="page">
+  <div class="pagehead"><div style="flex:1"><h2 id="wfTitle" style="margin:2px 0"></h2></div><button id="wfClose" class="link">✕ Close</button></div>
+  <div class="card claudebox">
+    <b>Have Claude write it</b>
+    <div class="row"><textarea id="wfSaid" rows="2" style="flex:1" placeholder="e.g. &quot;Commercial casework job with a submittal and a GC punch walk&quot;, or &quot;add a finish step before staging&quot;"></textarea>
+      <button id="wfMic" class="chip mic">🎤 Talk</button><button id="wfClaude" class="btn">✨ Claude</button></div>
+  </div>
+  <div class="row"><label style="flex:2">Name <input id="wfName"></label>
+    <label>For <select id="wfApplies"><option value="job">a whole job</option><option value="work_order">one work order</option><option value="other">other work</option></select></label></div>
+  <label>What it covers <input id="wfDesc"></label>
+  <div class="row"><label>Starts itself for work order type <input id="wfType" placeholder="Production / Installation / Drafting"></label>
+    <label>and customer like <input id="wfCust" placeholder="Rehau%"></label></div>
+  <h3>Steps <span class="soft small">(drag to reorder · who · days · after which keys · Innergy step that means done · key)</span></h3>
+  <div id="wfSteps"></div>
+  <button id="wfAdd" class="chip">+ Step</button>
+  <p id="wfMsg" class="soft"></p>
+  <div class="row between">
+    <div class="row"><button id="wfSave" class="btn">Save</button><button id="wfApprove" class="btn ok">Approve</button>
+      <label class="row small"><input type="checkbox" id="wfAuto" style="width:auto"> Start by itself on new Innergy work orders</label></div>
+    <button id="wfRetire" class="link">Retire</button>
+  </div>
+</dialog>
+
+<!-- A running workflow: timeline or map -->
+<dialog id="flowDlg" class="page">
+  <div class="pagehead"><div style="flex:1"><h2 id="flowTitle" style="margin:2px 0"></h2></div>
+    <select id="flowView" style="width:auto"><option value="timeline">Timeline</option><option value="map">Map</option></select>
+    <button id="flowClose" class="link">✕ Close</button></div>
+  <div id="flowBody"></div>
 </dialog>
 
 <!-- How-to editor -->

@@ -17,6 +17,9 @@
   <div class="brand">Reid</div>
   <nav id="tabs" hidden>
     <button data-tab="mine" class="on">My tasks</button>
+    <button data-tab="needs">Needs you <span id="needsN" class="count" hidden></span></button>
+    <button data-tab="all">Everyone</button>
+    <button data-tab="cal">Calendar</button>
     <button data-tab="lead" id="leadTab" hidden>Lead</button>
   </nav>
   <div class="who"><span id="whoName"></span> <button id="signOut" class="link" hidden>Sign out</button></div>
@@ -33,15 +36,40 @@
   <section id="mine" hidden>
     <div id="clockBar" class="clock card"></div>
     <div class="row between"><h2>My tasks</h2><button id="newTask" class="btn">+ New task</button></div>
+    <p class="soft small">Drag tasks to put them in the order you'll do them. The top one is your Next up.</p>
     <div id="myList"></div>
     <p id="mineEmpty" class="soft" hidden>Nothing on your list right now.</p>
+  </section>
+
+  <section id="needs" hidden>
+    <h2>Questions waiting on you</h2><div id="needAsks"></div>
+    <h2>New to you</h2><div id="needNew"></div>
+    <div id="needApproveWrap"><h2>Claude's picks to approve</h2><div id="needApprove"></div></div>
+  </section>
+
+  <section id="all" hidden>
+    <div class="row between"><h2>Everyone's tasks</h2>
+      <label style="flex:0 0 auto">Show <select id="allColor" style="width:auto"><option value="">All</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="yellow">Waiting</option><option value="none">Nobody has it</option></select></label></div>
+    <div id="peopleChips" class="chips"></div>
+    <div id="allList"></div>
+  </section>
+
+  <section id="cal" hidden>
+    <div class="row between calbar">
+      <div class="row"><button id="calPrev" class="btn ghost">‹</button><button id="calToday" class="btn ghost">Today</button><button id="calNext" class="btn ghost">›</button><h2 id="calTitle" style="margin:0 8px"></h2></div>
+      <div class="row">
+        <select id="calWho" style="width:auto"><option value="">Everyone</option><option value="me">Just me</option></select>
+        <select id="calView" style="width:auto"><option value="day">Day</option><option value="work" selected>Work week</option><option value="week">Week</option><option value="month">Month</option></select>
+      </div>
+    </div>
+    <p class="soft small">Solid = scheduled to work on that day. ⚑ = due that day. Drag a task to another day to schedule it.</p>
+    <div id="calGrid" class="cal"></div>
   </section>
 
   <section id="lead" hidden>
     <h2>Slipping</h2><div id="slipList"></div>
     <h2>Claude's picks waiting for you</h2><div id="suggestList"></div>
     <h2>Everyone</h2><div id="peopleList" class="people"></div>
-    <h2>All open tasks</h2><div id="allList"></div>
     <h2>Claude may assign on its own</h2>
     <p class="soft">Off = Claude only suggests and a lead approves. Turn a kind on once Claude is getting it right.</p>
     <div id="kindList"></div>
@@ -83,23 +111,81 @@
       <label>Due <input id="nDue" type="date"></label>
       <label>Priority <select id="nPri"><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
     </div>
-    <label id="nWhoWrap" hidden>Who <select id="nWho"></select></label>
+    <div class="row">
+      <label id="nWhoWrap" hidden>Who <select id="nWho"></select></label>
+      <label>Work on <input id="nStart" type="date"></label>
+      <label>Who can see it <select id="nVis"></select></label>
+    </div>
     <p id="newMsg" class="warn"></p>
     <div class="row end"><button value="cancel" class="link">Cancel</button><button type="button" id="newGo" class="btn">Add</button></div>
   </form>
 </dialog>
 
-<!-- One task -->
-<dialog id="taskDlg">
+<!-- One task: its whole dashboard -->
+<dialog id="taskDlg" class="page">
+  <div class="pagehead">
+    <div class="stripe" id="pStripe"></div>
+    <div style="flex:1">
+      <div id="pParent" class="soft small"></div>
+      <h2 id="pTitle" style="margin:2px 0"></h2>
+      <div id="pMeta" class="soft"></div>
+    </div>
+    <button id="pClose" class="link">✕ Close</button>
+  </div>
+  <div class="prog wide"><div id="pBar"></div></div>
+  <div id="pBarText" class="soft small"></div>
+  <div id="pActs" class="row" style="margin:10px 0"></div>
+  <div class="cols">
+    <div>
+      <div id="pAskBox"></div>
+      <h3>Thread</h3>
+      <div id="pDecisions"></div>
+      <div id="pThread" class="thread"></div>
+      <div class="composer">
+        <textarea id="pMsg" rows="2" placeholder="Write a message…"></textarea>
+        <div class="row">
+          <label style="flex:1">Need an answer from <select id="pAsk" multiple size="1" class="multi"></select></label>
+          <label class="check"><input type="checkbox" id="pDecision"> It's a decision</label>
+          <button id="pSend" class="btn">Send</button>
+        </div>
+      </div>
+    </div>
+    <div>
+      <h3>Steps</h3>
+      <div id="pSteps"></div>
+      <div id="pStepAdd" class="row"><input id="pStepTitle" placeholder="Add a step…" style="flex:1"><select id="pStepWho" style="width:auto"></select><button id="pStepGo" class="btn ghost">Add</button></div>
+      <h3>How-to</h3>
+      <div id="pSop"></div>
+      <h3>People</h3>
+      <div id="pPeople"></div>
+      <div id="pAddPerson" class="row"><select id="pPersonWho" style="flex:1"></select><select id="pPersonRole" style="width:auto"><option value="helper">Helper</option><option value="follower">Follower</option></select><button id="pPersonGo" class="btn ghost">Add</button></div>
+      <h3>Dates and level</h3>
+      <div class="row">
+        <label>Work on <input type="date" id="pStart"></label>
+        <label>Due <input type="date" id="pDue"></label>
+      </div>
+      <div class="row">
+        <label>Priority <select id="pPri"><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+        <label>Who can see it <select id="pVis"></select></label>
+      </div>
+      <h3>Time and parts</h3>
+      <div id="pTime" class="soft"></div>
+      <div id="pPos" class="soft"></div>
+      <div id="pDetails" class="pre soft"></div>
+    </div>
+  </div>
+</dialog>
+
+<!-- How-to editor -->
+<dialog id="sopDlg">
   <form method="dialog">
-    <h2 id="tTitle"></h2>
-    <p id="tMeta" class="soft"></p>
-    <p id="tDetails" class="pre"></p>
-    <div id="tAssign" class="row" hidden><label>Assigned to <select id="tWho"></select></label><button type="button" id="tWhoGo" class="btn">Assign</button></div>
-    <h3>History</h3>
-    <ol id="tEvents" class="events"></ol>
-    <label>Add a note <textarea id="tNote" rows="2"></textarea></label>
-    <div class="row end"><button value="cancel" class="link">Close</button><button type="button" id="tNoteGo" class="btn">Add note</button></div>
+    <h2>How-to</h2>
+    <label>Title <input id="sTitle"></label>
+    <label>Steps and tips <textarea id="sBody" rows="10" placeholder="1. Turn on the glue pot first (takes 20 min)&#10;2. …"></textarea></label>
+    <label>Video link (optional) <input id="sVideo" placeholder="https://…"></label>
+    <label>What did you change? (optional) <input id="sNote"></label>
+    <p id="sMsg" class="warn"></p>
+    <div class="row end"><button value="cancel" class="link">Cancel</button><button type="button" id="sGo" class="btn">Save</button></div>
   </form>
 </dialog>
 

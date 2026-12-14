@@ -8,11 +8,17 @@ export const sb = window.__sb ?? (await import("https://esm.sh/@supabase/supabas
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
+const fill = (node, ...k) => node.replaceChildren(...k.filter((x) => x != null && x !== false));
 const show = (id, on = true) => { $(id).hidden = !on; };
 const toast = (t) => { const n = $("toast"); n.textContent = t; n.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (n.hidden = true), 4000); };
 const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
 const fmtDate = (d) => d ? new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString([], { month: "short", day: "numeric" }) : "";
-const STATUS = { suggested: "waiting for a lead", open: "to do", in_progress: "being worked on", blocked: "waiting", done: "done", cancelled: "cancelled" };
+const STATUS = { suggested: "waiting for a lead", open: "to do", in_progress: "being worked on", blocked: "waiting", done: "done", cancelled: "cancelled", skipped: "not needed" };
+const LEVELS = { everyone: "Everyone", office: "Office", accounting: "Accounting", owners: "Owners" };
+const COLOR_WORD = { red: "late", orange: "due soon / blocked", yellow: "waiting", green: "on track", blue: "later", gray: "done" };
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const hm = (m) => m >= 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${Math.round(m)} min`;
+const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const since = (t) => { const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
 
 let state = { me: null, tasks: [], clock: null, kinds: [], people: [] };
@@ -32,27 +38,42 @@ async function start() {
   $("whoName").textContent = state.me.name; show("signOut"); show("tabs");
   show("leadTab", !!state.me.lead);
   state.people = await rpc("people_list");
-  fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("tWho")); fillPeople($("hWho"), true);
+  fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("hWho"), true);
+  fillPeople($("pPersonWho")); fillPeople($("pAsk")); fillPeople($("pStepWho")); fillPeople($("calWho"), true, 2); $("calWho").value = "";
   show("nWhoWrap", !!state.me.can_assign);
+  live();
   tab("mine");
 }
 
-function fillPeople(sel, keepFirst = false) {
-  const first = keepFirst ? sel.options[0] : null;
-  sel.replaceChildren(...(first ? [first] : []), ...state.people.map((p) => el("option", { value: p.id, textContent: p.name })));
+function fillPeople(sel, keepFirst = false, keepN = 1) {
+  const first = keepFirst ? [...sel.options].slice(0, keepN) : [];
+  sel.replaceChildren(...first, ...state.people.map((p) => el("option", { value: p.id, textContent: p.name })));
 }
+const levelOptions = (sel) => sel.replaceChildren(...(state.me.levels ?? ["everyone"]).map((l) => el("option", { value: l, textContent: LEVELS[l] })));
 
+let curTab = "mine";
 document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(b.dataset.tab)));
 function tab(t) {
+  curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  show("mine", t === "mine"); show("lead", t === "lead");
-  (t === "mine" ? loadMine : loadLead)().catch((e) => toast(e.message));
+  ["mine", "needs", "all", "cal", "lead"].forEach((x) => show(x, x === t));
+  return refresh();
 }
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, all: loadAll, cal: loadCal, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
+// Live: anything said or changed on a task shows up without reloading.
+function live() {
+  let tm = null;
+  const kick = () => { clearTimeout(tm); tm = setTimeout(() => { refresh(); if ($("taskDlg").open) openTask(openId, true); }, 400); };
+  try { sb.channel("tasks").on("postgres_changes", { event: "*", schema: "public", table: "task_events" }, kick)
+          .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, kick).subscribe(); } catch {}
+}
 // ---------- My tasks ----------
 async function loadMine() {
   const d = await rpc("tasks_mine");
   Object.assign(state, { tasks: d.tasks ?? [], clock: d.clock, kinds: d.kinds ?? [] });
+  state.me = { ...state.me, ...(d.me ?? {}) };
+  setNeeds(d.needs);
   const c = state.clock;
   $("clockBar").replaceChildren(
     el("div", {}, c ? el("div", { className: "now", textContent: `On: ${c.title}` }) : el("div", { className: "now", textContent: "Not clocked in" }),
@@ -63,31 +84,60 @@ async function loadMine() {
         ...state.tasks.filter((t) => t.id !== c?.task_id).map((t) => el("option", { value: t.id, textContent: t.title.slice(0, 60) })),
         c?.task_id || !c ? el("option", { value: "none", textContent: "Something not on my list" }) : null),
       c ? el("button", { className: "btn ghost", textContent: "Clock out", onclick: () => clockTo(null, "end_of_day") }) : null));
-  $("myList").replaceChildren(...state.tasks.map(taskCard));
+  const list = $("myList");
+  list.replaceChildren(...state.tasks.map((t, n) => taskCard(t, { drag: true, next: n === 0 })));
   show("mineEmpty", !state.tasks.length);
+  dragSort(list, async (ids) => { try { await rpc("task_reorder", { p_person: state.me.id, p_ids: ids }); } catch (e) { toast(e.message); loadMine(); } });
 }
 
-function taskCard(t) {
+// Drag to reorder a list of cards.
+function dragSort(list, save) {
+  let drag = null;
+  list.querySelectorAll(".task[draggable=true]").forEach((c) => {
+    c.ondragstart = (e) => { drag = c; c.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; };
+    c.ondragend = () => { c.classList.remove("dragging"); drag = null; save([...list.querySelectorAll(".task[draggable=true]")].map((x) => x.dataset.id)); };
+    c.ondragover = (e) => { e.preventDefault(); if (!drag || drag === c) return; const r = c.getBoundingClientRect(); list.insertBefore(drag, e.clientY < r.top + r.height / 2 ? c : c.nextSibling); };
+  });
+}
+
+// A task as a box: color stripe for urgency, green bar for how far to done.
+function taskCard(t, o = {}) {
   const on = state.clock?.task_id === t.id;
-  const meta = [t.kind !== "general" ? t.kind_name : null, t.job_number ? `${t.job_number} ${t.job_name ?? ""}` : null, t.wo_number, t.due_on ? `due ${fmtDate(t.due_on)}` : null].filter(Boolean).join(" · ");
+  const mine = t.assignee_id === state.me.id;
+  const pg = t.progress ?? { pct: 0, steps: 0, done: 0 };
+  const meta = [o.showWho ? (t.assignee ?? (t.suggested ? `suggested: ${t.suggested}` : "nobody yet")) : null,
+    t.kind !== "general" ? t.kind_name : null, t.parent_title ? `step of: ${t.parent_title}` : null,
+    t.job_number ? `${t.job_number} ${t.job_name ?? ""}` : null, t.wo_number,
+    t.starts_on ? `work on ${fmtDate(t.starts_on)}` : null, t.due_on ? `due ${fmtDate(t.due_on)}` : null,
+    t.visibility && t.visibility !== "everyone" ? `🔒 ${LEVELS[t.visibility]}` : null].filter(Boolean).join(" · ");
   const waiting = (t.waiting_on ?? []).map((w) => `${w.title} (${w.who ?? "not picked up yet"})`).join("; ");
-  return el("div", { className: `card task${on ? " on" : ""}` },
+  const card = el("div", { className: `card task c-${t.color ?? "green"}${on ? " on" : ""}`, title: COLOR_WORD[t.color] ?? "" },
     el("div", { className: "body", onclick: () => openTask(t.id) },
       el("div", { className: "title" },
+        o.next ? el("span", { className: "pill next", textContent: "Next up" }) : null,
+        t.new ? el("span", { className: "pill new", textContent: "new" }) : null,
         t.priority && t.priority !== "normal" ? el("span", { className: `pill ${t.priority}`, textContent: t.priority }) : null,
-        t.status === "blocked" ? el("span", { className: "pill blocked", textContent: "waiting" }) : null, t.title),
+        t.status === "blocked" ? el("span", { className: "pill blocked", textContent: "waiting" }) : null,
+        t.claude ? el("span", { className: "pill claude", textContent: "Claude" }) : null, t.title,
+        t.unread ? el("span", { className: "pill unread", textContent: `💬 ${t.unread}` }) : null),
       meta ? el("div", { className: "meta", textContent: meta }) : null,
       t.unblocks_title ? el("div", { className: "meta", textContent: `Unblocks: ${t.unblocks_title}` }) : null,
       waiting ? el("div", { className: "meta warn", textContent: `Waiting on: ${waiting}` }) : null),
     el("div", { className: "acts" },
-      on ? el("span", { className: "pill claude", textContent: "⏱ on it" }) : el("button", { className: "btn", textContent: t.status === "blocked" ? "Work on it anyway" : "Switch to this", onclick: () => clockTo(t.id) }),
-      el("button", { className: "btn ok", textContent: "Done", onclick: () => done(t.id) })),
+      mine ? (on ? el("span", { className: "pill claude", textContent: "⏱ on it" }) : el("button", { className: "btn", textContent: t.status === "blocked" ? "Work on it anyway" : "Switch to this", onclick: () => clockTo(t.id) })) : null,
+      mine ? el("button", { className: "btn ok", textContent: "Done", onclick: () => done(t.id) }) : null,
+      !mine && t.status === "suggested" && t.suggested_id && state.me.lead ? el("button", { className: "btn ok", textContent: `Give to ${t.suggested.split(" ")[0]}`,
+        onclick: async () => { try { await rpc("task_assign", { p_task: t.id, p_person: t.suggested_id }); refresh(); } catch (e) { toast(e.message); } } }) : null),
     el("div", { className: "tools" },
       t.has_email ? el("button", { className: "chip", textContent: "📧 Read email", onclick: () => readEmail(t.id) }) : null,
       el("button", { className: "chip", textContent: t.has_email ? "✉️ Reply" : "✉️ Write email", onclick: () => openWrite(t) }),
-      el("button", { className: "chip", textContent: "👉 Hand off", onclick: () => openHand(t) })));
+      mine || state.me.can_assign ? el("button", { className: "chip", textContent: "👉 Hand off", onclick: () => openHand(t) }) : null,
+      el("button", { className: "chip", textContent: `💬 Thread${t.messages ? ` (${t.messages})` : ""}`, onclick: () => openTask(t.id) })),
+    el("div", { className: "prog" }, el("div", { style: `width:${pg.pct}%` })),
+    pg.steps ? el("div", { className: "barlabel", textContent: `${pg.done} of ${pg.steps} steps` }) : null);
+  card.dataset.id = t.id; if (o.drag) card.draggable = true;
+  return card;
 }
-
 // ---------- Read the email a task came from ----------
 async function readEmail(id) {
   try {
@@ -110,7 +160,7 @@ function openHand(t) {
 }
 $("hGo").onclick = async () => {
   if (!$("hWho").value) { $("hMsg").textContent = "Pick who gets it."; return; }
-  try { await rpc("task_assign", { p_task: handTask.id, p_person: $("hWho").value, p_note: $("hNote").value }); $("handDlg").close(); toast("Handed off."); tab(document.querySelector("#tabs .on")?.dataset.tab ?? "mine"); }
+  try { await rpc("task_assign", { p_task: handTask.id, p_person: $("hWho").value, p_note: $("hNote").value }); $("handDlg").close(); toast("Handed off."); refresh(); if ($("taskDlg").open) openTask(handTask.id, true); }
   catch (e) { $("hMsg").textContent = e.message; }
 };
 
@@ -177,7 +227,7 @@ async function clockTo(taskId, why = null, detail = null, who = null) {
     const r = await rpc("task_clock", { p_task: taskId, p_why: why, p_detail: detail, p_who: who });
     if (r?.why_needed) return askWhy(r.task, taskId);
     if (r?.blocker) toast("Sent. Your task will come back to you when that's handled.");
-    await loadMine();
+    await refresh();
   } catch (e) { toast(e.message); }
 }
 
@@ -207,43 +257,202 @@ $("whyGo").onclick = async () => {
 async function done(id) {
   try {
     const r = await rpc("task_done", { p_task: id, p_note: null });
-    toast(r?.freed ? "Done. The task this was blocking is back on its owner's list." : "Done.");
-    await loadMine();
+    toast(r?.freed ? "Done. The task this was blocking is back on its owner's list." : r?.skipped ? `Done. ${r.skipped} step(s) left open were marked not needed.` : "Done.");
+    await refresh(); if ($("taskDlg").open) openTask(id, true);
   } catch (e) { toast(e.message); }
 }
 
 // ---------- New task ----------
 $("newTask").onclick = () => {
   ["nTitle", "nDetails", "nJob", "nDue"].forEach((i) => ($(i).value = ""));
-  $("nPri").value = "normal"; $("nWho").value = state.me.id; $("newMsg").textContent = "";
+  $("nPri").value = "normal"; $("nWho").value = state.me.id; $("newMsg").textContent = ""; $("nStart").value = ""; levelOptions($("nVis"));
   $("newDlg").showModal(); $("nTitle").focus();
 };
 $("newGo").onclick = async () => {
   if (!$("nTitle").value.trim()) { $("newMsg").textContent = "Say what needs to be done."; return; }
   try {
     await rpc("task_create", { p: { title: $("nTitle").value, details: $("nDetails").value, job_number: $("nJob").value, due_on: $("nDue").value,
-      priority: $("nPri").value, assignee_id: state.me.can_assign ? $("nWho").value : "" } });
-    $("newDlg").close(); toast("Added."); tab(document.querySelector("#tabs .on")?.dataset.tab ?? "mine");
+      priority: $("nPri").value, assignee_id: state.me.can_assign ? $("nWho").value : "", starts_on: $("nStart").value, visibility: $("nVis").value } });
+    $("newDlg").close(); toast("Added."); refresh();
   } catch (e) { $("newMsg").textContent = e.message; }
 };
 
-// ---------- One task ----------
-let openId = null;
-async function openTask(id) {
+// ---------- One task: its whole dashboard ----------
+let openId = null, page = null;
+async function openTask(id, quiet = false) {
   openId = id;
-  const d = await rpc("task_get", { p_task: id });
-  const t = d.task;
-  $("tTitle").textContent = t.title;
-  $("tMeta").textContent = [t.assignee ? `${t.assignee}` : "Nobody yet", STATUS[t.status] ?? t.status, t.job_number ? `${t.job_number} ${t.job_name ?? ""}` : null,
-    t.po_number, t.due_on ? `due ${fmtDate(t.due_on)}` : null, t.suggested && !t.assignee ? `Claude suggests ${t.suggested}: ${t.suggested_why ?? ""}` : null].filter(Boolean).join(" · ");
-  $("tDetails").textContent = t.details ?? "";
-  show("tAssign", !!state.me.can_assign || t.assignee_id === state.me.id); $("tWho").value = t.assignee_id ?? t.suggested_assignee_id ?? "";
-  $("tEvents").replaceChildren(...d.events.map((e) => el("li", { textContent: `${new Date(e.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${e.who ?? ""} · ${e.kind.replace(/_/g, " ")}${e.text ? `: ${e.text}` : ""}` })));
-  $("tNote").value = "";
+  let d; try { d = await rpc("task_page", { p_task: id }); } catch (e) { if (!quiet) toast(e.message); return; }
+  page = d; const t = d.task, pg = t.progress ?? { pct: 0, steps: 0, done: 0 }, mine = t.assignee_id === state.me.id;
+  $("pStripe").className = `stripe c-${t.color}`;
+  fill($("pParent"), t.parent_id ? el("a", { href: "#", textContent: `↑ Step of: ${t.parent_title}`, onclick: (e) => { e.preventDefault(); openTask(t.parent_id); } }) : "");
+  $("pTitle").textContent = t.title;
+  $("pMeta").textContent = [t.assignee ? `Owner: ${t.assignee}` : (t.suggested ? `Claude suggests ${t.suggested}` : "Nobody has it yet"), STATUS[t.status] ?? t.status,
+    COLOR_WORD[t.color], t.job_number ? `${t.job_number} ${t.job_name ?? ""}` : null, t.wo_number, t.po_number,
+    t.created_by ? `made by ${t.created_by}` : (t.claude ? "made by Claude" : null)].filter(Boolean).join(" · ");
+  $("pBar").style.width = `${pg.pct}%`;
+  $("pBarText").textContent = pg.steps ? `${pg.pct}% · ${pg.done} of ${pg.steps} steps done` : (t.status === "done" ? "Done" : "No steps yet. Add steps to see how far along it is.");
+  const on = state.clock?.task_id === t.id;
+  fill($("pActs"), 
+    mine && t.status !== "done" ? (on ? el("span", { className: "pill claude", textContent: "⏱ You're on it" }) : el("button", { className: "btn", textContent: "Switch to this", onclick: () => clockTo(t.id) })) : null,
+    d.can_work && t.status !== "done" ? el("button", { className: "btn ok", textContent: pg.steps && pg.done < pg.steps ? "Done (whole task)" : "Done", onclick: () => done(t.id) }) : null,
+    t.has_email ? el("button", { className: "chip", textContent: "📧 Read email", onclick: () => readEmail(t.id) }) : null,
+    el("button", { className: "chip", textContent: t.has_email ? "✉️ Reply" : "✉️ Write email", onclick: () => openWrite(t) }),
+    mine || state.me.can_assign ? el("button", { className: "chip", textContent: "👉 Hand off", onclick: () => openHand(t) }) : null,
+    d.members.some((m) => m.id === state.me.id) || mine ? null : el("button", { className: "chip", textContent: "🔔 Follow", onclick: () => member(state.me.id, "follower") }));
+  const myAsks = d.open_asks.filter((a) => a.to_id === state.me.id);
+  $("pAskBox").replaceChildren(...(myAsks.length ? [el("div", { className: "card askme" }, el("b", { textContent: "Waiting on your answer: " }), myAsks.map((a) => a.question).join(" / "),
+    el("div", { className: "soft small", textContent: "Reply below and it counts as answered." }))] : []));
+  $("pDecisions").replaceChildren(...d.thread.filter((e) => e.decision).map((e) => el("div", { className: "decision", textContent: `📌 ${e.text}`, title: `${e.who}, ${when(e.at)}` })));
+  $("pThread").replaceChildren(...d.thread.map((e) => {
+    if (!(e.kind === "message" || e.kind === "comment")) return el("div", { className: "ev", textContent: `${when(e.at)} · ${e.who ?? ""} · ${e.kind.replace(/_/g, " ")}${e.text ? `: ${e.text}` : ""}` });
+    return el("div", { className: `msg${e.person_id === state.me.id ? " me" : ""}${e.decision ? " dec" : ""}` },
+      el("div", { className: "who", textContent: `${e.who ?? ""} · ${when(e.at)}` }), el("div", { className: "pre", textContent: e.text }),
+      (e.asks ?? []).length ? el("div", { className: "soft small", textContent: "Asked: " + e.asks.map((a) => `${a.to} ${a.answered ? "✓" : "…"}`).join(", ") }) : null,
+      d.can_work ? el("button", { className: "link small", textContent: e.decision ? "Unpin decision" : "📌 Mark as decision", onclick: async () => { try { await rpc("task_decision", { p_event: e.id, p_on: !e.decision }); openTask(id, true); } catch (er) { toast(er.message); } } }) : null);
+  }));
+  const th = $("pThread"); setTimeout(() => (th.scrollTop = th.scrollHeight), 0);
+  $("pDecision").parentElement.hidden = !d.can_work;
+  $("pSteps").replaceChildren(...(d.steps.length ? d.steps.map((st) => el("div", { className: `step c-${st.color}` },
+    el("input", { type: "checkbox", checked: ["done", "skipped"].includes(st.status), disabled: !d.can_work || st.status === "skipped",
+      onchange: async (e) => { try { await rpc("task_step_check", { p_task: st.id, p_done: e.target.checked }); openTask(id, true); refresh(); } catch (er) { toast(er.message); e.target.checked = !e.target.checked; } } }),
+    el("a", { href: "#", className: st.status === "skipped" ? "skipped" : st.status === "done" ? "struck" : "", textContent: st.title, onclick: (e) => { e.preventDefault(); openTask(st.id); } }),
+    el("span", { className: "soft small", textContent: [st.assignee, st.status === "skipped" ? "not needed" : null, st.due_on ? `due ${fmtDate(st.due_on)}` : null].filter(Boolean).join(" · ") })))
+    : [el("p", { className: "soft small", textContent: "No steps. Break it into steps so each can go to the right person." })]));
+  show("pStepAdd", d.can_work && t.status !== "done"); $("pStepWho").value = t.assignee_id ?? state.me.id;
+  const sop = d.sop;
+  $("pSop").replaceChildren(sop ? el("details", { className: "sop", open: mine && pg.done === 0 },
+      el("summary", { textContent: `📘 ${sop.title} (v${sop.version}${sop.by ? `, ${sop.by}` : ""})` }),
+      sop.video_url ? el("p", {}, el("a", { href: sop.video_url, target: "_blank", rel: "noopener", textContent: "▶ Watch the video" })) : null,
+      el("div", { className: "pre", textContent: sop.body || "(empty)" }),
+      el("button", { className: "link small", textContent: "✏️ Improve this how-to", onclick: () => openSop(sop) }))
+    : el("div", {}, el("p", { className: "soft small", textContent: "No how-to yet. If you know how it's done, write it down for the next person." }),
+      d.can_work ? el("button", { className: "chip", textContent: "📘 Add a how-to", onclick: () => openSop(null) }) : null));
+  fill($("pPeople"), el("div", { className: "person" }, el("b", { textContent: t.assignee ?? "No owner yet" }), " · owner"),
+    ...d.members.map((m) => el("div", { className: "person" }, m.name, ` · ${m.role} `,
+      d.can_work || m.id === state.me.id ? el("button", { className: "link small", textContent: "remove", onclick: () => member(m.id, null) }) : null)));
+  show("pAddPerson", d.can_work);
+  $("pStart").value = t.starts_on ?? ""; $("pDue").value = t.due_on ?? ""; $("pPri").value = t.priority ?? "normal";
+  levelOptions($("pVis")); if (![...$("pVis").options].some((o) => o.value === t.visibility)) $("pVis").append(el("option", { value: t.visibility, textContent: LEVELS[t.visibility] }));
+  $("pVis").value = t.visibility;
+  ["pStart", "pDue", "pPri", "pVis"].forEach((x) => ($(x).disabled = !d.can_work));
+  $("pTime").textContent = d.time.minutes ? `Time on it: ${hm(d.time.minutes)} (${d.time.by_person.map((b) => `${b.name} ${hm(b.minutes)}`).join(", ")})` : "No time clocked yet.";
+  $("pPos").textContent = d.pos.length ? "Parts: " + d.pos.map((p) => `${p.po_number} ${p.vendor ?? ""} (${p.status})`).join(", ") : "";
+  $("pDetails").textContent = t.details ?? "";
   if (!$("taskDlg").open) $("taskDlg").showModal();
 }
-$("tNoteGo").onclick = async () => { try { await rpc("task_comment", { p_task: openId, p_text: $("tNote").value }); await openTask(openId); } catch (e) { toast(e.message); } };
-$("tWhoGo").onclick = async () => { try { await rpc("task_assign", { p_task: openId, p_person: $("tWho").value }); toast("Assigned."); $("taskDlg").close(); tab(document.querySelector("#tabs .on").dataset.tab); } catch (e) { toast(e.message); } };
+$("pClose").onclick = () => { $("taskDlg").close(); refresh(); };
+$("pSend").onclick = async () => {
+  const text = $("pMsg").value.trim(); if (!text) return;
+  const ask = [...$("pAsk").selectedOptions].map((o) => o.value);
+  try { await rpc("task_post", { p_task: openId, p_text: text, p_ask: ask, p_decision: $("pDecision").checked });
+    $("pMsg").value = ""; $("pDecision").checked = false; [...$("pAsk").options].forEach((o) => (o.selected = false));
+    if (ask.length) toast(`Asked ${ask.length === 1 ? "them" : ask.length + " people"}. It stays on their Needs you list until they answer.`);
+    openTask(openId, true); } catch (e) { toast(e.message); }
+};
+$("pMsg").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("pSend").click(); };
+$("pStepGo").onclick = async () => {
+  const title = $("pStepTitle").value.trim(); if (!title) return;
+  try { await rpc("task_step_add", { p_parent: openId, p_title: title, p_assignee: $("pStepWho").value || null, p_due: null }); $("pStepTitle").value = ""; openTask(openId, true); } catch (e) { toast(e.message); }
+};
+$("pStepTitle").onkeydown = (e) => { if (e.key === "Enter") $("pStepGo").click(); };
+async function member(person, role) { try { await rpc("task_member", { p_task: openId, p_person: person, p_role: role }); openTask(openId, true); } catch (e) { toast(e.message); } }
+$("pPersonGo").onclick = () => member($("pPersonWho").value, $("pPersonRole").value);
+const setField = (k, v) => rpc("task_set", { p_task: openId, p: { [k]: v } }).then(() => { openTask(openId, true); refresh(); }, (e) => toast(e.message));
+$("pStart").onchange = (e) => setField("starts_on", e.target.value);
+$("pDue").onchange = (e) => setField("due_on", e.target.value);
+$("pPri").onchange = (e) => setField("priority", e.target.value);
+$("pVis").onchange = (e) => setField("visibility", e.target.value);
+
+// How-to editor
+let sopEdit = null;
+function openSop(sop) {
+  sopEdit = sop; $("sTitle").value = sop?.title ?? page.task.title; $("sBody").value = sop?.body ?? ""; $("sVideo").value = sop?.video_url ?? ""; $("sNote").value = ""; $("sMsg").textContent = "";
+  $("sopDlg").showModal();
+}
+$("sGo").onclick = async () => {
+  try { await rpc("sop_save", { p: { id: sopEdit?.id ?? "", title: $("sTitle").value, body: $("sBody").value, video_url: $("sVideo").value, note: $("sNote").value, task_id: openId } });
+    $("sopDlg").close(); toast("How-to saved. The next person will have it."); openTask(openId, true); } catch (e) { $("sMsg").textContent = e.message; }
+};
+
+// ---------- Needs you ----------
+function setNeeds(n) {
+  if (!n) return;
+  const c = (n.asks?.length ?? 0) + (n.new?.length ?? 0) + (n.approve?.length ?? 0);
+  $("needsN").textContent = c; show("needsN", c > 0);
+}
+async function loadNeeds() {
+  const n = await rpc("needs_you"); setNeeds(n);
+  $("needAsks").replaceChildren(...(n.asks.length ? n.asks.map((a) => el("div", { className: "card ask", onclick: () => openTask(a.task_id) },
+    el("div", { className: "title", textContent: `${a.from ?? "Someone"} asks: ${a.question}` }),
+    el("div", { className: "meta", textContent: `on "${a.task}" · ${when(a.at)}` }))) : [el("p", { className: "soft", textContent: "No questions waiting on you." })]));
+  $("needNew").replaceChildren(...(n.new.length ? n.new.map((t) => taskCard(t)) : [el("p", { className: "soft", textContent: "Nothing new." })]));
+  show("needApproveWrap", !!state.me.lead);
+  $("needApprove").replaceChildren(...(n.approve.length ? n.approve.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft", textContent: "None waiting." })]));
+}
+
+// ---------- Everyone (the master list) ----------
+let allWho = "";
+async function loadAll() {
+  const d = await rpc("tasks_all", { p_from: null, p_to: null });
+  $("peopleChips").replaceChildren(el("button", { className: `chip${allWho === "" ? " on" : ""}`, textContent: `Everyone (${d.tasks.filter((t) => !t.parent_id).length})`, onclick: () => { allWho = ""; loadAll(); } }),
+    ...d.people.filter((p) => p.open || p.on).map((p) => el("button", { className: `chip${allWho === p.id ? " on" : ""}`,
+      textContent: `${p.name} · ${p.open}${p.late ? ` · ${p.late} late` : ""}${p.on ? " · ⏱" : ""}`, title: p.on ? `On: ${p.on}` : "Not clocked in",
+      onclick: () => { allWho = p.id; loadAll(); } })));
+  const f = $("allColor").value;
+  let list = allWho ? d.tasks.filter((t) => t.assignee_id === allWho).sort((a, b) => (a.sort_order ?? 1e9) - (b.sort_order ?? 1e9)) : d.tasks.filter((t) => !t.parent_id);
+  if (f === "none") list = list.filter((t) => !t.assignee_id); else if (f) list = list.filter((t) => t.color === f);
+  const lead = !!(state.me.lead && allWho);
+  $("allList").replaceChildren(...(list.length ? list.map((t, n) => taskCard(t, { showWho: !allWho, drag: lead, next: !!allWho && n === 0 })) : [el("p", { className: "soft", textContent: "Nothing here." })]));
+  if (lead) dragSort($("allList"), async (ids) => { try { await rpc("task_reorder", { p_person: allWho, p_ids: ids }); } catch (e) { toast(e.message); } });
+}
+$("allColor").onchange = () => loadAll();
+
+// ---------- Calendar ----------
+let calDay = new Date(); calDay.setHours(12, 0, 0, 0);
+function calRange() {
+  const v = $("calView").value, d = new Date(calDay);
+  if (v === "day") return [d, 1];
+  if (v === "month") { const f = new Date(d.getFullYear(), d.getMonth(), 1, 12); f.setDate(f.getDate() - f.getDay()); return [f, 42]; }
+  const f = new Date(d); f.setDate(d.getDate() - d.getDay() + (v === "work" ? 1 : 0)); return [f, v === "work" ? 6 : 7];
+}
+async function loadCal() {
+  const [from, n] = calRange(); const to = new Date(from); to.setDate(from.getDate() + n - 1);
+  const d = await rpc("tasks_all", { p_from: ymd(from), p_to: ymd(to) });
+  const who = $("calWho").value === "me" ? state.me.id : $("calWho").value;
+  const tasks = d.tasks.filter((t) => !who || t.assignee_id === who);
+  const v = $("calView").value;
+  $("calTitle").textContent = v === "month" ? calDay.toLocaleDateString([], { month: "long", year: "numeric" })
+    : v === "day" ? calDay.toLocaleDateString([], { weekday: "long", month: "short", day: "numeric" })
+    : `${from.toLocaleDateString([], { month: "short", day: "numeric" })} – ${to.toLocaleDateString([], { month: "short", day: "numeric" })}`;
+  const today = ymd(new Date());
+  const grid = $("calGrid"); grid.className = `cal v-${v}`;
+  const days = [...Array(n)].map((_, i) => { const x = new Date(from); x.setDate(from.getDate() + i); return x; });
+  grid.replaceChildren(...days.map((day) => {
+    const key = ymd(day);
+    const cell = el("div", { className: `day${key === today ? " today" : ""}${v === "month" && day.getMonth() !== calDay.getMonth() ? " other" : ""}` },
+      el("div", { className: "dhead", textContent: day.toLocaleDateString([], v === "month" ? { day: "numeric" } : { weekday: "short", month: "numeric", day: "numeric" }) }),
+      ...tasks.filter((t) => t.starts_on === key).map((t) => calItem(t, false)),
+      ...tasks.filter((t) => t.due_on === key).map((t) => calItem(t, true)));
+    cell.ondragover = (e) => { e.preventDefault(); cell.classList.add("drop"); };
+    cell.ondragleave = () => cell.classList.remove("drop");
+    cell.ondrop = async (e) => { e.preventDefault(); cell.classList.remove("drop"); const id = e.dataTransfer.getData("text/plain");
+      try { await rpc("task_set", { p_task: id, p: { starts_on: key } }); loadCal(); } catch (er) { toast(er.message); } };
+    return cell;
+  }));
+  const none = tasks.filter((t) => !t.starts_on && !t.due_on && !["done", "skipped", "cancelled"].includes(t.status));
+  grid.append(el("div", { className: "unsched" }, el("div", { className: "dhead", textContent: `No date yet (${none.length}): drag onto a day` }), ...none.slice(0, 40).map((t) => calItem(t, false))));
+}
+function calItem(t, due) {
+  const n = el("div", { className: `ci c-${t.color}${due ? " due" : ""}`, draggable: !due, title: `${t.title}${t.assignee ? ` · ${t.assignee}` : ""}`,
+    textContent: `${due ? "⚑ " : ""}${t.title}${t.assignee && $("calWho").value !== "me" ? ` · ${t.assignee.split(" ")[0]}` : ""}`, onclick: () => openTask(t.id) });
+  n.ondragstart = (e) => e.dataTransfer.setData("text/plain", t.id);
+  n.append(el("div", { className: "prog thin" }, el("div", { style: `width:${t.progress?.pct ?? 0}%` })));
+  return n;
+}
+const calMove = (dir) => { const v = $("calView").value; if (v === "month") calDay.setMonth(calDay.getMonth() + dir); else calDay.setDate(calDay.getDate() + dir * (v === "day" ? 1 : 7)); loadCal(); };
+$("calPrev").onclick = () => calMove(-1); $("calNext").onclick = () => calMove(1);
+$("calToday").onclick = () => { calDay = new Date(); calDay.setHours(12, 0, 0, 0); loadCal(); };
+$("calView").onchange = () => loadCal(); $("calWho").onchange = () => loadCal();
 
 // ---------- Lead ----------
 async function loadLead() {
@@ -264,7 +473,6 @@ async function loadLead() {
     el("div", { className: "title", textContent: `${p.name} · ${p.open} open` }),
     el("div", { className: "meta", textContent: p.on ? `On: ${p.on}` : "Not clocked in" }),
     el("div", { className: "meta", textContent: (p.skills ?? []).join(", ") || "Skills not listed yet" }))));
-  $("allList").replaceChildren(...tasks.filter((t) => t.status !== "suggested").map((t) => line(t)));
   $("kindList").replaceChildren(...state.kinds.map((k) => el("label", { className: "card kind" }, el("span", { textContent: k.name }),
     el("input", { type: "checkbox", checked: k.mode === "assign", style: "width:auto", onchange: async (e) => {
       try { await rpc("task_kind_mode", { p_kind: k.key, p_mode: e.target.checked ? "assign" : "suggest" }); k.mode = e.target.checked ? "assign" : "suggest"; toast("Saved."); }

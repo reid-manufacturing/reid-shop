@@ -347,7 +347,14 @@ async function openTask(id, quiet = false) {
   $("pVis").value = t.visibility;
   ["pStart", "pDue", "pPri", "pVis"].forEach((x) => ($(x).disabled = !d.can_work));
   $("pTime").textContent = d.time.minutes ? `Time on it: ${hm(d.time.minutes)} (${d.time.by_person.map((b) => `${b.name} ${hm(b.minutes)}`).join(", ")})` : "No time clocked yet.";
-  rpc("task_cost", { p_task: id }).then((c) => { if (c?.money_ok && (c.total || c.minutes)) $("pTime").append(el("div", { className: "small", textContent:
+  rpc("task_time_log", { p_task: id }).then((lg) => { if (!lg || !lg.by_person.length) return;
+    $("pTime").replaceChildren(
+      ...lg.by_person.map((b) => el("div", { className: "row between small" }, el("span", {}, b.on_now ? "🟢 " : "", b.name),
+        el("b", { textContent: b.on_now ? `${hm(b.minutes)} · on it now` : hm(b.minutes) }))),
+      el("div", { className: "row between small" }, el("span", { textContent: "Total" }), el("b", { textContent: hm(lg.by_person.reduce((a, b) => a + Number(b.minutes), 0)) })),
+      el("details", { className: "small" }, el("summary", { textContent: `Every clock-in (${lg.entries.length})` }),
+        ...lg.entries.map((x) => el("div", { className: "soft", textContent: `${x.name} · ${when(x.started_at)} → ${x.ended_at ? new Date(x.ended_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "now"} · ${hm(x.minutes)}${x.step && x.step !== page?.task?.title ? ` · ${x.step}` : ""}${x.end_reason && !["switched", "end_of_day"].includes(x.end_reason) ? ` · left: ${x.end_reason}` : ""}${x.note ? ` (${x.note})` : ""}` }))));
+  }).catch(() => {}).then(() => rpc("task_cost", { p_task: id })).then((c) => { if (c?.money_ok && (c.total || c.minutes)) $("pTime").append(el("div", { className: "small", textContent:
     `Cost so far: ${money(c.total)} = labor ${money(c.labor)}${c.overhead != null ? ` + overhead ${money(c.overhead)}` : ""}${c.parts ? ` + parts ${money(c.parts)}` : ""}${c.minutes_no_rate ? ` (${hm(c.minutes_no_rate)} has no pay rate yet)` : ""}` })); }).catch(() => {});
   $("pPos").textContent = d.pos.length ? "Parts: " + d.pos.map((p) => `${p.po_number} ${p.vendor ?? ""} (${p.status})`).join(", ") : "";
   $("pDetails").textContent = t.details ?? "";
@@ -475,6 +482,7 @@ async function openJob(id, quiet = false) {
   $("jEmails").replaceChildren(...(d.emails.length ? d.emails.map((e) => el("div", { className: "person" }, el("div", { className: "soft small", textContent: `${when(e.at)} · ${e.from_name ?? ""}` }),
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
+  rpc("job_forecast", { p_job: id }).then((f) => $("jForecast").replaceChildren(...(f ? [forecastLine(f)] : []))).catch(() => $("jForecast").replaceChildren());
   $("jNewTask").onclick = () => { $("newTask").onclick(); $("nJob").value = j.job_number; };
   if (!$("jobDlg").open) $("jobDlg").showModal();
 }
@@ -486,8 +494,14 @@ function clockSwitch(t, big = false) {
   const on = state.clock?.task_id === t.id;
   return el("button", { className: `clock-sw${on ? " on" : ""}${big ? " big-sw" : ""}`, title: on ? "Tap to clock out" : "Tap to clock in (clocks you out of anything else)",
     onclick: (e) => { e.stopPropagation(); on ? clockTo(null, "end_of_day") : clockIn(t); } },
-    el("span", { className: "knob" }), el("span", { textContent: on ? "Clocked in" : "Clock in" }));
+    el("span", { className: "knob" }),
+    on ? (() => { const n = el("span", { className: "tick", textContent: "⏱ 0:00" }); n.dataset.since = t.my_since ?? state.clock?.started_at ?? new Date().toISOString(); return n; })() : el("span", { textContent: "Clock in" }),
+    t.minutes_total ? el("span", { className: "soft small", textContent: `· ${hm(t.minutes_total)} total` }) : null);
 }
+// Live counters on clock buttons and the clock bar.
+const dur = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${m}:${String(x).padStart(2, "0")}`; };
+setInterval(() => document.querySelectorAll(".tick[data-since]").forEach((n) => (n.textContent = `⏱ ${dur(Date.now() - new Date(n.dataset.since).getTime())}`)), 1000);
 async function clockIn(t) {
   const was = state.clock?.task_id && state.clock.task_id !== t.id ? { id: state.clock.task_id, title: state.clock.title } : null;
   try {
@@ -772,6 +786,55 @@ $("ohSave").onclick = async () => {
   try { const v = await rpc("overhead_set", { p_per_hour: $("ohRate").value === "" ? null : Number($("ohRate").value),
       p_monthly: $("ohMonthly").value === "" ? null : Number($("ohMonthly").value), p_hours: $("ohHours").value === "" ? null : Number($("ohHours").value) });
     toast(`Overhead set to $${v}/shop hour.`); loadMoney(); } catch (e) { toast(e.message); }
+};
+
+
+// ---------- How long will it take? ----------
+const wk = (days) => days == null ? "–" : days < 9 ? `${Math.round(days)} work days` : `${(days / 6).toFixed(1)} weeks`;
+function estText(e) {
+  const parts = [];
+  if (e.before_shop_days) parts.push(`${wk(e.before_shop_days)} before the shop (drawings, approval, material)`);
+  if (e.queue_weeks != null) parts.push(`${e.queue_weeks} weeks of shop work already ahead of it (${e.queue_hours} h)`);
+  if (e.own_weeks != null) parts.push(`about ${e.shop_hours} shop hours for this work (${e.own_weeks} weeks)`);
+  else if (e.shop_hours != null) parts.push(`about ${e.shop_hours} shop hours for this work`);
+  return parts;
+}
+function forecastLine(f) {
+  const late = f.late_by_days;
+  return el("div", { className: `card forecast ${late > 3 ? "warn" : ""}` },
+    el("b", { textContent: `History says it ships about ${fmtDate(f.ship_by)} (${wk(f.total_days)} from today)` }),
+    f.planned_end ? el("span", { className: "soft", textContent: ` · Innergy plan ${fmtDate(f.planned_end)}${late > 3 ? ` · about ${late} days later than planned` : late < -3 ? " · ahead of plan" : " · on plan"}` }) : null,
+    el("div", { className: "soft small", textContent: [...estText(f), ...(f.notes ?? [])].join(" · ") }));
+}
+$("estGo").onclick = async () => {
+  try {
+    const e = await rpc("shop_estimate", { p_price: Number($("estPrice").value || 0), p_kind: $("estKind").value, p_design: $("estDesign").checked, p_exclude_job: null });
+    const h = e.history;
+    $("estOut").replaceChildren(el("div", { className: "card forecast" },
+      el("div", { className: "big-n", textContent: `About ${wk(e.total_days)} · ships around ${fmtDate(e.ship_by)}` }),
+      ...estText(e).map((t) => el("div", { textContent: `• ${t}` })),
+      h ? el("div", { className: "soft small", textContent: `Our last 12 months of ${$("estKind").selectedOptions[0].textContent.toLowerCase()} work: usually ${wk(h.median)} from work order to shipped (fast ${wk(h.fast)}, slow ${wk(h.slow)}; ${h.n} work orders).` }) : null,
+      e.rate_source ? el("div", { className: "soft small", textContent: `$${e.sales_per_hour} of work per shop hour, ${e.rate_source}.` }) : null,
+      ...(e.notes ?? []).map((n) => el("div", { className: "warn small", textContent: n }))));
+  } catch (er) { toast(er.message); }
+};
+async function loadLearned() {
+  let l; try { l = await rpc("learned_times"); } catch (_) { return; }
+  const names = { custom: "Custom jobs", rehau: "Rehau orders", install: "Installs", drafting: "Drafting" };
+  $("capHours").value = l.settings?.hours_per_week ?? ""; $("capRate").value = l.settings?.sales_per_shop_hour ?? "";
+  $("learnOut").replaceChildren(
+    el("div", { textContent: "Work order to shipped, last 12 months:" }),
+    ...Object.entries(l.lead_times ?? {}).map(([k, v]) => el("div", { className: "soft", textContent: `• ${names[k] ?? k}: usually ${wk(v.median)} (fast ${wk(v.fast)}, slow ${wk(v.slow)}), ${v.n} work orders` })),
+    el("div", { textContent: `Days in each Innergy step (learning since ${fmtDate(String(l.history_from ?? "").slice(0, 10))}):` }),
+    ...((l.steps ?? []).filter((s) => s.n >= 1).length ? l.steps.filter((s) => s.n >= 1).map((s) => el("div", { className: "soft", textContent: `• ${s.step}: ${s.median_days} days (${s.n} moves)` }))
+      : [el("div", { className: "soft", textContent: "• Not enough step moves yet. This fills in as work orders move through Innergy." })]),
+    el("div", { className: "soft", textContent: l.rate?.per_hour ? `Learned: $${l.rate.per_hour} of work per clocked shop hour (${l.rate.jobs} jobs, ${l.rate.hours} h).`
+      : `Clocked shop hours on shipped jobs: ${l.rate?.hours ?? 0} h on ${l.rate?.jobs ?? 0} jobs. Needs 3 jobs with real hours to learn $ per hour.` }));
+}
+$("estBox").ontoggle = () => { if ($("estBox").open) loadLearned(); };
+$("capSave").onclick = async () => {
+  try { await rpc("shop_capacity_set", { p_hours_per_week: $("capHours").value === "" ? null : Number($("capHours").value), p_sales_per_hour: $("capRate").value === "" ? null : Number($("capRate").value) });
+    toast("Saved."); loadLearned(); } catch (e) { toast(e.message); }
 };
 
 // ---------- Calendar ----------

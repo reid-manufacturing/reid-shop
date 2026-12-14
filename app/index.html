@@ -71,6 +71,23 @@
         <input id="jobFind" placeholder="Find a job, customer or PM" style="width:260px">
         <select id="jobShow" style="width:auto"><option value="active">Active</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="all">All, including done</option></select>
       </div></div>
+    <details id="estBox" class="card est">
+      <summary><b>⏱ How long will it take?</b> <span class="soft small">Estimate when new work would ship, from how long our work really takes</span></summary>
+      <div class="row">
+        <label>Price before tax $ <input id="estPrice" type="number" min="0" style="width:140px"></label>
+        <label>Kind of work <select id="estKind" style="width:auto"><option value="custom">Custom job</option><option value="rehau">Rehau order</option><option value="install">Install</option><option value="drafting">Drafting only</option></select></label>
+        <label class="row small"><input id="estDesign" type="checkbox" checked style="width:auto"> Still needs drawings and approval</label>
+        <button id="estGo" class="btn">Estimate</button>
+      </div>
+      <div id="estOut"></div>
+      <details class="small"><summary>What we've learned · shop capacity</summary>
+        <div id="learnOut"></div>
+        <div class="row"><label>Shop hours per week (all floor people) <input id="capHours" type="number" min="0" style="width:110px"></label>
+          <label>$ of work per shop hour <input id="capRate" type="number" min="0" style="width:110px"></label>
+          <button id="capSave" class="btn ghost">Save</button></div>
+        <p class="soft small">These two stand in until the time clock has real shop hours on at least 3 shipped jobs; then the $ per hour is learned automatically.</p>
+      </details>
+    </details>
     <div id="jobList"></div>
   </section>
 
@@ -239,6 +256,7 @@
   <div id="jBarText" class="soft small"></div>
   <div id="jMoney"></div>
   <div id="jFlow" class="flowbar"></div>
+  <div id="jForecast"></div>
   <div class="cols">
     <div>
       <div class="row between"><h3>Tasks</h3><button id="jNewTask" class="chip">+ Task for this job</button></div>

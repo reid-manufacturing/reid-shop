@@ -19,6 +19,7 @@
     <button data-tab="mine" class="on">My tasks</button>
     <button data-tab="needs">Needs you <span id="needsN" class="count" hidden></span></button>
     <button data-tab="all">Everyone</button>
+    <button data-tab="jobs">Jobs</button>
     <button data-tab="cal">Calendar</button>
     <button data-tab="lead" id="leadTab" hidden>Lead</button>
   </nav>
@@ -52,6 +53,15 @@
       <label style="flex:0 0 auto">Show <select id="allColor" style="width:auto"><option value="">All</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="yellow">Waiting</option><option value="none">Nobody has it</option></select></label></div>
     <div id="peopleChips" class="chips"></div>
     <div id="allList"></div>
+  </section>
+
+  <section id="jobs" hidden>
+    <div class="row between"><h2>Jobs</h2>
+      <div class="row">
+        <input id="jobFind" placeholder="Find a job, customer or PM" style="width:260px">
+        <select id="jobShow" style="width:auto"><option value="active">Active</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="all">All, including done</option></select>
+      </div></div>
+    <div id="jobList"></div>
   </section>
 
   <section id="cal" hidden>
@@ -172,6 +182,39 @@
       <div id="pTime" class="soft"></div>
       <div id="pPos" class="soft"></div>
       <div id="pDetails" class="pre soft"></div>
+    </div>
+  </div>
+</dialog>
+
+<!-- One job: its whole dashboard -->
+<dialog id="jobDlg" class="page">
+  <div class="pagehead">
+    <div class="stripe" id="jStripe"></div>
+    <div style="flex:1">
+      <h2 id="jTitle" style="margin:2px 0"></h2>
+      <div id="jMeta" class="soft"></div>
+    </div>
+    <button id="jClose" class="link">✕ Close</button>
+  </div>
+  <div class="prog wide"><div id="jBar"></div></div>
+  <div id="jBarText" class="soft small"></div>
+  <div id="jMoney"></div>
+  <div class="cols">
+    <div>
+      <div class="row between"><h3>Tasks</h3><button id="jNewTask" class="chip">+ Task for this job</button></div>
+      <div id="jTasks"></div>
+      <h3>Work orders</h3>
+      <div id="jWos"></div>
+      <h3>What's been happening</h3>
+      <div id="jActivity" class="thread"></div>
+    </div>
+    <div>
+      <h3>Purchases</h3>
+      <div id="jPos"></div>
+      <h3>Time</h3>
+      <div id="jTime" class="soft"></div>
+      <h3>Emails about this job</h3>
+      <div id="jEmails"></div>
     </div>
   </div>
 </dialog>

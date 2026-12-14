@@ -56,10 +56,10 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "all", "cal", "lead"].forEach((x) => show(x, x === t));
+  ["mine", "needs", "all", "jobs", "cal", "lead"].forEach((x) => show(x, x === t));
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, all: loadAll, cal: loadCal, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, all: loadAll, jobs: loadJobs, cal: loadCal, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -286,6 +286,7 @@ async function openTask(id, quiet = false) {
   $("pStripe").className = `stripe c-${t.color}`;
   fill($("pParent"), t.parent_id ? el("a", { href: "#", textContent: `↑ Step of: ${t.parent_title}`, onclick: (e) => { e.preventDefault(); openTask(t.parent_id); } }) : "");
   $("pTitle").textContent = t.title;
+  if (t.job_id) $("pParent").append(el("a", { href: "#", style: "margin-left:10px", textContent: `📁 ${t.job_number} ${t.job_name ?? ""}`, onclick: (e) => { e.preventDefault(); openJob(t.job_id); } }));
   $("pMeta").textContent = [t.assignee ? `Owner: ${t.assignee}` : (t.suggested ? `Claude suggests ${t.suggested}` : "Nobody has it yet"), STATUS[t.status] ?? t.status,
     COLOR_WORD[t.color], t.job_number ? `${t.job_number} ${t.job_name ?? ""}` : null, t.wo_number, t.po_number,
     t.created_by ? `made by ${t.created_by}` : (t.claude ? "made by Claude" : null)].filter(Boolean).join(" · ");
@@ -407,6 +408,79 @@ async function loadAll() {
 }
 $("allColor").onchange = () => loadAll();
 
+
+// ---------- Jobs: every job is a box with its own dashboard ----------
+const money = (n) => n == null ? "–" : `$${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+let jobsCache = null, jobsAll = false;
+async function loadJobs() {
+  const all = $("jobShow").value === "all";
+  if (!jobsCache || jobsAll !== all) { jobsCache = await rpc("jobs_list", { p_all: all }); jobsAll = all; }
+  const q = $("jobFind").value.trim().toLowerCase(), f = $("jobShow").value;
+  let list = jobsCache.filter((j) => !q || [j.job_number, j.name, j.customer, j.pm].join(" ").toLowerCase().includes(q));
+  if (f === "red" || f === "orange") list = list.filter((j) => j.color === f);
+  $("jobList").replaceChildren(...(list.length ? list.slice(0, 200).map(jobCard) : [el("p", { className: "soft", textContent: "No jobs match." })]));
+}
+function jobCard(j) {
+  const m = j.money;
+  const card = el("div", { className: `card task c-${j.color}`, title: COLOR_WORD[j.color] ?? "" },
+    el("div", { className: "body", onclick: () => openJob(j.id) },
+      el("div", { className: "title" }, el("span", { className: "pill", textContent: j.job_number }), ` ${j.name ?? ""}`,
+        j.tasks_late ? el("span", { className: "pill urgent", textContent: `${j.tasks_late} late` }) : null),
+      el("div", { className: "meta", textContent: [j.customer, j.pm ? `PM ${j.pm}` : null, j.step, j.next_end ? `next out ${fmtDate(j.next_end)}` : null,
+        `${j.wos_open}/${j.wos} work orders open`, j.tasks_open ? `${j.tasks_open} tasks` : null].filter(Boolean).join(" · ") }),
+      m && m.contract ? el("div", { className: "meta", textContent: `Contract ${money(m.contract)} · billed ${money(m.billed)} · cost so far ${money(m.actual_cost)}` }) : null),
+    el("div", { className: "prog" }, el("div", { style: `width:${j.progress?.pct ?? 0}%` })),
+    el("div", { className: "barlabel", textContent: `${j.progress?.pct ?? 0}%` }));
+  return card;
+}
+$("jobFind").oninput = () => loadJobs();
+$("jobShow").onchange = () => loadJobs();
+
+let openJobId = null;
+async function openJob(id, quiet = false) {
+  openJobId = id;
+  let d; try { d = await rpc("job_page", { p_job: id }); } catch (e) { if (!quiet) toast(e.message); return; }
+  const j = d.job;
+  $("jStripe").className = `stripe c-${j.color}`;
+  $("jTitle").textContent = `${j.job_number} ${j.name ?? ""}`;
+  $("jMeta").textContent = [j.customer, j.pm ? `PM ${j.pm}` : null, j.address, COLOR_WORD[j.color], j.innergy_status].filter(Boolean).join(" · ");
+  $("jBar").style.width = `${j.progress?.pct ?? 0}%`;
+  $("jBarText").textContent = `${j.progress?.pct ?? 0}% through the work orders · ${j.wos_open} of ${j.wos} still open${j.next_end ? ` · next one due out ${fmtDate(j.next_end)}` : ""}`;
+  // Money (owners / accounting only)
+  const m = d.money;
+  if (d.money_ok && m) {
+    const cost = (m.innergy_actual_cost ?? 0) + (m.labor ?? 0) + (m.overhead ?? 0);
+    const projCost = Math.max(m.innergy_projected_cost ?? 0, m.innergy_est_cost ?? 0, m.innergy_actual_cost ?? 0) + (m.labor ?? 0) + (m.overhead ?? 0);
+    const profit = (m.contract_pretax ?? m.contract ?? 0) - projCost;
+    const row = (k, v, cls = "") => el("div", { className: `mrow ${cls}` }, el("span", { textContent: k }), el("b", { textContent: v }));
+    $("jMoney").replaceChildren(el("div", { className: "card money" },
+      el("div", { className: "mgrid" },
+        row("Contract", money(m.contract)), row("Billed", money(m.billed)), row("Left to bill", money((m.contract ?? 0) - (m.billed ?? 0))),
+        row("Materials & costs in Innergy", money(m.innergy_actual_cost)), row("Labor (clocked × rate)", money(m.labor)),
+        row("Overhead", m.overhead_rate == null ? "rate not set" : money(m.overhead)), row("Cost so far", money(cost)),
+        row("Projected cost", money(projCost)), row("Projected profit", money(profit), profit < 0 ? "neg" : "pos")),
+      el("div", { className: "soft small", textContent: [
+        m.minutes_no_rate ? `${hm(m.minutes_no_rate)} clocked by people with no pay rate set yet.` : null,
+        m.reid_buy ? `Reid Buy purchases for this job: ${money(m.reid_buy)} (already counted in Innergy once imported).` : null,
+        m.synced_at ? `Innergy numbers as of ${when(m.synced_at)}.` : "No Innergy money numbers yet."].filter(Boolean).join(" ") })));
+  } else $("jMoney").replaceChildren();
+  $("jTasks").replaceChildren(...(d.tasks.length ? d.tasks.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft small", textContent: "No tasks on this job yet." })]));
+  $("jWos").replaceChildren(...(d.work_orders.length ? d.work_orders.map((w) => el("div", { className: `step c-${w.color}`, title: COLOR_WORD[w.color] },
+    el("div", { style: "flex:1" }, el("b", { textContent: `${w.wo_number} ` }), w.name ?? "",
+      el("div", { className: "soft small", textContent: [w.step, w.material_needed ? `material by ${fmtDate(w.material_needed)}` : null, w.planned_end ? `out ${fmtDate(w.planned_end)}` : null, w.tasks ? `${w.tasks} tasks` : null].filter(Boolean).join(" · ") }),
+      el("div", { className: "prog thin" }, el("div", { style: `width:${w.pct}%` }))))) : [el("p", { className: "soft small", textContent: "No work orders." })]));
+  $("jActivity").replaceChildren(...(d.activity.length ? d.activity.map((a) => el("div", { className: "ev", style: "text-align:left;cursor:pointer", onclick: () => openTask(a.task_id),
+    textContent: `${when(a.at)} · ${a.who ?? ""} · ${a.task}: ${a.kind === "message" ? a.text : a.kind.replace(/_/g, " ") + (a.text ? ` ${a.text}` : "")}` })) : [el("p", { className: "soft small", textContent: "Nothing yet." })]));
+  $("jPos").replaceChildren(...(d.pos.length ? d.pos.map((p) => el("div", { className: "person" }, el("b", { textContent: p.po_number }),
+    ` ${p.vendor} · ${p.status}${p.for_job != null ? ` · ${money(p.for_job)} for this job` : p.total != null ? ` · ${money(p.total)}` : ""}${p.expected_at ? ` · expected ${fmtDate(p.expected_at)}` : ""}`)) : [el("p", { className: "soft small", textContent: "No purchases yet." })]));
+  $("jTime").textContent = d.minutes ? `${hm(d.minutes)} total: ` + d.time.map((t) => `${t.name} ${hm(t.minutes)}`).join(", ") : "No time clocked on this job yet.";
+  $("jEmails").replaceChildren(...(d.emails.length ? d.emails.map((e) => el("div", { className: "person" }, el("div", { className: "soft small", textContent: `${when(e.at)} · ${e.from_name ?? ""}` }),
+    el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
+  $("jNewTask").onclick = () => { $("newTask").onclick(); $("nJob").value = j.job_number; };
+  if (!$("jobDlg").open) $("jobDlg").showModal();
+}
+$("jClose").onclick = () => $("jobDlg").close();
+
 // ---------- Calendar ----------
 let calDay = new Date(); calDay.setHours(12, 0, 0, 0);
 function calRange() {
@@ -417,7 +491,7 @@ function calRange() {
 }
 async function loadCal() {
   const [from, n] = calRange(); const to = new Date(from); to.setDate(from.getDate() + n - 1);
-  const d = await rpc("tasks_all", { p_from: ymd(from), p_to: ymd(to) });
+  const [d, jd] = await Promise.all([rpc("tasks_all", { p_from: ymd(from), p_to: ymd(to) }), rpc("job_dates", { p_from: ymd(from), p_to: ymd(to) }).catch(() => [])]);
   const who = $("calWho").value === "me" ? state.me.id : $("calWho").value;
   const tasks = d.tasks.filter((t) => !who || t.assignee_id === who);
   const v = $("calView").value;
@@ -432,7 +506,9 @@ async function loadCal() {
     const cell = el("div", { className: `day${key === today ? " today" : ""}${v === "month" && day.getMonth() !== calDay.getMonth() ? " other" : ""}` },
       el("div", { className: "dhead", textContent: day.toLocaleDateString([], v === "month" ? { day: "numeric" } : { weekday: "short", month: "numeric", day: "numeric" }) }),
       ...tasks.filter((t) => t.starts_on === key).map((t) => calItem(t, false)),
-      ...tasks.filter((t) => t.due_on === key).map((t) => calItem(t, true)));
+      ...tasks.filter((t) => t.due_on === key).map((t) => calItem(t, true)),
+      ...(who ? [] : jd.filter((x) => x.date === key).map((x) => el("div", { className: `ci job c-${x.color}`, title: `${x.job_number} ${x.name} · ${x.wo_number} ${x.wo_name ?? ""} · ${x.step ?? ""}`,
+        textContent: `🚚 ${x.job_number} ${x.wo_name ?? x.name ?? ""}`, onclick: () => openJob(x.job_id) }))));
     cell.ondragover = (e) => { e.preventDefault(); cell.classList.add("drop"); };
     cell.ondragleave = () => cell.classList.remove("drop");
     cell.ondrop = async (e) => { e.preventDefault(); cell.classList.remove("drop"); const id = e.dataTransfer.getData("text/plain");

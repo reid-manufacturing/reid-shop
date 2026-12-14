@@ -102,3 +102,8 @@ select.multi{height:auto;min-height:38px}
 .ci.due{background:none;border:1px dashed var(--soft);border-left-width:4px;font-weight:600}
 .unsched{grid-column:1/-1;background:var(--card);border:1px dashed var(--line);border-radius:8px;padding:6px;display:flex;flex-wrap:wrap;gap:4px;align-items:center}
 .unsched .dhead{flex-basis:100%}.unsched .ci{max-width:240px}
+.money{margin:10px 0}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:6px 18px}
+.mrow{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:3px 0}
+.mrow.pos b{color:var(--c-green)}.mrow.neg b{color:var(--c-red)}
+.ci.job{background:light-dark(#eef2ff,#1b2550);font-weight:600}

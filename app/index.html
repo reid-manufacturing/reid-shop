@@ -268,6 +268,7 @@
   <div id="jMoney"></div>
   <div id="jFlow" class="flowbar"></div>
   <div id="jForecast"></div>
+  <div id="jNotes"></div>
   <div class="cols">
     <div>
       <div class="row between"><h3>Tasks</h3><button id="jNewTask" class="chip">+ Task for this job</button></div>
@@ -319,6 +320,18 @@
     <button id="flowClose" class="link">✕ Close</button></div>
   <div id="flowBody"></div>
 </dialog>
+
+<!-- Ask or tell Claude -->
+<button id="cbOpen" class="cb-fab" hidden title="Ask or tell Claude">✦ Claude</button>
+<aside id="cbPanel" class="cb-panel" hidden>
+  <div class="cb-head"><b>✦ Ask or tell Claude</b> <span id="cbWhere" class="soft small"></span> <button id="cbClose" class="link">Close</button></div>
+  <div id="cbLog" class="cb-log">
+    <p class="soft small">Ask anything you're allowed to see: "When does the maple for 1530 ship?" "What's Glen working on?" "Which jobs are late?"<br>
+    Or tell it something to remember: "Rugby says the maple ships Thursday." "The GC moved install to the 20th." It's saved to the job for everyone.</p>
+  </div>
+  <div class="cb-in"><textarea id="cbSaid" rows="2" placeholder="Ask or tell Claude…"></textarea>
+    <div class="row"><button id="cbMic" class="btn ghost" type="button">🎤</button><button id="cbGo" class="btn" type="button">Send</button></div></div>
+</aside>
 
 <!-- Can't take it -->
 <dialog id="decDlg">

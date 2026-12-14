@@ -50,6 +50,7 @@ async function start() {
   navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) { const u = new URL(e.data.open, location.href); location.hash = u.hash; } });
   if (localStorage.getItem("reidBig") === "1") document.body.classList.add("big-ui");
   openFromLink();
+  show("cbOpen", true);
 }
 
 function fillPeople(sel, keepFirst = false, keepN = 1) {
@@ -494,6 +495,7 @@ async function openJob(id, quiet = false) {
   $("jEmails").replaceChildren(...(d.emails.length ? d.emails.map((e) => el("div", { className: "person" }, el("div", { className: "soft small", textContent: `${when(e.at)} · ${e.from_name ?? ""}` }),
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
+  jobNotes(id);
   $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for this job", onclick: () => showQr(`${j.job_number} ${j.name ?? ""}`, [{ label: `${j.job_number} ${j.name ?? ""}`, url: `${APP_URL}#job=${j.id}` }]) }));
   rpc("job_forecast", { p_job: id }).then((f) => $("jForecast").replaceChildren(...(f ? [forecastLine(f)] : []))).catch(() => $("jForecast").replaceChildren());
   $("jNewTask").onclick = () => { $("newTask").onclick(); $("nJob").value = j.job_number; };
@@ -945,6 +947,57 @@ $("bellOff").onclick = async () => {
 };
 $("bellTest").onclick = async () => { try { await rpc("push_test"); toast("Test sent. It should pop up in a few seconds."); } catch (e) { toast(e.message); } };
 document.querySelectorAll("#bellDlg [data-pref]").forEach((c) => (c.onchange = async () => { try { await rpc("notify_prefs", { p: { [c.dataset.pref]: c.checked } }); } catch (e) { toast(e.message); } }));
+
+
+// ---------- Ask or tell Claude ----------
+const cbHist = [];
+function cbWhere() { const t = $("taskDlg").open ? openId : null, j = $("jobDlg").open ? openJobId : null; return { task_id: t, job_id: j }; }
+$("cbOpen").onclick = () => { show("cbPanel", true); show("cbOpen", false); const w = cbWhere();
+  $("cbWhere").textContent = w.task_id ? "· about this task" : w.job_id ? "· about this job" : ""; $("cbSaid").focus(); };
+$("cbClose").onclick = () => { show("cbPanel", false); show("cbOpen", true); };
+function cbAdd(who, node) { const b = el("div", { className: `cb-msg ${who}` }, node); $("cbLog").append(b); $("cbLog").scrollTop = $("cbLog").scrollHeight; return b; }
+async function cbSend() {
+  const said = $("cbSaid").value.trim(); if (!said) return;
+  if (cbMicOn) cbMicOn.stop();
+  $("cbSaid").value = ""; cbAdd("me", said);
+  const wait = cbAdd("claude", el("span", { className: "soft", textContent: "Looking…" }));
+  $("cbGo").disabled = true;
+  try {
+    const { data, error } = await sb.functions.invoke("claude-box", { body: { said, history: cbHist.slice(-8), page: cbWhere() } });
+    if (error) { let m = error.message; try { m = (await error.context.json()).error ?? m; } catch (_) {} throw new Error(m); }
+    if (data?.error) throw new Error(data.error);
+    cbHist.push({ role: "me", text: said }, { role: "claude", text: data.answer });
+    wait.replaceChildren(el("div", { className: "cb-text", textContent: data.answer }),
+      ...(data.saved ?? []).map((s) => el("div", { className: "pill ok small", textContent: `📌 Saved${s.job ? ` to ${s.job.split(" ")[0]}` : ""}${s.visibility !== "everyone" ? ` (${LEVELS[s.visibility] ?? s.visibility} only)` : ""}` })),
+      el("div", { className: "row wrap" }, ...(data.looked ?? []).map((l) => el("button", { className: "chip", textContent: (l.kind === "job" ? "📁 " : "☑ ") + l.label,
+        onclick: () => l.kind === "job" ? (tab("jobs"), openJob(l.id)) : openTask(l.id) }))),
+      ...(data.proposals ?? []).map((p) => el("div", { className: "card small" }, el("b", { textContent: "Make this a task? " }), p.title, p.job_number ? ` (${p.job_number})` : "",
+        el("button", { className: "btn ok", textContent: "Make task", onclick: async (e) => {
+          try { await rpc("task_create", { p: { title: p.title, details: p.details ?? "", job_number: p.job_number ?? "", due_on: p.due_on ?? "", priority: "normal", assignee_id: "", starts_on: "", visibility: "everyone" } });
+            e.target.disabled = true; e.target.textContent = "Made ✓"; refresh(); } catch (er) { toast(er.message); } } }))));
+    if ((data.saved ?? []).length && $("jobDlg").open) jobNotes(openJobId);
+  } catch (e) { wait.replaceChildren(el("span", { className: "warn", textContent: e.message })); }
+  finally { $("cbGo").disabled = false; }
+}
+$("cbGo").onclick = cbSend;
+$("cbSaid").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); cbSend(); } };
+let cbMicOn = null;
+$("cbMic").onclick = () => {
+  if (!SR) return toast("This browser can't take voice. Try Chrome or Edge.");
+  if (cbMicOn) { cbMicOn.stop(); return; }
+  const box = $("cbSaid"), start = box.value ? box.value + " " : "";
+  cbMicOn = new SR(); cbMicOn.lang = "en-US"; cbMicOn.continuous = true; cbMicOn.interimResults = true;
+  cbMicOn.onresult = (e) => { let t = ""; for (const r of e.results) t += r[0].transcript; box.value = start + t; };
+  cbMicOn.onend = () => { cbMicOn = null; $("cbMic").classList.remove("live"); $("cbMic").textContent = "🎤"; };
+  cbMicOn.start(); $("cbMic").classList.add("live"); $("cbMic").textContent = "⏹";
+};
+
+// Notes people told Claude, on the job page.
+async function jobNotes(id) {
+  let n = []; try { n = await rpc("brain_notes_list", { p_job: id, p_limit: 30 }); } catch (_) {}
+  $("jNotes").replaceChildren(...(n.length ? [el("h3", { textContent: `📌 What people told Claude (${n.length})` }),
+    ...n.map((x) => el("div", { className: "note-line" }, el("span", { className: "soft small", textContent: `${fmtDate(x.at.slice(0, 10))} · ${x.who}${x.visibility !== "everyone" ? ` · ${LEVELS[x.visibility] ?? x.visibility} only` : ""}: ` }), x.said))] : []));
+}
 
 // ---------- Calendar ----------
 let calDay = new Date(); calDay.setHours(12, 0, 0, 0);

@@ -8,6 +8,11 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="app.css">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#13204a">
+<link rel="apple-touch-icon" href="icon-512.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Reid">
 </head>
 <body>
 <!-- Reid portal (Tyler 12/14/2026): tasks, delegation, clocking onto tasks, blockers.
@@ -24,7 +29,7 @@
     <button data-tab="money" id="moneyTab" hidden>Money</button>
     <button data-tab="lead" id="leadTab" hidden>Lead</button>
   </nav>
-  <div class="who"><span id="whoName"></span> <button id="signOut" class="link" hidden>Sign out</button></div>
+  <div class="who"><button id="bigBtn" class="link" title="Big buttons for the shop floor">📱</button> <button id="bellBtn" class="link" title="Notifications">🔔</button> <span id="whoName"></span> <button id="signOut" class="link" hidden>Sign out</button></div>
 </header>
 
 <main>
@@ -37,6 +42,7 @@
 
   <section id="mine" hidden>
     <div id="clockBar" class="clock card"></div>
+    <div id="brief" class="card brief" hidden></div>
     <div class="card quick">
       <div class="row"><input id="quickTitle" list="quickOpts" placeholder="What are you working on? Pick or type…" style="flex:1">
         <input id="quickJob" placeholder="Job # (optional)" style="width:150px"><button id="quickGo" class="btn">▶ Clock in</button></div>
@@ -133,7 +139,12 @@
     <div id="wfList"></div>
     <h2>Slipping</h2><div id="slipList"></div>
     <h2>Claude's picks waiting for you</h2><div id="suggestList"></div>
-    <h2>Everyone</h2><div id="peopleList" class="people"></div>
+    <h2>Everyone</h2>
+    <p class="soft small">Set who each person reports to. Work given down the line is an assignment; given up or across, it's a request. Either way they accept it or say why they can't.</p>
+    <div id="peopleList" class="people"></div>
+    <h2>QR codes for stations</h2>
+    <p class="soft small">Print and tape these up. Scanning one with a phone clocks that person in on the everyday task (it's made for them if needed).</p>
+    <button id="qrStations" class="btn ghost">Print station QR codes</button>
     <h2>Claude may assign on its own</h2>
     <p class="soft">Off = Claude only suggests and a lead approves. Turn a kind on once Claude is getting it right.</p>
     <div id="kindList"></div>
@@ -307,6 +318,52 @@
     <select id="flowView" style="width:auto"><option value="timeline">Timeline</option><option value="map">Map</option></select>
     <button id="flowClose" class="link">✕ Close</button></div>
   <div id="flowBody"></div>
+</dialog>
+
+<!-- Can't take it -->
+<dialog id="decDlg">
+  <form method="dialog">
+    <h2>Can't take "<span id="decTask"></span>"?</h2>
+    <p class="soft">It goes back to <span id="decTo">whoever gave it</span> with your reason.</p>
+    <div class="whys" id="decWhy">
+      <button type="button" data-why="busy">Too much on my plate</button>
+      <button type="button" data-why="skill">Not something I know how to do</button>
+      <button type="button" data-why="info">I need more information first</button>
+      <button type="button" data-why="tools">I don't have the tools or parts</button>
+      <button type="button" data-why="other">Something else</button>
+    </div>
+    <label>A little more (optional unless info / something else) <textarea id="decNote" rows="2"></textarea></label>
+    <label>Someone who could <select id="decWho"><option value="">(no suggestion)</option></select></label>
+    <p id="decMsg" class="warn small"></p>
+    <div class="row"><button type="button" id="decGo" class="btn" disabled>Send it back</button><button class="btn ghost">Never mind</button></div>
+  </form>
+</dialog>
+
+<!-- Notifications -->
+<dialog id="bellDlg">
+  <form method="dialog">
+    <h2>🔔 Notifications</h2>
+    <p id="bellState" class="soft"></p>
+    <div class="row"><button type="button" id="bellOn" class="btn">Turn on for this device</button><button type="button" id="bellOff" class="btn ghost">Turn off here</button><button type="button" id="bellTest" class="btn ghost">Send me a test</button></div>
+    <p class="soft small">On iPhone: first tap Share → Add to Home Screen, open Reid from the home screen, then turn this on.</p>
+    <h3>Tell me when</h3>
+    <label class="row"><input type="checkbox" data-pref="assigned" style="width:auto"> Someone gives me a task</label>
+    <label class="row"><input type="checkbox" data-pref="asks" style="width:auto"> Someone needs my answer</label>
+    <label class="row"><input type="checkbox" data-pref="ready" style="width:auto"> A step I'm waiting on is done</label>
+    <label class="row"><input type="checkbox" data-pref="messages" style="width:auto"> New messages on my tasks</label>
+    <label class="row"><input type="checkbox" data-pref="brief" style="width:auto"> Morning brief at 6:30 (Mon–Sat)</label>
+    <p class="soft small">Nothing buzzes 9 PM to 6 AM; those wait for the morning.</p>
+    <div class="row"><button class="btn ghost">Close</button></div>
+  </form>
+</dialog>
+
+<!-- QR code -->
+<dialog id="qrDlg">
+  <form method="dialog">
+    <h2 id="qrTitle"></h2>
+    <div id="qrBody" class="qrgrid"></div>
+    <div class="row"><button type="button" id="qrPrint" class="btn">Print</button><button class="btn ghost">Close</button></div>
+  </form>
 </dialog>
 
 <!-- How-to editor -->

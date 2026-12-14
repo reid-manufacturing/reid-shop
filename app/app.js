@@ -46,6 +46,10 @@ async function start() {
   show("nWhoWrap", !!state.me.can_assign);
   live();
   tab("mine");
+  if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) { const u = new URL(e.data.open, location.href); location.hash = u.hash; } });
+  if (localStorage.getItem("reidBig") === "1") document.body.classList.add("big-ui");
+  openFromLink();
 }
 
 function fillPeople(sel, keepFirst = false, keepN = 1) {
@@ -92,7 +96,7 @@ async function loadMine() {
   list.replaceChildren(...state.tasks.map((t, n) => taskCard(t, { drag: true, next: n === 0 })));
   show("mineEmpty", !state.tasks.length);
   dragSort(list, async (ids) => { try { await rpc("task_reorder", { p_person: state.me.id, p_ids: ids }); } catch (e) { toast(e.message); loadMine(); } });
-  loadQuick(); loadComing();
+  loadQuick(); loadComing(); loadBrief();
 }
 
 // Drag to reorder a list of cards.
@@ -123,14 +127,18 @@ function taskCard(t, o = {}) {
         t.new ? el("span", { className: "pill new", textContent: "new" }) : null,
         t.priority && t.priority !== "normal" ? el("span", { className: `pill ${t.priority}`, textContent: t.priority }) : null,
         t.status === "blocked" ? el("span", { className: "pill blocked", textContent: "waiting" }) : null,
-        t.claude ? el("span", { className: "pill claude", textContent: "Claude" }) : null, t.title,
+        t.claude ? el("span", { className: "pill claude", textContent: "Claude" }) : null,
+        t.to_accept ? el("span", { className: "pill new", textContent: t.given_by ? `from ${t.given_by.split(" ")[0]}` : "for you" }) : null, t.title,
         t.unread ? el("span", { className: "pill unread", textContent: `💬 ${t.unread}` }) : null),
       meta ? el("div", { className: "meta", textContent: meta }) : null,
       t.unblocks_title ? el("div", { className: "meta", textContent: `Unblocks: ${t.unblocks_title}` }) : null,
       waiting ? el("div", { className: "meta warn", textContent: `Waiting on: ${waiting}` }) : null),
     el("div", { className: "acts" },
-      mine ? clockSwitch(t) : null,
-      mine ? el("button", { className: "btn ok", textContent: "Done", onclick: () => done(t.id) }) : null,
+      mine && t.to_accept ? el("button", { className: "btn ok", textContent: "✓ Accept", onclick: (e) => { e.stopPropagation(); accept(t.id); } }) : null,
+      mine && t.to_accept ? el("button", { className: "btn ghost", textContent: "Can't take it", onclick: (e) => { e.stopPropagation(); openDecline(t); } }) : null,
+      mine && !t.to_accept ? clockSwitch(t) : null,
+      !mine && !t.assignee_id && !["done", "skipped", "cancelled", "waiting"].includes(t.status) ? el("button", { className: "btn ghost", textContent: "🙋 I'll take it", onclick: (e) => { e.stopPropagation(); volunteer(t); } }) : null,
+      mine && !t.to_accept ? el("button", { className: "btn ok", textContent: "Done", onclick: () => done(t.id) }) : null,
       !mine && t.status === "suggested" && t.suggested_id && state.me.lead ? el("button", { className: "btn ok", textContent: `Give to ${t.suggested.split(" ")[0]}`,
         onclick: async () => { try { await rpc("task_assign", { p_task: t.id, p_person: t.suggested_id }); refresh(); } catch (e) { toast(e.message); } } }) : null),
     el("div", { className: "tools" },
@@ -301,7 +309,11 @@ async function openTask(id, quiet = false) {
   $("pBarText").textContent = pg.steps ? `${pg.pct}% · ${pg.done} of ${pg.steps} steps done` : (t.status === "done" ? "Done" : "No steps yet. Add steps to see how far along it is.");
   const on = state.clock?.task_id === t.id;
   fill($("pActs"), 
-    mine && !["done", "skipped", "waiting"].includes(t.status) ? clockSwitch(t, true) : null,
+    mine && t.to_accept ? el("button", { className: "btn ok", textContent: "✓ Accept", onclick: () => accept(t.id) }) : null,
+    mine && t.to_accept ? el("button", { className: "btn ghost", textContent: "Can't take it", onclick: () => openDecline(t) }) : null,
+    mine && !t.to_accept && !["done", "skipped", "waiting"].includes(t.status) ? clockSwitch(t, true) : null,
+    !mine && !["done", "skipped", "cancelled"].includes(t.status) ? el("button", { className: "chip", textContent: t.assignee_id ? "🙋 Offer to help" : "🙋 I'll take it", onclick: () => volunteer(t) }) : null,
+    el("button", { className: "chip", textContent: "▦ QR", onclick: () => showQr(t.title, [{ label: t.title, url: `${APP_URL}#task=${t.id}` }]) }),
     t.workflow_id && !t.parent_id ? el("button", { className: "chip", textContent: "🗺 Timeline / map", onclick: () => openFlow(t.id, t.title) }) : null,
     d.can_work && t.status !== "done" ? el("button", { className: "btn ok", textContent: pg.steps && pg.done < pg.steps ? "Done (whole task)" : "Done", onclick: () => done(t.id) }) : null,
     t.has_email ? el("button", { className: "chip", textContent: "📧 Read email", onclick: () => readEmail(t.id) }) : null,
@@ -482,6 +494,7 @@ async function openJob(id, quiet = false) {
   $("jEmails").replaceChildren(...(d.emails.length ? d.emails.map((e) => el("div", { className: "person" }, el("div", { className: "soft small", textContent: `${when(e.at)} · ${e.from_name ?? ""}` }),
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
+  $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for this job", onclick: () => showQr(`${j.job_number} ${j.name ?? ""}`, [{ label: `${j.job_number} ${j.name ?? ""}`, url: `${APP_URL}#job=${j.id}` }]) }));
   rpc("job_forecast", { p_job: id }).then((f) => $("jForecast").replaceChildren(...(f ? [forecastLine(f)] : []))).catch(() => $("jForecast").replaceChildren());
   $("jNewTask").onclick = () => { $("newTask").onclick(); $("nJob").value = j.job_number; };
   if (!$("jobDlg").open) $("jobDlg").showModal();
@@ -837,6 +850,102 @@ $("capSave").onclick = async () => {
     toast("Saved."); loadLearned(); } catch (e) { toast(e.message); }
 };
 
+
+// ---------- Accept / can't take it / volunteer ----------
+async function accept(id) { try { await rpc("task_accept", { p_task: id }); toast("Accepted. It's on your list."); await refresh(); if ($("taskDlg").open) openTask(id, true); } catch (e) { toast(e.message); } }
+let decCtx = null;
+function openDecline(t) {
+  decCtx = { id: t.id, why: null };
+  $("decTask").textContent = t.title; $("decTo").textContent = t.given_by ?? "whoever gave it (or a lead)";
+  $("decNote").value = ""; $("decMsg").textContent = ""; $("decGo").disabled = true;
+  fillPeople($("decWho"), true); $("decWho").value = "";
+  document.querySelectorAll("#decWhy button").forEach((b) => b.classList.remove("on"));
+  $("decDlg").showModal();
+}
+document.querySelectorAll("#decWhy button").forEach((b) => (b.onclick = () => {
+  document.querySelectorAll("#decWhy button").forEach((x) => x.classList.toggle("on", x === b)); decCtx.why = b.dataset.why; $("decGo").disabled = false; }));
+$("decGo").onclick = async () => {
+  try { await rpc("task_decline", { p_task: decCtx.id, p_reason: decCtx.why, p_note: $("decNote").value.trim() || null, p_suggest: $("decWho").value || null });
+    $("decDlg").close(); if ($("taskDlg").open) $("taskDlg").close(); toast("Sent back with your reason."); refresh(); }
+  catch (e) { $("decMsg").textContent = e.message; }
+};
+async function volunteer(t) {
+  try { const r = await rpc("task_volunteer", { p_task: t.id, p_note: null });
+    toast({ taken: "It's yours.", offered: "Offered. A lead will OK it.", asked: `Asked ${t.assignee ?? "them"} if they want your help.`, mine: "It's already yours." }[r] ?? "Done.");
+    refresh(); if ($("taskDlg").open) openTask(t.id, true); } catch (e) { toast(e.message); }
+}
+
+// ---------- Morning brief on My tasks ----------
+async function loadBrief() {
+  let b; try { b = await rpc("my_brief"); } catch (_) { return; }
+  if (!b) return;
+  const bits = [b.to_accept ? `${b.to_accept} to accept` : null, b.asks ? `${b.asks} question${b.asks > 1 ? "s" : ""} for you` : null,
+    b.late ? `${b.late} late` : null, b.due_today ? `${b.due_today} due today` : null, b.ready ? `${b.ready} ready to start` : null].filter(Boolean);
+  const hr = new Date().getHours();
+  $("brief").replaceChildren(el("b", { textContent: `${hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Evening"}, ${state.me.name.split(" ")[0]}. ` }),
+    bits.length ? bits.join(" · ") : "Nothing waiting on you.", b.next ? el("div", { className: "soft small", textContent: `Next up: ${b.next}` }) : null,
+    b.to_accept || b.asks ? el("button", { className: "link small", textContent: "See what needs you →", onclick: () => tab("needs") }) : null);
+  show("brief", true);
+}
+
+// ---------- Links (#task=, #job=, #quick=, #needs) and QR codes ----------
+const APP_URL = "https://reidshop.com/app/";
+function openFromLink() {
+  const p = new URLSearchParams(location.hash.slice(1));
+  if (p.get("task")) openTask(p.get("task"));
+  else if (p.get("job")) { tab("jobs"); openJob(p.get("job")); }
+  else if (p.get("quick")) { const q = p.get("quick"); toast(`Clock in on "${q}"?`, { label: "Yes, clock in", run: () => quickGo(q) }); }
+  else if (location.hash === "#needs") tab("needs");
+  if (location.hash) history.replaceState(null, "", location.pathname);
+}
+window.addEventListener("hashchange", () => { if (state.me) openFromLink(); });
+let QR = null;
+async function showQr(title, items) {
+  QR = QR ?? (await import("https://esm.sh/qrcode@1.5.4")).default;
+  $("qrTitle").textContent = title;
+  $("qrBody").replaceChildren(...(await Promise.all(items.map(async (i) => el("div", { className: "qr" },
+    el("img", { src: await QR.toDataURL(i.url, { width: 260, margin: 1 }), alt: i.label }), el("div", { className: "qrlabel", textContent: i.label }))))));
+  $("qrDlg").showModal();
+}
+$("qrPrint").onclick = () => { document.body.classList.add("printing-qr"); window.print(); setTimeout(() => document.body.classList.remove("printing-qr"), 500); };
+$("qrStations").onclick = async () => {
+  const q = await rpc("tasks_quick");
+  showQr("Station QR codes", (q.all ?? []).slice(0, 24).map((t) => ({ label: t, url: `${APP_URL}#quick=${encodeURIComponent(t)}` })));
+};
+
+// ---------- Big buttons (shop floor / phone) ----------
+$("bigBtn").onclick = () => { const on = document.body.classList.toggle("big-ui"); localStorage.setItem("reidBig", on ? "1" : "0"); toast(on ? "Big buttons on." : "Big buttons off."); };
+
+// ---------- Notifications ----------
+const VAPID_PUBLIC = "BNNCNhd7L--18YwfqYrfICpi4XzZyfdoRqC1Bly8x6a1s9VBuPfNHl2quMZePoGpRbZZk7toQzxWQHpkqnSDNoQ";
+const b64u = (s) => { const p = "=".repeat((4 - (s.length % 4)) % 4); const r = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from([...r].map((c) => c.charCodeAt(0))); };
+async function bellRefresh() {
+  let st; try { st = await rpc("notify_prefs", { p: null }); } catch (e) { $("bellState").textContent = e.message; return; }
+  const reg = await navigator.serviceWorker?.getRegistration();
+  const sub = await reg?.pushManager?.getSubscription();
+  const can = "PushManager" in window && "Notification" in window;
+  $("bellState").textContent = !can ? "This browser can't get notifications. On iPhone, add Reid to the home screen first."
+    : sub ? `On for this device. (${st.devices} device${st.devices === 1 ? "" : "s"} in all.)` : Notification.permission === "denied" ? "Blocked in this browser's settings for reidshop.com." : `Off for this device. (${st.devices} other device${st.devices === 1 ? "" : "s"}.)`;
+  show("bellOn", can && !sub); show("bellOff", !!sub); show("bellTest", st.devices > 0);
+  document.querySelectorAll("#bellDlg [data-pref]").forEach((c) => (c.checked = st.prefs?.[c.dataset.pref] !== false));
+}
+$("bellBtn").onclick = async () => { $("bellDlg").showModal(); bellRefresh(); };
+$("bellOn").onclick = async () => {
+  try {
+    if ((await Notification.requestPermission()) !== "granted") return toast("Notifications weren't allowed.");
+    const reg = await navigator.serviceWorker.register("sw.js"); await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64u(VAPID_PUBLIC) });
+    await rpc("push_subscribe", { p: { ...sub.toJSON(), device: navigator.userAgent } }); toast("Notifications on."); bellRefresh();
+  } catch (e) { toast(e.message); }
+};
+$("bellOff").onclick = async () => {
+  const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+  if (sub) { await rpc("push_unsubscribe", { p_endpoint: sub.endpoint }).catch(() => {}); await sub.unsubscribe(); }
+  toast("Off for this device."); bellRefresh();
+};
+$("bellTest").onclick = async () => { try { await rpc("push_test"); toast("Test sent. It should pop up in a few seconds."); } catch (e) { toast(e.message); } };
+document.querySelectorAll("#bellDlg [data-pref]").forEach((c) => (c.onchange = async () => { try { await rpc("notify_prefs", { p: { [c.dataset.pref]: c.checked } }); } catch (e) { toast(e.message); } }));
+
 // ---------- Calendar ----------
 let calDay = new Date(); calDay.setHours(12, 0, 0, 0);
 function calRange() {
@@ -905,7 +1014,11 @@ async function loadLead() {
   $("peopleList").replaceChildren(...(d.people ?? []).map((p) => el("div", { className: "card" },
     el("div", { className: "title", textContent: `${p.name} · ${p.open} open` }),
     el("div", { className: "meta", textContent: p.on ? `On: ${p.on}` : "Not clocked in" }),
-    el("div", { className: "meta", textContent: (p.skills ?? []).join(", ") || "Skills not listed yet" }))));
+    el("div", { className: "meta", textContent: (p.skills ?? []).join(", ") || "Skills not listed yet" }),
+    (() => { const me = state.people.find((x) => x.id === p.id); const s = el("select", { className: "small", onchange: async (e) => {
+        try { await rpc("person_reports_to", { p_person: p.id, p_lead: e.target.value || null }); if (me) me.reports_to = e.target.value || null; toast("Saved."); } catch (er) { toast(er.message); } } },
+        el("option", { value: "", textContent: "Reports to: nobody set" }), ...state.people.filter((x) => x.id !== p.id).map((x) => el("option", { value: x.id, textContent: `Reports to ${x.name}` })));
+      s.value = me?.reports_to ?? ""; return s; })())));
   $("kindList").replaceChildren(...state.kinds.map((k) => el("label", { className: "card kind" }, el("span", { textContent: k.name }),
     el("input", { type: "checkbox", checked: k.mode === "assign", style: "width:auto", onchange: async (e) => {
       try { await rpc("task_kind_mode", { p_kind: k.key, p_mode: e.target.checked ? "assign" : "suggest" }); k.mode = e.target.checked ? "assign" : "suggest"; toast("Saved."); }

@@ -198,3 +198,11 @@ body.big-ui .task .title{font-size:1.15em}
 .cb-in .row{justify-content:flex-end;gap:6px;margin-top:6px}
 .note-line{padding:4px 0;border-bottom:1px dashed var(--line)}
 @media (max-width:700px){.cb-panel{right:0;bottom:0;width:100vw;height:100dvh;border-radius:0}.cb-fab{right:12px;bottom:12px}}
+
+/* My messages */
+.msg{padding:10px 12px;margin-bottom:8px}.msg.unread .msg-who,.msg.unread .msg-subj{font-weight:700}.msg.urgent{border-left:4px solid #c62828}
+.msg-top{display:flex;gap:8px;align-items:baseline;cursor:pointer}.msg-when{margin-left:auto;white-space:nowrap}
+.msg-dir{color:var(--soft,#777)}.msg-subj{cursor:pointer;margin:2px 0}
+.msg-body{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
+.msg-text{white-space:pre-wrap;font:inherit;max-height:60vh;overflow:auto;background:light-dark(#fafafa,#1b1c20);padding:8px;border-radius:6px}
+.mb-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}

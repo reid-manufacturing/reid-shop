@@ -23,6 +23,7 @@
   <nav id="tabs" hidden>
     <button data-tab="mine" class="on">My tasks</button>
     <button data-tab="needs">Needs you <span id="needsN" class="count" hidden></span></button>
+    <button data-tab="msgs">Messages</button>
     <button data-tab="all">Everyone</button>
     <button data-tab="jobs">Jobs</button>
     <button data-tab="cal">Calendar</button>
@@ -64,6 +65,17 @@
     <div id="needApproveWrap"><h2>Claude's picks to approve</h2><div id="needApprove"></div></div>
   </section>
 
+  <section id="msgs" hidden>
+    <div class="row wrap msg-bar">
+      <select id="msgBox" hidden></select>
+      <input id="msgQ" placeholder="Search your email…" style="flex:1;min-width:180px">
+      <button id="msgGo" class="btn ghost">Search</button>
+      <button id="msgReload" class="link small">↻ Newest</button>
+    </div>
+    <p class="soft small">Your email, read straight from Microsoft 365 (nothing is changed there). Replies open in your own Outlook. Calls, voicemail and texts will join this list once the phone feed is connected.</p>
+    <div id="msgList"></div>
+    <button id="msgMore" class="btn ghost" hidden>Older</button>
+  </section>
   <section id="all" hidden>
     <div class="row between"><h2>Everyone's tasks</h2>
       <label style="flex:0 0 auto">Show <select id="allColor" style="width:auto"><option value="">All</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="yellow">Waiting</option><option value="none">Nobody has it</option></select></label></div>
@@ -142,6 +154,11 @@
     <h2>Everyone</h2>
     <p class="soft small">Set who each person reports to. Work given down the line is an assignment; given up or across, it's a request. Either way they accept it or say why they can't.</p>
     <div id="peopleList" class="people"></div>
+    <div id="mbAdmin" hidden>
+      <h2>Who can read which mailbox</h2>
+      <p class="soft small">Everyone reads their own email in Messages. Share a mailbox (purchasing@, accounting@, or a person's while they're out) only with who needs it. Every look is logged.</p>
+      <div id="mbList" class="mb-list"></div>
+    </div>
     <h2>QR codes for stations</h2>
     <p class="soft small">Print and tape these up. Scanning one with a phone clocks that person in on the everyday task (it's made for them if needed).</p>
     <button id="qrStations" class="btn ghost">Print station QR codes</button>

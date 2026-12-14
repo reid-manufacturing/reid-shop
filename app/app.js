@@ -64,10 +64,11 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "all", "jobs", "cal", "money", "lead"].forEach((x) => show(x, x === t));
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "money", "lead"].forEach((x) => show(x, x === t));
+  if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, all: loadAll, jobs: loadJobs, cal: loadCal, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -997,6 +998,90 @@ async function jobNotes(id) {
   let n = []; try { n = await rpc("brain_notes_list", { p_job: id, p_limit: 30 }); } catch (_) {}
   $("jNotes").replaceChildren(...(n.length ? [el("h3", { textContent: `📌 What people told Claude (${n.length})` }),
     ...n.map((x) => el("div", { className: "note-line" }, el("span", { className: "soft small", textContent: `${fmtDate(x.at.slice(0, 10))} · ${x.who}${x.visibility !== "everyone" ? ` · ${LEVELS[x.visibility] ?? x.visibility} only` : ""}: ` }), x.said))] : []));
+}
+
+
+// ---------- My messages (email now; calls and texts later) ----------
+const msgS = { box: null, q: "", next: null, loaded: false, open: null };
+async function msgCall(body) {
+  const { data, error } = await sb.functions.invoke("my-messages", { body });
+  if (error) { let m = error.message; try { m = (await error.context.json()).error ?? m; } catch (_) {} throw new Error(m); }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+async function loadMsgs(force, more = false) {
+  if (msgS.loaded && !force && !more) return;
+  if (!more) $("msgList").replaceChildren(el("p", { className: "soft", textContent: "Getting your email…" }));
+  try {
+    const d = await msgCall({ op: "list", mailbox: msgS.box, q: msgS.q || null, next: more ? msgS.next : null });
+    msgS.loaded = true; msgS.box = d.mailbox; msgS.next = d.next;
+    const sel = $("msgBox");
+    if ((d.mailboxes ?? []).length > 1 && !sel.options.length) {
+      sel.replaceChildren(...d.mailboxes.map((b) => el("option", { value: b.mailbox, textContent: b.mine ? `My email (${b.mailbox})` : b.mailbox })));
+      show("msgBox", true);
+    }
+    sel.value = d.mailbox;
+    const rows = d.messages.map(msgRow);
+    if (more) $("msgList").append(...rows); else $("msgList").replaceChildren(...(rows.length ? rows : [el("p", { className: "soft", textContent: msgS.q ? "Nothing found." : "No email yet." })]));
+    show("msgMore", !!d.next);
+  } catch (e) { $("msgList").replaceChildren(el("p", { className: "warn", textContent: e.message })); }
+}
+function msgRow(m) {
+  const day = new Date(m.at), today = new Date().toDateString() === day.toDateString();
+  const when = today ? day.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : day.toLocaleDateString([], { month: "short", day: "numeric" });
+  const name = m.sent ? `To ${(m.to[0]?.name || m.to[0]?.addr || "")}${m.to.length > 1 ? ` +${m.to.length - 1}` : ""}` : (m.from.name || m.from.addr);
+  const body = el("div", { className: "msg-body", hidden: true });
+  const card = el("div", { className: `card msg${m.unread ? " unread" : ""}${m.urgent ? " urgent" : ""}` },
+    el("div", { className: "msg-top", onclick: () => msgOpen(m, body) },
+      el("span", { className: "msg-dir", title: m.sent ? "You sent" : "Received", textContent: m.sent ? "↗" : "↙" }),
+      el("b", { className: "msg-who", textContent: name }), el("span", { className: "msg-when soft small", textContent: when })),
+    el("div", { className: "msg-subj", onclick: () => msgOpen(m, body) }, m.attach ? "📎 " : "", m.subject),
+    el("div", { className: "soft small", textContent: m.summary ? `✦ ${m.summary}` : m.preview }),
+    m.needs_reply || m.jobs.length || m.tasks.length ? el("div", { className: "row wrap" },
+      m.needs_reply ? el("span", { className: "pill warn small", textContent: "needs a reply" }) : null,
+      ...m.jobs.map((j) => el("span", { className: "pill small", textContent: j })),
+      ...m.tasks.map((t) => el("button", { className: "chip", textContent: `☑ ${t.title}`, onclick: () => openTask(t.id) }))) : null,
+    body);
+  return card;
+}
+async function msgOpen(m, body) {
+  if (!body.hidden) { body.hidden = true; return; }
+  body.hidden = false; body.replaceChildren(el("p", { className: "soft", textContent: "Opening…" }));
+  try {
+    const x = await msgCall({ op: "open", mailbox: msgS.box, id: m.id });
+    body.replaceChildren(
+      el("div", { className: "soft small", textContent: `From ${x.from.name} <${x.from.addr}> · To ${x.to.map((t) => t.name || t.addr).join(", ")}${x.cc.length ? ` · Cc ${x.cc.map((t) => t.name || t.addr).join(", ")}` : ""} · ${new Date(x.at).toLocaleString()}` }),
+      x.attachments.length ? el("div", { className: "soft small", textContent: `📎 ${x.attachments.join(", ")}` }) : null,
+      el("pre", { className: "msg-text", textContent: x.body }),
+      el("div", { className: "row wrap" },
+        el("a", { className: "btn ghost", href: x.web, target: "_blank", rel: "noopener", textContent: "Open in Outlook to reply" }),
+        el("button", { className: "btn ghost", textContent: "☑ Make it a task", onclick: async (e) => {
+          e.target.disabled = true;
+          try { const r = await msgCall({ op: "task", mailbox: msgS.box, id: m.id }); toast("Task made. It's on your list.", { label: "Open", run: () => openTask(r.task_id) }); e.target.textContent = "Task made ✓"; }
+          catch (er) { toast(er.message); e.target.disabled = false; } } }),
+        el("button", { className: "btn ghost", textContent: "✦ Ask Claude", onclick: () => { $("cbOpen").click();
+          $("cbSaid").value = `About the email from ${x.from.name || x.from.addr} "${x.subject}" (${new Date(x.at).toLocaleDateString()}): ${x.body.slice(0, 1500)}\n\nMy question: `; $("cbSaid").focus(); } })));
+  } catch (e) { body.replaceChildren(el("p", { className: "warn", textContent: e.message })); }
+}
+$("msgGo").onclick = () => { msgS.q = $("msgQ").value.trim(); loadMsgs(true); };
+$("msgQ").onkeydown = (e) => { if (e.key === "Enter") $("msgGo").click(); };
+$("msgReload").onclick = () => { $("msgQ").value = ""; msgS.q = ""; loadMsgs(true); };
+$("msgMore").onclick = () => loadMsgs(false, true);
+$("msgBox").onchange = () => { msgS.box = $("msgBox").value; msgS.q = ""; $("msgQ").value = ""; loadMsgs(true); };
+
+// Admin: who can read which mailbox.
+async function loadMailAccess() {
+  let list; try { list = await rpc("mailbox_access_list"); } catch (_) { show("mbAdmin", false); return; }
+  show("mbAdmin", true);
+  $("mbList").replaceChildren(...list.map((b) => {
+    const add = el("select", { className: "small", onchange: async (e) => { if (!e.target.value) return;
+        try { await rpc("mailbox_access_set", { p_mailbox: b.mailbox, p_person: e.target.value, p_on: true }); toast("Shared."); loadMailAccess(); } catch (er) { toast(er.message); } } },
+      el("option", { value: "", textContent: "+ share with…" }), ...state.people.filter((p) => !b.shared_with.some((s) => s.id === p.id)).map((p) => el("option", { value: p.id, textContent: p.name })));
+    return el("div", { className: "mb-row" }, el("b", { textContent: b.mailbox }), b.owner ? el("span", { className: "soft small", textContent: ` (${b.owner})` }) : null,
+      ...b.shared_with.map((s) => el("span", { className: "pill small" }, s.name, el("button", { className: "link", textContent: " ✕", title: "Stop sharing",
+        onclick: async () => { try { await rpc("mailbox_access_set", { p_mailbox: b.mailbox, p_person: s.id, p_on: false }); loadMailAccess(); } catch (er) { toast(er.message); } } }))),
+      add);
+  }));
 }
 
 // ---------- Calendar ----------

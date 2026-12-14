@@ -103,6 +103,55 @@
   </form>
 </dialog>
 
+<!-- The email a task came from -->
+<dialog id="emailDlg">
+  <form method="dialog">
+    <h2 id="eSubj"></h2>
+    <p id="eMeta" class="soft"></p>
+    <div id="eBody" class="pre mail"></div>
+    <p id="eFiles" class="soft"></p>
+    <div class="row end"><button value="cancel" class="link">Close</button><button type="button" id="eReply" class="btn">✉️ Reply</button></div>
+  </form>
+</dialog>
+
+<!-- Hand off -->
+<dialog id="handDlg">
+  <form method="dialog">
+    <h2>Hand off "<span id="hTask"></span>"</h2>
+    <label>Give it to <select id="hWho"><option value="">Pick someone</option></select></label>
+    <label>Note for them (optional) <textarea id="hNote" rows="2" placeholder="e.g. You know this customer, can you take it?"></textarea></label>
+    <p id="hMsg" class="warn"></p>
+    <div class="row end"><button value="cancel" class="link">Cancel</button><button type="button" id="hGo" class="btn">Hand off</button></div>
+  </form>
+</dialog>
+
+<!-- Write an email with Claude -->
+<dialog id="writeDlg">
+  <form method="dialog">
+    <h2>Email: <span id="wTask"></span></h2>
+    <div id="wStep1">
+      <p class="soft">Tell Claude what you want to say, in your own words. It writes the email.<span id="wNoEmail"> Say who it's to.</span></p>
+      <div class="row"><button type="button" id="wMic" class="big mic">🎤 Talk</button>
+        <label style="flex:0 0 auto">Tone <select id="wTone" style="width:auto"><option value="normal">Normal</option><option value="short">Short</option><option value="formal">Formal</option></select></label></div>
+      <textarea id="wSaid" rows="4" placeholder="e.g. tell him the boxes ship Thursday and we still need the hinge spec"></textarea>
+      <div id="wPhrases" class="chips"></div>
+      <div class="row end" style="margin-top:10px">
+        <button type="button" id="wAuto" class="btn ghost">✨ Claude, answer it for me</button>
+        <button type="button" id="wFromSaid" class="btn">Write it from what I said</button>
+      </div>
+    </div>
+    <div id="wStep2" hidden>
+      <p id="wHeard" class="soft"></p>
+      <label>To <input id="wTo"></label>
+      <label>Subject <input id="wSubj"></label>
+      <label>Email (change anything) <textarea id="wBody" rows="10"></textarea></label>
+      <div class="row end"><button type="button" id="wBack" class="link">↺ Say it again</button><button type="button" id="wCopy" class="btn ghost">Copy</button><button type="button" id="wOpen" class="btn ok">Open in Outlook to send</button></div>
+    </div>
+    <p id="wMsg" class="warn"></p>
+    <div class="row end"><button value="cancel" class="link">Close</button></div>
+  </form>
+</dialog>
+
 <div id="toast" class="toast" hidden></div>
 <script type="module" src="app.js"></script>
 </body>

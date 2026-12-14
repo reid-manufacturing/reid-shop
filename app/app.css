@@ -7,7 +7,7 @@ h2{font-size:20px;margin:24px 0 10px}h3{font-size:16px;margin:16px 0 6px}
 .bar{background:var(--band);color:#fff;display:flex;align-items:center;gap:16px;padding:10px 16px;position:sticky;top:0;z-index:5}
 .brand{font:700 22px "Red Hat Display",sans-serif}
 .bar nav{display:flex;gap:4px;flex:1}
-.bar nav button{background:none;border:0;color:#c9d3ea;font:600 15px inherit;padding:8px 12px;border-radius:8px;cursor:pointer}
+.bar nav button{background:none;border:0;color:#c9d3ea;font:inherit;font-weight:600;font-size:15px;padding:8px 12px;border-radius:8px;cursor:pointer}
 .bar nav button.on{background:#ffffff22;color:#fff}
 .who{margin-left:auto;font-size:14px;color:#c9d3ea}
 main{max-width:860px;margin:0 auto;padding:12px 16px 80px}
@@ -22,7 +22,7 @@ main{max-width:860px;margin:0 auto;padding:12px 16px 80px}
 .btn.ok{background:var(--ok)}.btn.ghost{background:none;color:var(--blue);border:1px solid var(--line)}
 .link{background:none;border:0;color:inherit;text-decoration:underline;cursor:pointer;font:inherit;padding:6px}
 label{display:block;font-size:14px;color:var(--soft);margin:8px 0}
-input,textarea,select{display:block;width:100%;margin-top:4px;font:16px inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
+input,textarea,select{display:block;width:100%;margin-top:4px;font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:9px 10px}
 .task{display:flex;gap:12px;align-items:flex-start}
 .task .body{flex:1;cursor:pointer}
 .task .title{font-weight:600}
@@ -46,3 +46,11 @@ dialog::backdrop{background:#0008}
 .toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:#111;color:#fff;padding:10px 16px;border-radius:10px;z-index:20;max-width:90vw}
 .kind{display:flex;justify-content:space-between;align-items:center}
 @media (max-width:560px){.whys{grid-template-columns:1fr}.task{flex-direction:column}.task .acts{flex-direction:row}}
+.tools{display:flex;flex-wrap:wrap;gap:6px;flex-basis:100%;margin-top:8px}
+.task{flex-wrap:wrap}
+.chip{background:var(--bg);border:1px solid var(--line);border-radius:999px;padding:6px 12px;font:600 14px inherit;color:var(--ink);cursor:pointer}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chips .chip{font-weight:400;font-size:13px}
+.mic{flex:1}.mic.live{background:var(--accent);animation:pulse 1.2s infinite}
+@keyframes pulse{50%{opacity:.7}}
+.mail{max-height:50vh;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:15px}

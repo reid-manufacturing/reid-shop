@@ -32,7 +32,7 @@ async function start() {
   $("whoName").textContent = state.me.name; show("signOut"); show("tabs");
   show("leadTab", !!state.me.lead);
   state.people = await rpc("people_list");
-  fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("tWho"));
+  fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("tWho")); fillPeople($("hWho"), true);
   show("nWhoWrap", !!state.me.can_assign);
   tab("mine");
 }
@@ -57,8 +57,12 @@ async function loadMine() {
   $("clockBar").replaceChildren(
     el("div", {}, c ? el("div", { className: "now", textContent: `On: ${c.title}` }) : el("div", { className: "now", textContent: "Not clocked in" }),
       c ? el("div", { className: "soft", textContent: `since ${new Date(c.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} (${since(c.started_at)})` }) : null),
-    c ? el("button", { className: "btn ghost", textContent: "Clock out for the day", onclick: () => clockTo(null, "end_of_day") })
-      : el("button", { className: "btn", textContent: "Clock in (no task yet)", onclick: () => clockTo(null) }));
+    el("div", { className: "row" },
+      el("select", { id: "switchTo", style: "width:auto", onchange: (e) => { const v = e.target.value; e.target.value = ""; if (v) clockTo(v === "none" ? null : v); } },
+        el("option", { value: "", textContent: c ? "⇄ Switch to…" : "▶ Clock in on…" }),
+        ...state.tasks.filter((t) => t.id !== c?.task_id).map((t) => el("option", { value: t.id, textContent: t.title.slice(0, 60) })),
+        c?.task_id || !c ? el("option", { value: "none", textContent: "Something not on my list" }) : null),
+      c ? el("button", { className: "btn ghost", textContent: "Clock out", onclick: () => clockTo(null, "end_of_day") }) : null));
   $("myList").replaceChildren(...state.tasks.map(taskCard));
   show("mineEmpty", !state.tasks.length);
 }
@@ -76,9 +80,96 @@ function taskCard(t) {
       t.unblocks_title ? el("div", { className: "meta", textContent: `Unblocks: ${t.unblocks_title}` }) : null,
       waiting ? el("div", { className: "meta warn", textContent: `Waiting on: ${waiting}` }) : null),
     el("div", { className: "acts" },
-      on ? null : el("button", { className: "btn", textContent: t.status === "blocked" ? "Work on it anyway" : "Start", onclick: () => clockTo(t.id) }),
-      el("button", { className: "btn ok", textContent: "Done", onclick: () => done(t.id) })));
+      on ? el("span", { className: "pill claude", textContent: "⏱ on it" }) : el("button", { className: "btn", textContent: t.status === "blocked" ? "Work on it anyway" : "Switch to this", onclick: () => clockTo(t.id) }),
+      el("button", { className: "btn ok", textContent: "Done", onclick: () => done(t.id) })),
+    el("div", { className: "tools" },
+      t.has_email ? el("button", { className: "chip", textContent: "📧 Read email", onclick: () => readEmail(t.id) }) : null,
+      el("button", { className: "chip", textContent: t.has_email ? "✉️ Reply" : "✉️ Write email", onclick: () => openWrite(t) }),
+      el("button", { className: "chip", textContent: "👉 Hand off", onclick: () => openHand(t) })));
 }
+
+// ---------- Read the email a task came from ----------
+async function readEmail(id) {
+  try {
+    const m = await rpc("task_email", { p_task: id });
+    if (!m) return toast("No email on this one.");
+    $("eSubj").textContent = m.subject ?? "(no subject)";
+    $("eMeta").textContent = `${m.from ?? ""} <${m.from_addr ?? ""}> · to ${m.mailbox} · ${new Date(m.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`;
+    $("eBody").textContent = m.body || m.summary || "(Claude is still reading this one.)";
+    $("eFiles").textContent = (m.attachments ?? []).length ? "Attached: " + m.attachments.map((a) => a.name ?? a).join(", ") : "";
+    $("eReply").onclick = () => { $("emailDlg").close(); openWrite(state.tasks.find((t) => t.id === id) ?? { id, has_email: true }); };
+    $("emailDlg").showModal();
+  } catch (e) { toast(e.message); }
+}
+
+// ---------- Hand off ----------
+let handTask = null;
+function openHand(t) {
+  handTask = t; $("hTask").textContent = t.title; $("hWho").value = ""; $("hNote").value = ""; $("hMsg").textContent = "";
+  $("handDlg").showModal();
+}
+$("hGo").onclick = async () => {
+  if (!$("hWho").value) { $("hMsg").textContent = "Pick who gets it."; return; }
+  try { await rpc("task_assign", { p_task: handTask.id, p_person: $("hWho").value, p_note: $("hNote").value }); $("handDlg").close(); toast("Handed off."); tab(document.querySelector("#tabs .on")?.dataset.tab ?? "mine"); }
+  catch (e) { $("hMsg").textContent = e.message; }
+};
+
+// ---------- Write an email with Claude (talk or type, or let Claude answer) ----------
+let writeTask = null, reply = null, words = null;
+async function openWrite(t) {
+  writeTask = t; reply = null;
+  $("wTask").textContent = t.title ?? ""; $("wSaid").value = ""; $("wMsg").textContent = "";
+  show("wStep1"); show("wStep2", false); stopMic();
+  $("wNoEmail").hidden = !!t.has_email;
+  $("wAuto").textContent = t.has_email ? "✨ Claude, answer it for me" : "✨ Claude, write it for me";
+  if (!words) { try { words = await rpc("comms_words"); } catch { words = {}; } }
+  $("wPhrases").replaceChildren(...(words.phrases ?? []).map((p) => el("button", { type: "button", className: "chip", textContent: p,
+    onclick: () => { const a = $("wSaid"); a.value = (a.value.trim() ? a.value.trim() + " " : "") + p + " "; a.focus(); } })));
+  $("writeDlg").showModal();
+}
+async function draft(useSaid) {
+  stopMic();
+  const said = useSaid ? $("wSaid").value.trim() : "";
+  if (useSaid && !said) { $("wMsg").textContent = "Tap 🎤 and say what you want, or type it. Or let Claude answer it."; return; }
+  $("wMsg").textContent = "Claude is writing…"; $("wFromSaid").disabled = $("wAuto").disabled = true;
+  try {
+    const { data, error } = await sb.functions.invoke("task-write", { body: { task: writeTask.id, said, tone: $("wTone").value } });
+    if (error || data?.error) throw new Error(data?.error ?? error.message);
+    reply = data;
+    $("wTo").value = data.to ?? ""; $("wSubj").value = data.subject ?? ""; $("wBody").value = data.body ?? "";
+    $("wHeard").textContent = said && data.heard && data.heard !== said ? `Heard: "${data.heard}"` : "";
+    show("wStep1", false); show("wStep2"); $("wMsg").textContent = "";
+  } catch (e) { $("wMsg").textContent = e.message; }
+  finally { $("wFromSaid").disabled = $("wAuto").disabled = false; }
+}
+$("wFromSaid").onclick = () => draft(true);
+$("wAuto").onclick = () => draft(false);
+$("wBack").onclick = () => { show("wStep1"); show("wStep2", false); };
+$("wCopy").onclick = async () => { await navigator.clipboard.writeText($("wBody").value); toast("Copied."); };
+$("wOpen").onclick = async () => {
+  // Opens a new email in the person's own Outlook with this filled in; they look it over and press Send there.
+  const body = $("wBody").value;
+  try { await navigator.clipboard.writeText(body); } catch {}
+  const u = `https://outlook.office.com/mail/deeplink/compose?to=${encodeURIComponent($("wTo").value)}&subject=${encodeURIComponent($("wSubj").value)}&body=${encodeURIComponent(body)}`;
+  window.open(u, "_blank");
+  if (reply?.reply_id) rpc("task_reply_opened", { p_reply: reply.reply_id, p_body: body }).catch(() => {});
+  $("writeDlg").close(); toast("Opened in Outlook. Look it over and press Send.");
+};
+
+// Voice: the browser's own speech-to-text (Chrome / Edge). Claude fixes mis-heard words afterward.
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let mic = null;
+function stopMic() { if (mic) { mic.onend = null; mic.stop(); mic = null; } $("wMic").classList.remove("live"); $("wMic").textContent = "🎤 Talk"; }
+$("wMic").onclick = () => {
+  if (!SR) { $("wMsg").textContent = "Voice needs Chrome or Edge. You can type it instead."; return; }
+  if (mic) return stopMic();
+  const box = $("wSaid"), start = box.value.trim() ? box.value.trim() + " " : "";
+  mic = new SR(); mic.lang = "en-US"; mic.continuous = true; mic.interimResults = true;
+  mic.onresult = (e) => { let txt = ""; for (const r of e.results) txt += r[0].transcript; box.value = start + txt; };
+  mic.onerror = (e) => { $("wMsg").textContent = e.error === "not-allowed" ? "Allow the microphone for this site, then try again." : ""; stopMic(); };
+  mic.onend = () => stopMic();
+  mic.start(); $("wMic").classList.add("live"); $("wMic").textContent = "⏹ Stop"; $("wMsg").textContent = "Listening… say what you want to tell them.";
+};
 
 // Clock onto a task (or nothing). If I'm leaving an unfinished task, ask why first.
 async function clockTo(taskId, why = null, detail = null, who = null) {
@@ -146,7 +237,7 @@ async function openTask(id) {
   $("tMeta").textContent = [t.assignee ? `${t.assignee}` : "Nobody yet", STATUS[t.status] ?? t.status, t.job_number ? `${t.job_number} ${t.job_name ?? ""}` : null,
     t.po_number, t.due_on ? `due ${fmtDate(t.due_on)}` : null, t.suggested && !t.assignee ? `Claude suggests ${t.suggested}: ${t.suggested_why ?? ""}` : null].filter(Boolean).join(" · ");
   $("tDetails").textContent = t.details ?? "";
-  show("tAssign", !!state.me.can_assign); $("tWho").value = t.assignee_id ?? t.suggested_assignee_id ?? "";
+  show("tAssign", !!state.me.can_assign || t.assignee_id === state.me.id); $("tWho").value = t.assignee_id ?? t.suggested_assignee_id ?? "";
   $("tEvents").replaceChildren(...d.events.map((e) => el("li", { textContent: `${new Date(e.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · ${e.who ?? ""} · ${e.kind.replace(/_/g, " ")}${e.text ? `: ${e.text}` : ""}` })));
   $("tNote").value = "";
   if (!$("taskDlg").open) $("taskDlg").showModal();

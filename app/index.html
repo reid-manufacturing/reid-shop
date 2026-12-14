@@ -21,6 +21,7 @@
     <button data-tab="all">Everyone</button>
     <button data-tab="jobs">Jobs</button>
     <button data-tab="cal">Calendar</button>
+    <button data-tab="money" id="moneyTab" hidden>Money</button>
     <button data-tab="lead" id="leadTab" hidden>Lead</button>
   </nav>
   <div class="who"><span id="whoName"></span> <button id="signOut" class="link" hidden>Sign out</button></div>
@@ -83,6 +84,30 @@
     </div>
     <p class="soft small">Solid = scheduled to work on that day. ⚑ = due that day. Drag a task to another day to schedule it.</p>
     <div id="calGrid" class="cal"></div>
+  </section>
+
+  <section id="money" hidden>
+    <h2>Money</h2>
+    <div id="moneyTiles" class="tiles"></div>
+    <div id="moneyWarn"></div>
+    <div class="row between"><h3>Jobs</h3><input id="moneyFind" placeholder="Find a job, customer or PM" style="width:260px"></div>
+    <p class="soft small">Click a column to sort. Click a job to open it.</p>
+    <div id="moneyJobs" class="tablewrap"></div>
+    <div class="cols">
+      <div>
+        <h3>Overhead per shop hour</h3>
+        <p class="soft small">Rent, power, machines, insurance, office: everything not tied to one job, spread over the hours the shop works.</p>
+        <div class="row"><label>Overhead per month $ <input id="ohMonthly" type="number" min="0"></label>
+          <label>Shop hours per month <input id="ohHours" type="number" min="0"></label></div>
+        <div class="row"><label>= per shop hour $ <input id="ohRate" type="number" min="0" step="0.01"></label><button id="ohSave" class="btn">Save</button></div>
+        <p id="ohNote" class="soft small"></p>
+      </div>
+      <div>
+        <h3>Pay rates</h3>
+        <p class="soft small">Loaded cost per hour: pay plus payroll taxes and benefits. Only owners and accounting see these.</p>
+        <div id="rateList"></div>
+      </div>
+    </div>
   </section>
 
   <section id="lead" hidden>

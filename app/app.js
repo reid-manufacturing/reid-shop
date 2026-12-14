@@ -39,6 +39,7 @@ async function start() {
   if (!state.me) { show("signin"); $("signinMsg").textContent = "You're signed in, but your account isn't set up in Reid's system yet. Ask Tyler."; show("signOut"); return; }
   $("whoName").textContent = state.me.name; show("signOut"); show("tabs");
   show("leadTab", !!state.me.lead);
+  show("moneyTab", (state.me.levels ?? []).includes("accounting"));
   state.people = await rpc("people_list");
   fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("hWho"), true);
   fillPeople($("pPersonWho")); fillPeople($("pAsk")); fillPeople($("pStepWho")); fillPeople($("calWho"), true, 2); $("calWho").value = "";
@@ -58,10 +59,10 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "all", "jobs", "cal", "lead"].forEach((x) => show(x, x === t));
+  ["mine", "needs", "all", "jobs", "cal", "money", "lead"].forEach((x) => show(x, x === t));
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, all: loadAll, jobs: loadJobs, cal: loadCal, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, all: loadAll, jobs: loadJobs, cal: loadCal, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -75,6 +76,7 @@ async function loadMine() {
   const d = await rpc("tasks_mine");
   Object.assign(state, { tasks: d.tasks ?? [], clock: d.clock, kinds: d.kinds ?? [] });
   state.me = { ...state.me, ...(d.me ?? {}) };
+  show("moneyTab", (state.me.levels ?? []).includes("accounting"));
   setNeeds(d.needs);
   const c = state.clock;
   $("clockBar").replaceChildren(
@@ -345,6 +347,8 @@ async function openTask(id, quiet = false) {
   $("pVis").value = t.visibility;
   ["pStart", "pDue", "pPri", "pVis"].forEach((x) => ($(x).disabled = !d.can_work));
   $("pTime").textContent = d.time.minutes ? `Time on it: ${hm(d.time.minutes)} (${d.time.by_person.map((b) => `${b.name} ${hm(b.minutes)}`).join(", ")})` : "No time clocked yet.";
+  rpc("task_cost", { p_task: id }).then((c) => { if (c?.money_ok && (c.total || c.minutes)) $("pTime").append(el("div", { className: "small", textContent:
+    `Cost so far: ${money(c.total)} = labor ${money(c.labor)}${c.overhead != null ? ` + overhead ${money(c.overhead)}` : ""}${c.parts ? ` + parts ${money(c.parts)}` : ""}${c.minutes_no_rate ? ` (${hm(c.minutes_no_rate)} has no pay rate yet)` : ""}` })); }).catch(() => {});
   $("pPos").textContent = d.pos.length ? "Parts: " + d.pos.map((p) => `${p.po_number} ${p.vendor ?? ""} (${p.status})`).join(", ") : "";
   $("pDetails").textContent = t.details ?? "";
   if (!$("taskDlg").open) $("taskDlg").showModal();
@@ -456,22 +460,8 @@ async function openJob(id, quiet = false) {
   $("jBarText").textContent = `${j.progress?.pct ?? 0}% through the work orders · ${j.wos_open} of ${j.wos} still open${j.next_end ? ` · next one due out ${fmtDate(j.next_end)}` : ""}`;
   // Money (owners / accounting only)
   const m = d.money;
-  if (d.money_ok && m) {
-    const cost = (m.innergy_actual_cost ?? 0) + (m.labor ?? 0) + (m.overhead ?? 0);
-    const projCost = Math.max(m.innergy_projected_cost ?? 0, m.innergy_est_cost ?? 0, m.innergy_actual_cost ?? 0) + (m.labor ?? 0) + (m.overhead ?? 0);
-    const profit = (m.contract_pretax ?? m.contract ?? 0) - projCost;
-    const row = (k, v, cls = "") => el("div", { className: `mrow ${cls}` }, el("span", { textContent: k }), el("b", { textContent: v }));
-    $("jMoney").replaceChildren(el("div", { className: "card money" },
-      el("div", { className: "mgrid" },
-        row("Contract", money(m.contract)), row("Billed", money(m.billed)), row("Left to bill", money((m.contract ?? 0) - (m.billed ?? 0))),
-        row("Materials & costs in Innergy", money(m.innergy_actual_cost)), row("Labor (clocked × rate)", money(m.labor)),
-        row("Overhead", m.overhead_rate == null ? "rate not set" : money(m.overhead)), row("Cost so far", money(cost)),
-        row("Projected cost", money(projCost)), row("Projected profit", money(profit), profit < 0 ? "neg" : "pos")),
-      el("div", { className: "soft small", textContent: [
-        m.minutes_no_rate ? `${hm(m.minutes_no_rate)} clocked by people with no pay rate set yet.` : null,
-        m.reid_buy ? `Reid Buy purchases for this job: ${money(m.reid_buy)} (already counted in Innergy once imported).` : null,
-        m.synced_at ? `Innergy numbers as of ${when(m.synced_at)}.` : "No Innergy money numbers yet."].filter(Boolean).join(" ") })));
-  } else $("jMoney").replaceChildren();
+  if (d.money_ok && m) $("jMoney").replaceChildren(moneyPanel(m));
+  else $("jMoney").replaceChildren();
   $("jTasks").replaceChildren(...(d.tasks.length ? d.tasks.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft small", textContent: "No tasks on this job yet." })]));
   $("jWos").replaceChildren(...(d.work_orders.length ? d.work_orders.map((w) => el("div", { className: `step c-${w.color}`, title: COLOR_WORD[w.color] },
     el("div", { style: "flex:1" }, el("b", { textContent: `${w.wo_number} ` }), w.name ?? "",
@@ -715,6 +705,74 @@ function mailNode(m) {
     el("details", {}, el("summary", { className: "small", textContent: "Show the whole email" }), el("div", { className: "pre small", textContent: m.body ?? "" }),
       m.attachments ? el("div", { className: "soft small", textContent: `📎 ${m.attachments}` }) : null));
 }
+
+
+// ---------- Money (owners / accounting) ----------
+const pctTxt = (n) => n == null ? "–" : `${Number(n).toFixed(0)}%`;
+function moneyPanel(m) {
+  const row = (k, v, cls = "", tip = "") => el("div", { className: `mrow ${cls}`, title: tip }, el("span", { textContent: k }), el("b", { textContent: v }));
+  const mat = Math.max(m.innergy_actual_cost ?? 0, m.reid_buy ?? 0);
+  return el("div", { className: "card money" },
+    el("div", { className: "mgrid" },
+      row("Contract", money(m.contract)), row("Billed", money(m.billed)), row("Paid", money(m.paid)),
+      row("Still owed", money(m.owed), m.overdue > 0 ? "neg" : "", m.overdue > 0 ? `${money(m.overdue)} past due` : ""),
+      row("Left to bill", money(m.left_to_bill)),
+      row("Materials & other", money(mat), "", m.innergy_actual_cost >= (m.reid_buy ?? 0) ? "Innergy actual cost" : "Reid Buy purchases (Innergy has none yet)"),
+      row("Labor", money(m.labor), "", "Clocked time × each person's pay rate"),
+      row("Overhead", m.overhead_rate == null ? "rate not set" : money(m.overhead), "", m.overhead_rate != null ? `$${m.overhead_rate}/shop hour` : ""),
+      row("Cost so far", money(m.cost_so_far)), row("Projected cost", money(m.projected_cost)),
+      row("Projected profit", m.profit == null ? "no contract" : `${money(m.profit)} · ${pctTxt(m.margin_pct)}`, m.profit < 0 ? "neg" : m.profit != null ? "pos" : "")),
+    (m.qb_invoices ?? []).length ? el("details", {}, el("summary", { className: "small", textContent: `${m.qb_invoices.length} QuickBooks invoice(s)` }),
+      ...m.qb_invoices.map((i) => el("div", { className: "small", textContent: `${i.number} · ${fmtDate(i.date)} · ${money(i.total)}${i.open > 0 ? ` · ${money(i.open)} open, due ${fmtDate(i.due)}` : " · paid"}` }))) : null,
+    el("div", { className: "soft small", textContent: [
+      m.minutes_no_rate ? `${hm(m.minutes_no_rate)} clocked by people with no pay rate yet, so labor is low.` : null,
+      m.overhead_rate == null ? "Overhead isn't counted until the rate is set on the Money tab." : null,
+      m.qb_as_of ? `QuickBooks balances as of ${when(m.qb_as_of)}.` : null,
+      m.synced_at ? `Innergy as of ${when(m.synced_at)}.` : null].filter(Boolean).join(" ") }));
+}
+let moneyData = null, moneySort = "margin";
+async function loadMoney() {
+  try { moneyData = await rpc("money_board", { p_all: false }); } catch (e) { $("moneyJobs").textContent = e.message; return; }
+  const t = moneyData.totals ?? {}, oh = moneyData.overhead ?? {};
+  const tile = (k, v, cls = "") => el("div", { className: `card tile ${cls}` }, el("div", { className: "soft small", textContent: k }), el("div", { className: "big-n", textContent: v }));
+  $("moneyTiles").replaceChildren(tile("Contracts (open jobs)", money(t.contract)), tile("Billed", money(t.billed)), tile("Still owed", money(t.owed), t.overdue > 0 ? "warn" : ""),
+    tile("Left to bill", money(t.left_to_bill)), tile("Projected profit", money(t.profit), t.profit < 0 ? "neg" : "pos"), tile("Jobs losing money", String(t.losing ?? 0), t.losing ? "neg" : ""));
+  $("moneyWarn").replaceChildren(...[
+    moneyData.rates_set < moneyData.people ? el("div", { className: "card askme", textContent: `Pay rates are set for ${moneyData.rates_set} of ${moneyData.people} people. Labor is only counted for people with a rate. Set them below.` }) : null,
+    oh.per_shop_hour == null ? el("div", { className: "card askme", textContent: "Overhead per shop hour isn't set, so profit leaves out rent, power, machines and office. Set it below." }) : null,
+    el("div", { className: "soft small", textContent: "Profit is still high until pay rates, overhead and clocked time are in. Materials come from Innergy's actual cost (or Reid Buy purchases when Innergy has none)." })].filter(Boolean));
+  drawMoneyJobs();
+  // Overhead
+  $("ohMonthly").value = oh.monthly ?? ""; $("ohHours").value = oh.hours ?? ""; $("ohRate").value = oh.per_shop_hour ?? "";
+  $("ohNote").textContent = oh.set_by ? `Set by ${oh.set_by} ${when(oh.set_at)}.` : "Not set yet.";
+  // Rates
+  let rates = []; try { rates = await rpc("money_rates"); } catch (_) {}
+  $("rateList").replaceChildren(...rates.map((p) => el("div", { className: "rate-row" }, el("span", { textContent: p.name }), el("span", { className: "soft small", textContent: `${p.role ?? ""} · ${p.hours_30d} h last 30 days` }),
+    el("input", { type: "number", min: 0, step: "0.01", value: p.hourly ?? "", placeholder: "$/hr", onchange: async (e) => {
+      try { await rpc("person_rate_set", { p_person: p.id, p_hourly: e.target.value === "" ? null : Number(e.target.value) }); toast(`Saved ${p.name}.`); } catch (er) { toast(er.message); } } }))));
+}
+function drawMoneyJobs() {
+  const q = $("moneyFind").value.trim().toLowerCase();
+  let jobs = (moneyData?.jobs ?? []).filter((j) => !q || [j.job_number, j.name, j.customer, j.pm].join(" ").toLowerCase().includes(q));
+  const key = { margin: (j) => j.money.margin_pct ?? 999, owed: (j) => -(j.money.owed ?? 0), contract: (j) => -(j.money.contract ?? 0), unbilled: (j) => -(j.money.left_to_bill ?? 0) }[moneySort];
+  jobs = [...jobs].sort((a, b) => key(a) - key(b));
+  const th = (k, label) => el("th", { className: moneySort === k ? "on" : "", textContent: label, onclick: k ? () => { moneySort = k; drawMoneyJobs(); } : null });
+  $("moneyJobs").replaceChildren(el("table", { className: "mtable" },
+    el("thead", {}, el("tr", {}, th(null, "Job"), th("contract", "Contract"), th(null, "Billed"), th("owed", "Owed"), th("unbilled", "Left to bill"), th(null, "Cost so far"), th(null, "Projected cost"), th("margin", "Profit"))),
+    el("tbody", {}, ...jobs.map((j) => { const m = j.money; return el("tr", { onclick: () => openJob(j.id) },
+      el("td", {}, el("b", { textContent: j.job_number }), ` ${j.name ?? ""}`, el("div", { className: "soft small", textContent: [j.customer, j.pm].filter(Boolean).join(" · ") })),
+      el("td", { textContent: money(m.contract) }), el("td", { textContent: money(m.billed) }),
+      el("td", { className: m.overdue > 0 ? "neg" : "", textContent: m.owed ? money(m.owed) : "–", title: m.overdue > 0 ? `${money(m.overdue)} past due` : "" }),
+      el("td", { textContent: money(m.left_to_bill) }), el("td", { textContent: money(m.cost_so_far) }), el("td", { textContent: money(m.projected_cost) }),
+      el("td", { className: m.profit < 0 ? "neg" : "pos", textContent: m.profit == null ? "–" : `${money(m.profit)} · ${pctTxt(m.margin_pct)}` })); }))));
+}
+$("moneyFind").oninput = drawMoneyJobs;
+$("ohMonthly").oninput = $("ohHours").oninput = () => { const m = Number($("ohMonthly").value), h = Number($("ohHours").value); if (m && h) $("ohRate").value = (m / h).toFixed(2); };
+$("ohSave").onclick = async () => {
+  try { const v = await rpc("overhead_set", { p_per_hour: $("ohRate").value === "" ? null : Number($("ohRate").value),
+      p_monthly: $("ohMonthly").value === "" ? null : Number($("ohMonthly").value), p_hours: $("ohHours").value === "" ? null : Number($("ohHours").value) });
+    toast(`Overhead set to $${v}/shop hour.`); loadMoney(); } catch (e) { toast(e.message); }
+};
 
 // ---------- Calendar ----------
 let calDay = new Date(); calDay.setHours(12, 0, 0, 0);

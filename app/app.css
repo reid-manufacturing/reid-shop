@@ -140,3 +140,14 @@ dialog.page .thread{max-height:62vh}
 .node{border:1px solid var(--line);border-left:5px solid var(--c-green);border-radius:8px;padding:8px;cursor:pointer;background:var(--card,#fff)}
 .node.c-red{border-left-color:var(--c-red)}.node.c-orange{border-left-color:var(--c-orange)}.node.c-yellow{border-left-color:var(--c-yellow)}.node.c-blue{border-left-color:var(--c-blue)}.node.c-gray{border-left-color:var(--c-gray);opacity:.7}
 .node .after{color:#6b7280;margin-top:4px}
+
+/* money */
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-bottom:10px}
+.tile .big-n{font-size:1.4em;font-weight:700}.tile.neg .big-n{color:var(--c-red)}.tile.pos .big-n{color:var(--c-green)}.tile.warn .big-n{color:var(--c-orange)}
+.tablewrap{overflow-x:auto}
+.mtable{width:100%;border-collapse:collapse;font-size:.92em}
+.mtable th{text-align:right;padding:6px;border-bottom:2px solid var(--line);cursor:pointer;white-space:nowrap}.mtable th:first-child{text-align:left}.mtable th.on{text-decoration:underline}
+.mtable td{text-align:right;padding:6px;border-bottom:1px solid var(--line);white-space:nowrap}.mtable td:first-child{text-align:left;white-space:normal}
+.mtable tr{cursor:pointer}.mtable tbody tr:hover{background:light-dark(#f6f7fb,#1d2030)}
+.mtable .neg{color:var(--c-red)}.mtable .pos{color:var(--c-green)}
+.rate-row{display:grid;grid-template-columns:1fr 1fr 110px;gap:8px;align-items:center;margin:4px 0}

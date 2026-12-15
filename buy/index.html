@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reid Buy</title>
+<meta name="reid-buy-version" content="1.0.0">
+<meta name="robots" content="noindex">
+<script>
+  // Reid Buy screens (Tyler 12/15/2026). They only work inside the Reid Buy Chrome add-on.
+  // Load this version's files, never a cached older copy. The fixer bumps the version here AND in version.json.
+  (function () {
+    var v = document.querySelector('meta[name="reid-buy-version"]').content;
+    var map = document.createElement("script"); map.type = "importmap";
+    map.textContent = JSON.stringify({ imports: { [new URL("lib.js", location.href).href]: new URL("lib.js?v=" + v, location.href).href } });
+    document.head.appendChild(map);
+    document.write('<link rel="stylesheet" href="panel.css?v=' + v + '">');
+    window.__reidBuyMain = "panel.js?v=" + v;
+  })();
+</script>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><img src="icons/icon32.png" alt=""> Reid Buy</div>
+  <div class="menuwrap">
+    <button id="fixBtn" class="start-over fix-btn" hidden title="Something wrong, or something you want added? Tell Claude and it gets fixed.">🔧 Fix it</button>
+    <button id="startOver" class="start-over" hidden title="Clear the cart and the questions and start fresh. An unused PO number is kept for your next order.">↺ Start over</button>
+    <button id="who" class="avatar" hidden title="Account"></button>
+    <div id="menu" class="menu" hidden>
+      <div id="whoName" class="menu-name"></div>
+      <button id="taxExempt" class="menu-item" hidden>Tax-exempt number…</button>
+      <button id="companyPhone" class="menu-item" hidden>Company phone…</button>
+      <button id="claudeDrive" class="menu-item">Let Claude use the panel (2 hours)</button>
+      <button id="knowEdit" class="menu-item">Equipment &amp; know-how…</button>
+      <button id="signout" class="menu-item">Sign out</button>
+    </div>
+  </div>
+</header>
+
+<div id="drivingBar" class="driving" hidden><span id="driveText">✦ Claude can see and click this panel</span> <button id="driveOff" class="chip">Stop</button><button id="driveOn" class="chip" hidden>Let Claude in (2 hours)</button></div>
+
+<!-- Fix it (Tyler 12/15): tap the wrench, say what's wrong or what to add; Reid Buy also asks when it notices trouble. -->
+<div id="fixAsk" class="fix-ask" hidden><span id="fixAskText"></span><span class="fix-ask-btns"><button id="fixAskYes" class="chip on">Yes, fix it</button><button id="fixAskNo" class="chip">No</button></span></div>
+<div id="fixNote" class="fix-ask fixed" hidden><span id="fixNoteText"></span><span class="fix-ask-btns"><button id="fixNoteOk" class="chip">OK</button></span></div>
+<section id="fixBox" class="card pad fix-box" hidden>
+  <h2>🔧 Fix it or add it</h2>
+  <div class="fix-kind"><button id="fixKindFix" type="button" class="chip on">Something's wrong</button><button id="fixKindAdd" type="button" class="chip">Add something new</button></div>
+  <div id="fixMicSlot"></div>
+  <textarea id="fixText" rows="4" placeholder="Say or type it, like: the vendor isn't on the list and it won't let me go on"></textarea>
+  <p class="sub small">Claude sees which screen and question you're on, so you don't have to explain that. Keep going with your order: you'll see "Fixed" here when it's done.</p>
+  <div class="row"><button id="fixSend" class="primary">Send</button> <button id="fixCancel" class="chip">Cancel</button></div>
+</section>
+
+<div id="msg" class="msg" role="status" hidden><span id="msgText"></span><button id="msgX" class="msg-x" title="Dismiss">×</button></div>
+
+<!-- Sign in -->
+<section id="signin" class="card pad" hidden>
+  <h2>Sign in</h2>
+  <p class="sub">Enter your work email. We'll send a link. Click it on this computer and you're in.</p>
+  <input id="email" type="email" placeholder="you@reidmfgllc.com" autocomplete="email">
+  <button id="sendLink" class="primary wide">Email me a sign-in link</button>
+  <p id="linkSent" class="sub ok" hidden>Link sent. Check your inbox (and junk), then click it.</p>
+</section>
+
+<section id="notsetup" class="card pad" hidden>
+  <h2>Almost there</h2>
+  <p class="sub">You're signed in, but this login isn't set up to buy yet. Ask Tyler to add you.</p>
+</section>
+
+<section id="main" hidden>
+
+  <!-- Vendor (home + build) -->
+  <div id="vendorBox" class="vendor">
+    <div class="vendor-row">
+      <div class="vendor-ico" aria-hidden="true">🏬</div>
+      <div class="vendor-txt">
+        <div id="vendorName" class="vendor-name">—</div>
+        <div id="domain" class="vendor-dom"></div>
+      </div>
+      <button id="changeVendor" class="chip">Change</button>
+    </div>
+    <div id="vendorPick" hidden>
+      <input id="vendorSearch" list="vendorList" placeholder="Type the vendor's name">
+      <datalist id="vendorList"></datalist>
+    </div>
+    <div id="checkoutNotes" class="tip" hidden></div>
+  </div>
+
+  <!-- HOME -->
+  <div id="home">
+    <!-- Tyler 12/7: clean and simple. One button on top; the Claude chat sits at the bottom. -->
+    <button id="goCart" class="choice main-choice">
+      <span class="choice-ico">✦</span>
+      <span class="choice-txt"><b>Read cart</b><small>Open the vendor's cart, then tap here</small></span>
+    </button>
+    <!-- Tyler 12/14: the phone order link was too small to find. A real button, right under Read cart. -->
+    <button id="goQuick" class="choice quick-choice">
+      <span class="choice-ico">📞</span>
+      <span class="choice-txt"><b>Phone or in-store order</b><small>Called it in, or buying at the counter</small></span>
+    </button>
+
+    <div class="sec-head"><h3>My POs</h3><button id="refreshRecent" class="chip" title="Refresh">↻</button></div>
+    <ul id="recent" class="recent"></ul>
+    <p id="recentEmpty" class="sub center" hidden>No POs yet.</p>
+
+    <div class="more-links">
+      <button id="taskToggle" class="link">✦ Have Claude do something on this site</button>
+    </div>
+    <div id="taskBox" class="card" hidden>
+      <div class="lbl">✦ Have Claude do it on this site</div>
+      <textarea id="taskText" rows="2" placeholder="e.g. Put our tax-exempt number on our account · Find our account number · Add the shop address"></textarea>
+      <div class="two"><button id="taskGo" class="primary">Go</button><button id="taskStop" class="ghost" hidden>Stop</button></div>
+      <div id="taskOut" class="claude-note co-box" hidden>
+        <div class="tips-head"><span class="claude-tag">✦ Claude</span><span id="taskStatus"></span></div>
+        <ul id="taskLog"></ul>
+        <div id="taskAsk" hidden>
+          <p id="taskAskText" class="co-go"></p>
+          <div class="two"><button id="taskApprove" class="primary">Approve</button><button id="taskNo" class="ghost">Don't</button></div>
+        </div>
+        <button id="taskAgain" class="ghost wide" hidden>Keep going</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BUILD: from cart / quick -->
+  <div id="build" hidden>
+    <div class="bar"><button id="back" class="icon" title="Back">←</button><span id="buildTitle">Order from this cart</span></div>
+
+    <div id="cartBox" class="card">
+      <div class="card-head">
+        <span class="lbl">Items <span id="cartDone" class="done-badge" hidden></span></span>
+        <button id="readCart" class="chip strong">✦ Read cart</button>
+      </div>
+      <div id="reading" class="reading" hidden><span class="spin"></span><span id="readingText">Reading the cart…</span></div>
+      <div id="lines" class="lines"></div>
+      <div id="foundBox" class="claude-note found" hidden>
+        <div class="tips-head"><span class="claude-tag">✦ Claude</span><span>What I found</span></div>
+        <div id="foundRows"></div>
+      </div>
+      <div id="gathering" class="gathering" hidden><span id="gatherSpin" class="spin"></span><span id="gatherText"></span></div>
+      <div id="linesEmpty" class="empty">Tap <b>✦ Read cart</b>.</div>
+      <button id="addLine" class="link">+ Add an item by hand</button>
+      <div class="totals">
+        <label>Tax <input id="tax" type="number" step="0.01" min="0" value="0" inputmode="decimal"></label>
+        <label>Ship <input id="shipping" type="number" step="0.01" min="0" value="0" inputmode="decimal"></label>
+        <span class="tot">Total <b id="total">$0.00</b></span>
+      </div>
+      <div id="cartNotes" class="claude-note" hidden><span class="claude-tag">✦ Claude</span><span id="cartNotesText"></span></div>
+      <div id="claudeTips" class="claude-note tips" hidden>
+        <div class="tips-head"><span class="claude-tag">✦ Claude</span><span id="tipsStatus"></span></div>
+        <ul id="tipsList"></ul>
+      </div>
+      <div id="askWrap">
+      <div class="ask-claude">
+        <input id="askClaude" placeholder="✦ Ask Claude about this order…" maxlength="500" enterkeyhint="send">
+        <button id="askClaudeBtn" class="chip">Ask</button>
+        <button id="askResearchBtn" class="chip" title="Claude looks it up online (maker specs, what part numbers fit)">🔎 Research</button>
+      </div>
+      <p class="sub ask-hint">Ask what fits, what else you need, specs. Claude knows Reid's equipment and know-how.</p>
+      <div id="askAnswer" class="claude-note" hidden><span class="claude-tag">✦ Claude</span><span id="askAnswerText"></span>
+        <ul id="askSources" class="ask-sources" hidden></ul>
+        <div id="askRemember" class="ask-remember" hidden><span id="askRememberText"></span><button id="askRememberBtn" class="chip">Save to Reid's notes</button></div>
+      </div>
+      </div>
+    </div>
+
+    <div id="forCard" class="card">
+      <span class="lbl">What's it for? <span id="forReq" class="req">pick one</span></span>
+      <div class="seg" role="radiogroup">
+        <label><input type="radio" name="purpose" value="job"><span>A job</span></label>
+        <label><input type="radio" name="purpose" value="stock"><span>Shop / stock</span></label>
+        <label><input type="radio" name="purpose" value="office"><span>Office</span></label>
+        <label><input type="radio" name="purpose" value="repair"><span>Machine repair</span></label>
+        <label><input type="radio" name="purpose" value="tech"><span>Computers &amp; tech</span></label>
+        <label><input type="radio" name="purpose" value="tools"><span>Tools</span></label>
+      </div>
+      <button id="jobPickBtn" class="pickbtn" hidden></button>
+      <button id="laterBtn" class="link" hidden>Not sure which job yet? Pick it later</button>
+      <input id="repairFor" placeholder="Which machine? (e.g. edgebander, CNC, saw)" list="machineList" hidden>
+      <datalist id="machineList"></datalist>
+      <p id="overheadNote" class="sub" hidden>Goes to shop overhead (P-26-1507).</p>
+      <div class="lbl req-lbl">Who asked for this? <span id="reqReq" class="req">pick one</span></div>
+      <div id="reqChips" class="chips"></div>
+      <input id="reqOther" placeholder="Their name" hidden>
+      <button id="noteToggle" class="link">+ Add a note</button>
+      <input id="notes" placeholder="Who asked for it, Attn…" hidden>
+    </div>
+
+    <div id="getPoBar" class="sticky">
+      <button id="getPo" class="primary big">Get PO</button>
+      <p id="quickHint" class="sub center" hidden>You get the number right away. Say or type what you ordered after.</p>
+    </div>
+  </div>
+
+  <!-- ISSUED -->
+  <div id="issued" hidden>
+    <div class="po-card">
+      <div class="po-lbl">PO number</div>
+      <button id="poNum" class="po-num" title="Click to copy">PO-</button>
+      <div id="poStatus" class="po-status"></div>
+      <button id="copyPo" class="chip on-dark">Copy</button>
+    </div>
+
+    <div id="paidBox" class="card" hidden>
+      <div class="lbl req-lbl">Paid with <span id="paidReq" class="req">pick one</span></div>
+      <div id="paidChips" class="chips"></div>
+      <input id="paidOther" placeholder="Last 4 digits of the card" maxlength="4" inputmode="numeric" hidden>
+    </div>
+
+    <div id="cartSteps" class="card">
+      <ol class="steps" hidden>
+        <li>At checkout, put the PO number in the PO / reference box.</li>
+        <li>Place the order.</li>
+        <li>Reid Buy catches the confirmation page by itself.</li>
+      </ol>
+      <button id="coReread" class="primary wide" title="Reads the cart again and updates this PO's items and total">↻ Read cart</button>
+      <div id="poLines" class="po-lines" hidden></div>
+      <button id="coStart" class="ghost wide">✦ Have Claude fill in checkout</button>
+      <div id="coBox" class="claude-note co-box" hidden>
+        <div class="tips-head"><span class="claude-tag">✦ Claude</span><span id="coStatus"></span></div>
+        <ul id="coLog"></ul>
+        <div class="co-chat chat-input"><textarea id="coSay" rows="1" placeholder="Reply to Claude…"></textarea><button id="coSend" class="send" title="Send">↑</button></div>
+        <div id="coReady" class="co-ready" hidden>
+          <div id="coSummary"></div>
+          <label class="co-mail" id="coMailRow" hidden><input type="checkbox" id="coMail" checked> <span id="coMailText"></span></label>
+          <p class="co-go">Check it, then tap <b>✦ Place order</b> (or click it on the page yourself).</p>
+          <button id="coPlace" class="primary wide" hidden>✦ Place order</button>
+        </div>
+        <div class="two"><button id="coAgain" class="ghost" hidden>Keep going</button><button id="coStop" class="ghost">Pause</button></div>
+      </div>
+      <!-- Tyler 12/7: PO screen is the PO number, Read cart and the Claude chat. These stay in the code, out of sight. -->
+      <div class="two" hidden>
+        <button id="fillPo">Fill PO box</button>
+        <button id="copyNote">Copy job note</button>
+      </div>
+      <button id="hidePanel" class="ghost wide" hidden>Hide panel while I check out</button>
+    </div>
+
+    <div id="askBox" class="card ask-box" hidden>
+      <div class="lbl">Quick question <span class="sub">· skip if you don't know</span></div>
+      <div id="askList"></div>
+    </div>
+
+    <div id="tellBox" class="card">
+      <button id="tellToggle" class="link">Order placed but not caught? Tell it here</button>
+      <div id="tellBody">
+        <button id="issuedJobBtn" class="pickbtn" hidden></button>
+        <div id="tellTitle" class="lbl">What did you order?</div>
+        <div class="talk">
+          <button id="mic" class="mic" title="Tap and talk. It stops by itself."><span class="mic-ico">🎤</span></button>
+          <div class="talk-txt"><b id="micLabel">Tap to talk</b><small>It stops when you stop talking. Claude cleans it up.</small></div>
+        </div>
+        <textarea id="said" data-nomic="1" rows="3" placeholder="…or type it: 4 boxes Blum 71B3550 hinges at 38.50, 2 slide kits at 112, order # 55321, coming Tuesday"></textarea>
+        <div id="fixes" class="fixes" hidden></div>
+        <button id="understand" class="chip">Turn into items</button>
+        <div id="questions" class="tip" hidden></div>
+        <div id="sayLines" class="lines"></div>
+        <button id="sayAddLine" class="link" hidden>+ Add an item</button>
+        <div class="two">
+          <input id="manualOrder" placeholder="Vendor order #">
+          <input id="manualDate" type="date" title="Expected date">
+          <button id="dateToday" class="chip" type="button" title="Set the expected date to today">Today</button>
+        </div>
+        <label class="check"><input id="alreadyOrdered" type="checkbox" checked> The order is placed</label>
+        <div id="saveWarn" class="tip warn" hidden></div>
+        <button id="saveSaid" class="primary wide">Save</button>
+        <button id="captureNow" class="link">Or read the page I'm on as the confirmation</button>
+        <button id="checkFill" class="chip" type="button" title="Look in the vendor's emails and the new scans for this PO now">🔎 Check emails &amp; scans now</button>
+      </div>
+    </div>
+
+    <div class="foot">
+      <button id="newPo" class="link">← Start another</button>
+      <button id="voidPo" class="link danger">Void (didn't order)</button>
+    </div>
+  </div>
+</section>
+
+<!-- Job picker: scroll and tap, no job numbers from memory -->
+<!-- READY TO PURCHASE as a chat (Tyler 12/5): bottom half of the panel. Claude asks one thing at a time; tap an
+     answer or type. Typing that isn't an answer goes to Claude as a question. The cart stays visible above. -->
+<div id="wiz" class="wiz chat-dock" hidden>
+  <div class="chat-head">
+    <button id="wizBack" class="icon" title="Back">←</button>
+    <span class="chat-title">✦ Claude · <span id="wizStep"></span></span>
+    <button id="wizClose" class="icon" title="Stop the questions" hidden>×</button>
+  </div>
+  <div id="chatLog" class="chat-log"></div>
+  <form id="chatForm" class="chat-input">
+    <textarea id="chatText" data-nomic="1" rows="1" placeholder="Reply to Claude… or tap 🎤 and talk" autocomplete="off" enterkeyhint="send"></textarea>
+    <button id="chatMic" class="chat-mic" type="button" title="Tap and talk. It stops by itself.">🎤</button>
+    <button id="chatSend" class="send" type="submit" title="Send">↑</button>
+  </form>
+</div>
+
+<!-- What Reid owns + how Reid does things: Claude checks carts against these (Tyler 12/5) -->
+<div id="know" class="sheet" hidden>
+  <div class="sheet-head">
+    <span></span>
+    <span>Equipment &amp; know-how</span>
+    <button id="knowClose" class="icon" title="Close">×</button>
+  </div>
+  <div class="sheet-list">
+    <p class="sub">One line each. Claude uses these to say "that won't fit" or "you also need the ribbon".</p>
+    <span class="lbl">Equipment Reid owns <span class="sub">· make, model, where, what supplies it takes</span></span>
+    <textarea id="knowEquip" rows="8"></textarea>
+    <span class="lbl">Shop know-how &amp; how Reid buys</span>
+    <textarea id="knowRules" rows="8"></textarea>
+    <div class="two"><button id="knowSave" class="primary">Save</button><button id="knowCancel" class="ghost">Close</button></div>
+    <div class="add-one">
+      <input id="knowAdd" placeholder="Add one line, e.g. Brother QL-820NWB at the front desk (uses DK tape)">
+      <div class="two"><button id="knowAddEquip" class="chip">+ Equipment</button><button id="knowAddRule" class="chip">+ Know-how</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-head">
+    <button id="sheetBack" class="icon" title="Back">←</button>
+    <span id="sheetTitle">Which job?</span>
+    <button id="sheetClose" class="icon" title="Close">×</button>
+  </div>
+  <div id="searchWrap" class="sheet-search"><input id="jobSearch" type="search" placeholder="Search name, job #, customer, address" autocomplete="off"></div>
+  <div id="sheetList" class="sheet-list"></div>
+</div>
+
+<script>(function () { var s = document.createElement("script"); s.type = "module"; s.src = window.__reidBuyMain; document.body.appendChild(s); })();</script>
+</body>
+</html>

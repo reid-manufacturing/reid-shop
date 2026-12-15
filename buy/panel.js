@@ -1,0 +1,3245 @@
+import { getSession, sendSignInLink, signOut, rpc, select, service, poFill, store, domainOf, readPageInTab, fillPoFieldInTab, findCartLinkInTab, checkoutSnapshotInTab, checkoutActInTab, markFinalButtonInTab, cardLast4InTab, robotShownInTab, coding, looksLikeConfirmation, chrome, placeOrder, cancelPlace, openMic, WEB_VERSION, SHELL } from "./lib.js";
+
+const $ = (id) => document.getElementById(id);
+const money = (n) => "$" + (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const show = (id, on = true) => { $(id).hidden = !on; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
+
+let me = null;          // who's signed in
+let site = null;        // {domain, vendor_id, vendor, po_field_max, checkout_notes, cart_url}
+let mode = "cart";      // "cart" | "quick"
+let lines = [];         // cart lines [{description, vendor_part_number, qty, unit_cost, unit, kanban}]
+let sayLines = [];      // lines from "tell it what you ordered"
+let lastCart = null;    // what Claude read off the cart
+let current = null;     // the PO on screen
+
+// (The add-on frame tells the background the panel is open: see shell.js in reid-buy.)
+
+// ---------------- messages ----------------
+let msgTimer = null;
+function say(text, kind = "ok") {
+  clearTimeout(msgTimer);
+  $("msgText").textContent = text; $("msg").className = `msg ${kind}`; show("msg", !!text);
+  if (text && kind === "ok") msgTimer = setTimeout(() => show("msg", false), 6000);
+}
+$("msgX").onclick = () => show("msg", false);
+const purpose = () => document.querySelector("input[name=purpose]:checked")?.value || "";
+const stockish = () => purpose() === "stock" || purpose() === "office";
+let pick = { job: null, wo: null, later: false };   // the job / work order the buyer tapped
+let jobsCache = [];
+
+// ---------------- screens ----------------
+let screenNow = "home";
+function screen(name) {
+  screenNow = name;
+  // A "Ready to purchase?" question left over from an order that's done (or cleared) goes away, not left hanging.
+  if (name === "home" && wz && WZ_ORDER[wz.i] === "buy") { chatLive()?.remove(); closeWiz(); wz = null; }
+  // Leaving a phone order: half-answered questions go away, and the vendor goes back to the website in front.
+  if (name === "home" && wz?.quick) { chatLive()?.remove(); closeWiz(); wz = null; }
+  if (name === "home" && site?.quick) { site = null; setTimeout(() => refreshSite(), 0); }
+  show("home", name === "home"); show("build", name === "build"); show("issued", name === "issued");
+  show("vendorBox", name !== "issued");
+  show("startOver", name !== "home");
+  window.scrollTo(0, 0);
+  dock(true);   // Tyler 12/7: one flow. The chat stays at the bottom on every screen, the PO screen too.
+  if (name === "home") loadRecent();
+}
+// The Claude chat sits at the bottom on home and the cart screen (Tyler 12/7). Before Read cart it answers questions;
+// after Read cart it asks the questions, one bubble at a time.
+function dock(on) {
+  show("wiz", on); document.body.classList.toggle("chatting", on);
+  if (on && !chatLive() && !$("chatLog").children.length && screenNow !== "issued") chatHello();
+  if (on && !chatLive()) { $("wizStep").textContent = "Ask me anything"; show("wizBack", false); }
+}
+// Chat boxes start one line tall and grow as you type (up to a few lines), like Claude's.
+function grow(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, 140) + "px"; }
+for (const id of ["chatText", "coSay"]) $(id).addEventListener("input", () => grow($(id)));
+$("chatText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatForm").requestSubmit(); } });
+// The page leaves room for the chat at the bottom, however tall it is right now.
+new ResizeObserver(() => document.body.style.setProperty("--dockh", `${$("wiz").offsetHeight}px`)).observe($("wiz"));
+function chatHello() {
+  chatBubble("claude", el("div", { textContent: "Open the vendor's cart and tap ✦ Read cart. I'll read every checked item, then ask what I need, one question at a time." }),
+    el("div", { className: "sub", textContent: "You can ask me anything about an order here too." }));
+}
+
+// ---------------- sign in ----------------
+async function init() {
+  say("");
+  ["signin", "notsetup", "main", "who", "wiz"].forEach((s) => show(s, false)); document.body.classList.remove("chatting");
+  if (!SHELL.id) { say("Open Reid Buy from its button in Chrome's toolbar. (This page only works inside the Reid Buy add-on.)", "warn"); return; }
+  const s = await getSession();
+  if (!s) { show("signin"); return; }
+  try {
+    me = await rpc("reid_buy_me");
+    if (!me?.person_id) me = await rpc("link_my_account");
+  } catch (e) {
+    if (String(e.message).includes("SIGNED_OUT")) { show("signin"); return; }
+    say(e.message, "bad"); return;
+  }
+  const name = me?.name || s.email || "";
+  $("who").textContent = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
+  $("whoName").textContent = name;
+  show("taxExempt", !!me?.can_approve);
+  show("companyPhone", !!me?.can_approve);
+  show("who");
+  if (!me?.person_id || !me.can_buy) { show("notsetup"); return; }
+  show("main");
+  show("fixBtn"); fixCheckDone();
+  current = (await store.get("currentPO")) || null;
+  if (current) {
+    mode = current.mode;
+    if (current.gatherKey) { gatherKey = current.gatherKey; const g = ((await store.get("gathers")) || {})[gatherKey]; if (g) gathered = g.items || {}; }
+    await settleCurrent();   // the saved copy can be old: bought, voided or fixed since. Done ones clear right away.
+    if (current) renderIssued();
+  } else screen("home");
+  resumeIfSaved().catch(() => {});
+  loadJobs();
+  loadRequesters();
+  loadTaxOn();
+  loadPayment().then(() => { if (screenNow === "issued") renderIssued(); });
+  refreshSite();
+}
+$("sendLink").onclick = async () => {
+  const email = $("email").value.trim();
+  if (!/@/.test(email)) { say("Enter your email.", "warn"); return; }
+  $("sendLink").disabled = true;
+  try { await sendSignInLink(email); show("linkSent"); say(""); }
+  catch (e) { say(e.message, "bad"); }
+  finally { $("sendLink").disabled = false; }
+};
+$("email").onkeydown = (e) => { if (e.key === "Enter") $("sendLink").click(); };
+$("who").onclick = (e) => { e.stopPropagation(); show("menu", $("menu").hidden); };
+document.addEventListener("click", () => show("menu", false));
+// Owners: Reid's sales-tax exemption number, filled in at checkout (Tyler 12/5). Typed here once; shown back only as the last 4.
+$("taxExempt").onclick = async (e) => {
+  e.stopPropagation(); show("menu", false);
+  const rows = await select("app_settings?key=eq.purchasing.tax_exempt&select=value").catch(() => []);
+  const cur = String(rows?.[0]?.value?.number || "");
+  const v = prompt(`Reid's sales-tax exemption number (${rows?.[0]?.value?.label || "Oklahoma sales tax permit"}).
+` +
+    `Claude fills it in at checkout on every purchase.${cur ? `
+Now set (ends in ${cur.slice(-4)}). Leave blank and OK to turn it off.` : ""}`, "");
+  if (v === null) return;
+  if (!v.trim() && cur && !confirm("Turn off the tax-exempt number at checkout?")) return;
+  try { const r = await rpc("reid_buy_set_tax_exempt", { p_number: v }); say(r.set ? `Tax-exempt number saved (ends in ${r.ends_in}). Checkout fills it in from now on.` : "Tax-exempt number turned off."); }
+  catch (err) { say(err.message, "bad"); }
+};
+// Owners: the phone number Claude puts in vendor phone boxes.
+$("companyPhone").onclick = async (e) => {
+  e.stopPropagation(); show("menu", false);
+  const rows = await select("app_settings?key=eq.purchasing.profile&select=value").catch(() => []);
+  const v = prompt("Reid's phone number for vendor forms:", String(rows?.[0]?.value?.phone || ""));
+  if (v === null) return;
+  try { const r = await rpc("reid_buy_set_profile", { p: { phone: v } }); say(r.phone ? `Phone saved: ${r.phone}` : "Phone cleared."); }
+  catch (err) { say(err.message, "bad"); }
+};
+$("signout").onclick = async () => { await signOut(); me = null; show("menu", false); init(); };
+
+// ---------------- home: pick how you're ordering ----------------
+function setMode(m) {
+  mode = m;
+  $("buildTitle").textContent = m === "quick" ? "Phone or in-store order" : "Order from this cart";
+  show("cartBox", m === "cart");
+  // Tyler 12/14: phone orders answer the same question cards as cart orders, so the old form stays hidden.
+  show("forCard", false); show("quickHint", false); show("askWrap", false); show("getPoBar", false);
+  document.body.classList.toggle("simple-cart", m === "cart");
+  updateGetPo();
+  showVendor();
+  renderFor();
+}
+$("goCart").onclick = async () => {
+  if (site?.quick) { site = null; await refreshSite(); }   // a phone order's hand-picked vendor doesn't carry over
+  setMode("cart"); screen("build");
+  if (site?.domain) $("readCart").click();   // one button: it reads the cart right away
+};
+$("taskToggle").onclick = () => { show("taskBox", $("taskBox").hidden); if (!$("taskBox").hidden) $("taskText").focus(); };
+$("goQuick").onclick = () => {
+  // The website in front has nothing to do with a phone order: the vendor is asked as the first question.
+  site = { domain: "", manual: true, quick: true };
+  lines = []; renderLines();
+  setMode("quick"); screen("build");
+  openQuickWiz();
+};
+$("back").onclick = () => screen("home");
+$("refreshRecent").onclick = () => loadRecent();
+
+// ---------------- vendor ----------------
+// While Claude drives (Tyler 12/11), the panel works on the tab Claude is in, not whatever tab is in front:
+// it checked out in Claude's tab while the panel kept re-reading the buyer's old cart tab.
+let driveTab = null;
+async function activeTab() {
+  if (driveTab && (await driveUntil()) > Date.now()) {
+    const t = await chrome.tabs.get(driveTab).catch(() => null);
+    if (t) return t;
+    driveTab = null;
+  }
+  const [t] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  return t;
+}
+function showVendor() {
+  const known = !!site?.vendor;
+  $("vendorName").textContent = known ? site.vendor : site?.quick ? "Phone or in-store order" : (site?.domain ? "Not a saved vendor" : "No vendor site open");
+  $("vendorName").classList.toggle("unknown", !known);
+  $("domain").textContent = site?.quick ? (known ? "phone / in-store" : "Pick the vendor below") : site?.manual ? "picked by hand" : (site?.domain || (mode === "quick" ? "Pick the vendor you called" : "Open the vendor's website"));
+  $("changeVendor").textContent = known ? "Change" : "Pick";
+  $("checkoutNotes").textContent = site?.checkout_notes || "";
+  show("checkoutNotes", !!site?.checkout_notes && mode === "cart" && screenNow !== "home");
+}
+async function refreshSite() {
+  if (site?.manual) return; // buyer picked a vendor by hand
+  const t = await activeTab();
+  const domain = t?.url && /^https?:/.test(t.url) ? domainOf(t.url) : "";
+  if (site && site.domain === domain) return;
+  site = { domain };
+  if (domain) {
+    try {
+      const rows = await select(`vendor_sites?domain=eq.${encodeURIComponent(domain)}&select=domain,vendor_id,po_field_max,checkout_notes,cart_url,tax_status,vendors(name)`);
+      if (rows?.length && rows[0].vendor_id) site = { ...rows[0], vendor: rows[0].vendors?.name };
+      else await matchVendor(domain, t.title || "");
+    } catch (_) {}
+  }
+  showVendor();
+}
+// Step 1 result (Tyler 12/5): everything Claude found after Read cart, and what's still missing.
+let cartStock = null;   // reid_buy_stock_check result for the current cart (null = still checking)
+// Tyler 12/5: has Reid bought this before? New items say so (never blocks); bought-before items compare price,
+// brand, vendor and who bought it, so a new buyer picks something different on purpose, not by accident.
+let cartHist;           // reid_buy_item_history result (null = still checking, undefined = not asked)
+// History lines are numbered like clean(lines): items with a description and qty > 0, in cart order.
+const histFor = (l) => { if (!cartHist || !l) return null; const k = lines.filter((x) => String(x.description).trim() && Number(x.qty) > 0).indexOf(l); return k < 0 ? null : cartHist.find((h) => h.line === k + 1) || null; };
+const shortDate = (d) => d ? new Date(d + "T12:00:00").toLocaleDateString("en-US", { month: "numeric", day: "numeric", year: "2-digit" }) : "";
+function histBadge(l) {
+  const h = histFor(l);
+  if (!h) return null;
+  const last = h.rows?.[0];
+  let txt, cls;
+  if (h.status === "new") { txt = "🆕 New to Reid: never bought before"; cls = "new"; }
+  else if (h.status === "same" && !last) { txt = "✓ Bought before"; cls = "ok"; }
+  else if (h.status === "same") {
+    const d = last && Number(last.unit_cost) ? (Number(l.unit_cost) - Number(last.unit_cost)) / Number(last.unit_cost) : 0;
+    txt = `✓ Bought ${h.times}× before · last ${money(last?.unit_cost)} at ${last?.vendor || "?"} ${shortDate(last?.date)}` + (Math.abs(d) >= 0.05 ? ` (${d > 0 ? "now " + Math.round(d * 100) + "% more" : Math.round(-d * 100) + "% less now"})` : "");
+    cls = d >= 0.1 ? "warn" : "ok";
+  } else { txt = `≈ Not this exact item before. Reid bought similar: tap to compare`; cls = "diff"; }
+  const box = el("div", { className: "hist " + cls });
+  const head = el("button", { type: "button", className: "hist-head", textContent: txt });
+  const table = el("div", { className: "hist-rows", hidden: true },
+    el("div", { className: "hist-row now" }, el("b", { textContent: "This cart" }), el("span", { textContent: `${money(l.unit_cost)} · ${site?.vendor || site?.domain || ""}${gathered[l.product_url]?.brand ? " · " + gathered[l.product_url].brand : ""}${l.vendor_part_number ? " · #" + l.vendor_part_number : ""}` })),
+    ...(h.rows || []).map((r) => el("div", { className: "hist-row" },
+      el("b", { textContent: `${shortDate(r.date)}${r.by ? " · " + r.by : ""}` }),
+      el("span", { textContent: [money(r.unit_cost), r.vendor, r.brand, r.part ? "#" + r.part : "", r.po || (r.from === "bill" ? "QB bill" : "")].filter(Boolean).join(" · ") }),
+      el("small", { textContent: r.description || "" }))));
+  head.onclick = (e) => { e.stopPropagation(); table.hidden = !table.hidden; };
+  box.append(head, table);
+  return box;
+}
+function renderFound() {
+  const good = clean(lines);
+  if (!good.length || mode !== "cart") { show("foundBox", false); return; }
+  const rows = [];
+  const add = (ico, text, kind = "") => rows.push(el("div", { className: "f-row " + kind }, el("span", { className: "f-ico", textContent: ico }), el("span", { textContent: text })));
+  if (addingVendor) add("⏳", "Looking up this store…");
+  else if (site?.vendor_id) add("✓", `Vendor: ${site.vendor}`, "ok");
+  else add("!", "Vendor: not found. Pick it at the top (once per website).", "warn");
+  const tot = good.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unit_cost) || 0), 0);
+  add("✓", `${good.length} item${good.length === 1 ? "" : "s"} · ${money(tot)}`, "ok");
+  const noPrice = good.filter((l) => !(Number(l.unit_cost) > 0)).length;
+  if (noPrice) add("!", `${noPrice} item${noPrice === 1 ? " has" : "s have"} no price. Fix it in the list above.`, "warn");
+  const noPhoto = good.filter((l) => !l.image_url).length;
+  add(noPhoto ? "•" : "✓", noPhoto ? `Photos: ${good.length - noPhoto} of ${good.length} (details are being saved in the background)` : "Photos for every item", noPhoto ? "" : "ok");
+  if (cartStock === null) add("⏳", "Checking the shelf…");
+  else if (cartStock.length) cartStock.forEach((h) => add("📦", `Already on the shelf: ${Number(h.on_hand).toLocaleString()} of "${h.item}" in ${h.bins.map((b) => b.bin).join(", ")}`, "warn"));
+  else add("✓", "None of these are on the shelf", "ok");
+  if (cartHist === null) add("⏳", "Checking what Reid bought before…");
+  else if (Array.isArray(cartHist)) {
+    const c = (s) => cartHist.filter((h) => h.status === s).length;
+    if (c("new")) add("🆕", `${c("new")} new to Reid (never bought before). Make sure it's the right thing.`, "warn");
+    if (c("similar")) add("≈", `${c("similar")} not bought before, but Reid bought something similar. Tap the item to compare.`, "warn");
+    if (c("same")) add("✓", `${c("same")} bought before. Price compared on each item.`, "ok");
+  }
+  if (taxOn && site?.vendor_id) {
+    const ts = site.tax_status;
+    add(ts === "exempt" ? "✓" : "•", ts === "exempt" ? "Tax-exempt on this site" : ts === "pending" ? "Tax-exempt: sent, waiting on the vendor" : ts === "no_option" ? "Tax-exempt: they don't do it online" : "Tax-exempt on this site: not checked yet (next step asks)", ts === "exempt" ? "ok" : "");
+  }
+  add("→", "Next: a few questions, then Ready to purchase.");
+  $("foundRows").replaceChildren(...rows);
+  show("foundBox");
+}
+// A store Reid has no vendor for (Tyler 12/5): read its home and contact pages, have Claude pull out the name,
+// phone, email and address, add it as a new vendor and link the website. The back office adds it to Innergy / QB.
+async function pageText(url) {
+  try {
+    const res = await fetch(url, { credentials: "include", redirect: "follow" });
+    if (!res.ok || !/html/i.test(res.headers.get("content-type") || "")) return null;
+    const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    doc.querySelectorAll("script,style,noscript,svg,template").forEach((e) => e.remove());
+    const links = [...doc.querySelectorAll("a[href]")].map((a) => ({ text: (a.textContent || "").trim(), href: a.getAttribute("href") }));
+    const foot = [...doc.querySelectorAll("footer,[class*=footer],[id*=footer]")].map((e) => e.textContent).join(" ");
+    const text = `${(doc.body?.textContent || "").replace(/\s+/g, " ").slice(0, 6000)} ... FOOTER: ${foot.replace(/\s+/g, " ").slice(0, 3000)}`;
+    return { url: res.url || url, title: doc.title || "", text, links };
+  } catch { return null; }
+}
+let addingVendor = "";
+async function addVendorFromSite(domain, cartUrl, hint) {
+  if (!domain || addingVendor === domain) return;
+  addingVendor = domain; renderFound();
+  const origin = (() => { try { return new URL(cartUrl).origin; } catch { return `https://www.${domain}`; } })();
+  $("vendorName").textContent = "✦ Looking up this store…";
+  try {
+    const home = await pageText(origin + "/") || await pageText(`https://${domain}/`);
+    const pages = home ? [home] : [];
+    const cands = (home?.links || []).filter((l) => /contact|about|customer.?(service|care)|help/i.test(`${l.text} ${l.href}`))
+      .map((l) => { try { return new URL(l.href, home.url).href; } catch { return null; } })
+      .filter((u) => u && new URL(u).hostname.endsWith(domain));
+    for (const u of [...new Set([...cands, origin + "/contact", origin + "/contact-us", origin + "/pages/contact"])].slice(0, 4)) {
+      if (pages.length >= 3) break;
+      const pg = await pageText(u);
+      if (pg && /phone|call|email|address|contact/i.test(pg.text)) pages.push(pg);
+    }
+    const info = await service({ action: "vendor_info", domain, hint, pages: pages.map(({ links, ...p }) => p) });
+    if (!info?.is_store || !info.name) throw new Error("not a store");
+    const r = await rpc("reid_buy_add_vendor", { p_domain: domain, p: info });
+    if (site?.domain === domain && !site.vendor_id) { site = { ...site, vendor_id: r.vendor_id, vendor: r.vendor }; showVendor(); }
+    say(r.created ? `Added ${r.vendor} as a new vendor${info.phone ? ` (${info.phone})` : ""}. The back office adds it to Innergy and QuickBooks.` : `Matched this site to ${r.vendor}.`);
+  } catch (e) {
+    showVendor();
+    say("Couldn't read who this store is. Pick or type the vendor once; it's remembered for this site.", "warn");
+  } finally { addingVendor = ""; renderFound(); }
+}
+// A website Reid hasn't bought from through the add-on yet: match it to a Reid vendor by name and remember it.
+async function matchVendor(domain, name) {
+  if (!domain || site?.vendor_id || site?.manual) return null;
+  const m = await rpc("reid_buy_match_vendor", { p_domain: domain, p_name: name || "" }).catch(() => null);
+  if (m?.vendor_id && site?.domain === domain && !site.manual) { site = { ...site, vendor_id: m.vendor_id, vendor: m.vendor }; showVendor(); }
+  return m;
+}
+$("changeVendor").onclick = () => { show("vendorPick", $("vendorPick").hidden); if (!$("vendorPick").hidden) $("vendorSearch").focus(); };
+let vendorMatches = [];
+$("vendorSearch").oninput = async (e) => {
+  const q = e.target.value.trim();
+  const hit = vendorMatches.find((v) => v.name === q);
+  if (hit) {
+    site = { ...(site || {}), vendor_id: hit.id, vendor: hit.name, manual: true };
+    // Remember it for this website so nobody has to pick again.
+    if (site.domain) rpc("reid_buy_link_site", { p_domain: site.domain, p_vendor: hit.id }).then(() => { site.manual = false; showVendor(); }).catch(() => {});
+    $("vendorSearch").value = ""; show("vendorPick", false); showVendor(); return;
+  }
+  if (q.length < 2) return;
+  vendorMatches = await select(`vendors?select=id,name&active=eq.true&name=ilike.*${encodeURIComponent(q)}*&order=name&limit=20`).catch(() => []);
+  $("vendorList").replaceChildren(...vendorMatches.map((v) => el("option", { value: v.name })));
+};
+chrome.tabs.onActivated.addListener(() => me && refreshSite());
+chrome.tabs.onUpdated.addListener((_id, info, tab) => { if (me && tab.active && (info.url || info.status === "complete")) refreshSite(); });
+
+// ---------------- what it's for (required) + job picker ----------------
+async function loadJobs() {
+  jobsCache = await select("job_picker?select=*&order=job_number.desc").catch(() => []);
+  if (!$("sheet").hidden) renderSheet();
+}
+document.querySelectorAll("input[name=purpose]").forEach((r) => r.onchange = () => {
+  const stock = stockish();
+  lines.forEach((l) => { l.kanban = stock; }); renderLines();
+  renderFor();
+  if (purpose() === "job" && !pick.job && !pick.later) openPicker();
+});
+const shortWo = (n) => (n || "").replace(/^P-\d+-\d+/, "") || n || "";
+const forAnswered = () => !!purpose() && (stockish() || purpose() === "tech" || purpose() === "tools" || (purpose() === "repair" && (!!$("repairFor").value.trim() || mode === "quick")) || !!pick.job || (mode === "quick" && pick.later));
+
+// Who asked for this? (reid-purchase rule: always find out; they get a confirmation email once it's ordered)
+let requesters = [];            // [{name, email}] from app_settings purchasing.requesters
+let requester = null;           // {name, email} | {name:"", mine:true}
+async function loadRequesters() {
+  const rows = await select("app_settings?key=eq.purchasing.requesters&select=value").catch(() => []);
+  requesters = Array.isArray(rows?.[0]?.value) ? rows[0].value : [];
+  renderReq();
+  const m = await select("purchase_orders?repair_for=not.is.null&select=repair_for&order=issued_at.desc&limit=50").catch(() => []);
+  $("machineList").replaceChildren(...[...new Set(m.map((r) => r.repair_for))].map((v) => el("option", { value: v })));
+}
+// Paid with (Tyler 12/5): which card (last 4) or account actually paid. Claude reads it off the checkout / confirmation
+// page; the buyer confirms or fixes it with one tap. Goes on the PO record and the QuickBooks coding.
+let payInfo = {};               // app_settings purchasing.payment: {cards: {"1234": "<account name>", ...}}
+let paidOtherOpen = false, paidFor = null;
+async function loadPayment() {
+  const rows = await select("app_settings?key=eq.purchasing.payment&select=value").catch(() => []);
+  payInfo = rows?.[0]?.value || {};
+}
+// Tyler 12/7: the card shown on the review page is confirmed by the buyer's Place order tap. Only when it's still
+// unknown after ordering does Claude ask, as a question in the chat.
+const PAID_BOX = document.getElementById("paidBox");
+function renderPaid() {
+  const on = !!current && current.status === "ordered" && !cardSettled(current);
+  show("paidBox", on);
+  if (!on) {   // answered (or not needed): the question bubble goes, and a finished order clears itself
+    const qb = PAID_BOX.closest(".bub");
+    if (qb) { document.querySelector(".po-card").after(PAID_BOX); qb.remove(); }
+    if (screenNow === "issued") autoClear();
+    return;
+  }
+  let bub = document.getElementById("paidBub");
+  if (!bub || !bub.isConnected) { bub = chatBubble("claude", el("div", { className: "wiz-q", textContent: `Ordered ✓. Which card paid for ${current.po_number}?` })); bub.id = "paidBub"; }
+  bub.append(PAID_BOX); chatKeepLiveLast();
+  if (paidFor !== current.po_id) { paidFor = current.po_id; paidOtherOpen = false; $("paidOther").value = ""; }
+  const cards = Object.entries(payInfo.cards || {}).map(([l4, qb]) => ({ v: l4, name: `${String(qb).replace(/^\d+\s+/, "")} ··${l4}` }));
+  const chips = [...cards, { v: "account", name: "On account / they bill us" }, { v: "other", name: "Another card" }];
+  const cur = current.paid_with || "";
+  const known = chips.some((c) => c.v === cur);
+  $("paidChips").replaceChildren(...chips.map((c) => el("button", {
+    type: "button", textContent: c.name,
+    className: (c.v === cur || (c.v === "other" && (paidOtherOpen || (cur && !known)))) ? "on" : "",
+    onclick: () => { if (c.v === "other") { paidOtherOpen = true; renderPaid(); $("paidOther").focus(); } else { paidOtherOpen = false; setPaid(c.v); } },
+  })));
+  show("paidOther", paidOtherOpen || (!!cur && !known));
+  if (cur && !known && document.activeElement !== $("paidOther")) $("paidOther").value = cur;
+  const ok = current.paid_with_source === "buyer";
+  $("paidReq").textContent = ok ? "✓ answered" : cur ? "Claude read this from the page. Tap to confirm" : "pick one";
+  $("paidReq").classList.toggle("done", ok);
+  if (screenNow === "issued") autoClear();
+}
+async function setPaid(v) {
+  try {
+    const r = await rpc("reid_buy_set_payment", { p_po: current.po_id, p_paid: v, p_source: "buyer" });
+    current = { ...current, paid_with: r?.paid_with || v, paid_with_source: "buyer" };
+    await store.set("currentPO", current);
+    renderPaid();
+  } catch (e) { say(e.message, "bad"); }
+}
+async function refreshPaid() {
+  if (!current?.po_id || current.paid_with_source === "buyer") return;
+  const rows = await select(`purchase_orders?id=eq.${current.po_id}&select=paid_with,paid_with_source`).catch(() => []);
+  if (rows?.[0] && current) { current = { ...current, paid_with: rows[0].paid_with, paid_with_source: rows[0].paid_with_source }; renderPaid(); }
+}
+$("paidOther").oninput = () => { const v = $("paidOther").value.replace(/\D/g, ""); $("paidOther").value = v; if (v.length === 4) setPaid(v); };
+
+function renderReq() {
+  const mine = me?.name || "";
+  const chips = [{ name: "Nobody, it's mine", mine: true }, ...requesters.filter((r) => r.name !== mine), { name: "Someone else", other: true }];
+  $("reqChips").replaceChildren(...chips.map((c) => el("button", {
+    type: "button", textContent: c.name,
+    className: requester && ((c.mine && requester.mine) || (c.other && requester.other) || (!c.mine && !c.other && requester.name === c.name)) ? "on" : "",
+    onclick: () => { requester = c.other ? { name: $("reqOther").value.trim(), other: true } : c; renderReq(); if (c.other) $("reqOther").focus(); },
+  })));
+  show("reqOther", !!requester?.other);
+  const done = reqAnswered();
+  $("reqReq").textContent = done ? "✓ answered" : "pick one";
+  $("reqReq").classList.toggle("done", done);
+}
+const reqAnswered = () => !!requester && (!requester.other || !!$("reqOther").value.trim());
+$("reqOther").oninput = () => { if (requester?.other) requester.name = $("reqOther").value.trim(); renderReq(); };
+$("repairFor").oninput = () => renderFor();
+function renderFor() {
+  if (purpose()) $("forCard").classList.remove("next");
+  const p = purpose();
+  show("repairFor", p === "repair");
+  const done = forAnswered();
+  $("forCard").classList.toggle("ask", false);
+  if (done && /^Pick (what|the job)/.test($("msgText").textContent)) show("msg", false);
+  $("forReq").textContent = done ? "✓ answered" : "pick one";
+  $("forReq").classList.toggle("done", done);
+  show("jobPickBtn", p === "job");
+  show("overheadNote", !!p && p !== "job");
+  show("laterBtn", p === "job" && mode === "quick" && !pick.job && !pick.later);
+  fillPickBtn($("jobPickBtn"), pick);
+}
+// The button that shows the chosen job (or asks for one).
+function fillPickBtn(btn, pk) {
+  btn.replaceChildren();
+  if (pk.job) {
+    btn.className = "pickbtn set";
+    btn.append(el("div", { className: "pb-txt" },
+      el("div", { className: "pb-name", textContent: pk.job.name || pk.job.job_number }),
+      el("div", { className: "pb-sub", textContent: [pk.job.job_number, pk.wo ? `WO ${shortWo(pk.wo.wo_number)}${pk.wo.name ? " " + pk.wo.name : ""}` : "Whole job", pk.job.customer_name].filter(Boolean).join(" · ") })),
+      el("span", { className: "pb-chg", textContent: "Change" }));
+  } else if (pk.later) {
+    btn.className = "pickbtn set";
+    btn.append(el("div", { className: "pb-txt" }, el("div", { className: "pb-name", textContent: "Job: pick it later" }),
+      el("div", { className: "pb-sub", textContent: "Stays in My POs until you pick it" })), el("span", { className: "pb-chg", textContent: "Pick now" }));
+  } else {
+    btn.className = "pickbtn";
+    btn.append(el("span", { textContent: "🔍" }), el("span", { className: "pb-txt", textContent: "Tap to pick the job" }));
+  }
+}
+function askFor(msg) {
+  say(msg, "warn");
+  show("forCard");
+  $("forCard").classList.add("ask");
+  $("forCard").scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+let pickerDone = null, pickerJob = null, showRehau = false;
+function openPicker(onDone) {
+  pickerDone = onDone || ((j, w) => { pick = { job: j, wo: w, later: false }; renderFor(); });
+  pickerJob = null; sheetPick = null;
+  $("jobSearch").value = "";
+  show("sheet");
+  renderSheet();
+  if (!jobsCache.length) loadJobs();
+}
+const isRehau = (j) => /^rehau/i.test(j.name || "") || /^rehau/i.test(j.customer_name || "");
+function jobRow(j) {
+  const b = el("button", { className: "jrow" },
+    el("div", { className: "j-txt" },
+      el("div", { className: "j-name", textContent: j.name || j.job_number }),
+      el("div", { className: "j-sub", textContent: [j.job_number, j.customer_name, j.address].filter(Boolean).join(" · ") })),
+    j.in_shop ? el("span", { className: "tag-shop", textContent: "In shop" }) : null,
+    el("span", { className: "j-go", textContent: "›" }));
+  b.onclick = () => chooseJob(j);
+  return b;
+}
+// Tyler 12/14: jobs and work orders scroll like the vendor list: tabs (recent / job # / A-Z / Rehau), letter
+// headers, a search box with a mic. Search covers job #, name, customer, address, PM and work orders.
+const jobHay = (j) => [j.job_number, j.name, j.customer_name, j.address, j.project_manager, ...(j.work_orders || []).map((w) => `${w.wo_number} ${w.name || ""}`)].join(" ");
+const jobNumDesc = (a, b) => String(b.job_number || "").localeCompare(String(a.job_number || ""), undefined, { numeric: true });
+let sheetPick = null;
+function renderSheet() {
+  const list = $("sheetList");
+  show("searchWrap", false);
+  if (pickerJob) {   // step 2: which work order
+    $("sheetTitle").textContent = "Which work order?";
+    show("sheetBack");
+    const wos = pickerJob.work_orders || [];
+    const whole = el("button", { className: "big-opt" }, el("span", { className: "ico", textContent: "📁" }),
+      el("span", {}, el("b", { textContent: "Whole job / not sure" }), el("small", { textContent: `${pickerJob.job_number} · ${pickerJob.name || ""}` })));
+    whole.onclick = () => finishPick(pickerJob, null);
+    const sp = scrollPick({ items: wos, placeholder: "Type or say the WO # or name",
+      nameOf: (w) => `${shortWo(w.wo_number)}  ${w.name || ""}`.trim(), subOf: (w) => w.step || "", icoOf: () => "🔧",
+      hayOf: (w) => `${w.wo_number} ${w.name || ""} ${w.step || ""}`,
+      tabs: [{ k: "num", label: "WO #", list: (a) => [...a].sort((x, y) => String(x.wo_number).localeCompare(String(y.wo_number), undefined, { numeric: true })) },
+             { k: "az", label: "A–Z", letters: true, list: (a) => [...a].sort((x, y) => String(x.name || "").localeCompare(String(y.name || ""))) }],
+      onPick: (w) => finishPick(pickerJob, w) });
+    list.replaceChildren(el("div", { className: "grp", textContent: `${pickerJob.name || pickerJob.job_number}: open work orders` }), whole, el("div", { style: "height:8px" }), sp.node);
+    list.scrollTop = 0;
+    return;
+  }
+  $("sheetTitle").textContent = "Which job?";
+  show("sheetBack", false);
+  if (sheetPick && list.contains(sheetPick.node)) { sheetPick.draw(); return; }   // jobs just loaded: redraw, keep what was typed
+  const open = () => jobsCache.length ? jobsCache.filter((j) => !j.overhead) : null;
+  sheetPick = scrollPick({ items: open, placeholder: "Type or say job #, name, customer, address",
+    nameOf: (j) => j.name || j.job_number, hayOf: jobHay, icoOf: (j) => j.in_shop ? "🏭" : isRehau(j) ? "📦" : "📁",
+    subOf: (j) => [j.job_number, j.customer_name, j.address, j.in_shop ? "In shop" : ""].filter(Boolean).join(" · "),
+    tabs: [
+      { k: "recent", label: "⭐ Recent", list: (a) => { const mine = a.filter((j) => j.my_last_po).sort((x, y) => y.my_last_po.localeCompare(x.my_last_po));
+          return [...mine, ...a.filter((j) => !j.my_last_po && j.in_shop && !isRehau(j)).sort(jobNumDesc), ...a.filter((j) => !j.my_last_po && !j.in_shop && !isRehau(j)).sort(jobNumDesc)]; } },
+      { k: "num", label: "Job #", list: (a) => a.filter((j) => !isRehau(j)).sort(jobNumDesc) },
+      { k: "az", label: "A–Z", letters: true, list: (a) => a.filter((j) => !isRehau(j)).sort((x, y) => String(x.name || x.job_number).localeCompare(String(y.name || y.job_number))) },
+      { k: "rehau", label: "Rehau", list: (a) => a.filter(isRehau).sort(jobNumDesc) },
+    ],
+    onPick: (j) => chooseJob(j) });
+  list.replaceChildren(sheetPick.node);
+  list.scrollTop = 0;
+  setTimeout(() => sheetPick?.inp?.focus(), 50);
+}
+function chooseJob(j) {
+  if (!(j.work_orders || []).length) { finishPick(j, null); return; }
+  pickerJob = j; renderSheet();
+}
+function finishPick(j, w) {
+  show("sheet", false);
+  const cb = pickerDone; pickerJob = null; pickerDone = null;
+  cb?.(j, w);
+}
+$("jobSearch").oninput = () => renderSheet();
+$("sheetBack").onclick = () => { pickerJob = null; sheetPick = null; renderSheet(); };
+$("sheetClose").onclick = () => { show("sheet", false); pickerJob = null; };
+$("jobPickBtn").onclick = () => openPicker();
+$("laterBtn").onclick = () => { pick = { job: null, wo: null, later: true }; renderFor(); };
+$("noteToggle").onclick = () => { show("notes"); show("noteToggle", false); $("notes").focus(); };
+
+// ---------------- item lists (cart + "tell it") ----------------
+// Each item reads like a receipt line; tap it to change it.
+function lineList(box, arr, onChange) {
+  box.replaceChildren(...arr.map((l, i) => {
+    const wrap = el("div", { className: "line" });
+    const kb = null;   // Tyler 12/7: no card choice here. Every item bought goes on the master buy list; cards print from there.
+    if (!l._edit) {
+      const view = el("div", { className: "line-view", title: "Tap to change" },
+        l.image_url ? el("img", { className: "line-img", src: l.image_url, alt: "", referrerPolicy: "no-referrer", onerror() { this.remove(); } }) : null,
+        el("span", { className: "line-qty", textContent: `${+l.qty || 0}×` }),
+        el("div", { className: "line-txt" },
+          el("div", { className: "line-desc", textContent: l.description || "(no description)" }),
+          detailLine(l.product_url),
+          box.id === "lines" ? histBadge(l) : null,
+          l.vendor_part_number ? el("div", { className: "line-part", textContent: `#${l.vendor_part_number} · ${money(l.unit_cost)} ${l.unit && l.unit !== "each" ? "/" + l.unit : "each"}` }) : el("div", { className: "line-part", textContent: `${money(l.unit_cost)} each` })),
+        el("div", { className: "line-right" }, el("span", { className: "line-amt", textContent: money((+l.qty || 0) * (+l.unit_cost || 0)) }), kb),
+        el("button", { type: "button", className: "line-exp", title: "Open: change the quantity, remove it, or see its details", "aria-label": "Open item", textContent: "⌄" }));
+      view.onclick = () => { l._edit = true; lineList(box, arr, onChange); };
+      wrap.append(view);
+      return wrap;
+    }
+    const inp = (key, type, ph) => {
+      const x = el("input", { type, placeholder: ph, value: l[key] ?? "" });
+      if (type === "number") { x.step = "any"; x.min = "0"; x.inputMode = "decimal"; }
+      x.oninput = () => { l[key] = type === "number" ? Number(x.value) : x.value; onChange(); };
+      return x;
+    };
+    const desc = inp("description", "text", "What is it?");
+    // Tyler 12/7: a quick − / + on the quantity, right in the open item.
+    const qtyBox = inp("qty", "number", "Qty");
+    const bump = (d) => { l.qty = Math.max(1, (Number(l.qty) || 0) + d); qtyBox.value = l.qty; onChange(); };
+    const qtyRow = el("div", { className: "qty-step" },
+      el("button", { type: "button", className: "chip", textContent: "−", title: "One less", onclick: () => bump(-1) }), qtyBox,
+      el("button", { type: "button", className: "chip", textContent: "+", title: "One more", onclick: () => bump(1) }));
+    const g = l.product_url && gathered[l.product_url];
+    const facts = g && !g.error ? [g.brand && `Brand ${g.brand}`, g.mpn && `Maker # ${g.mpn}`, l.vendor_part_number && `Vendor # ${l.vendor_part_number}`, g.pack && `Pack ${g.pack}`,
+      g.specs ? `${g.specs} specs saved` : "", g.docs ? `${g.docs} PDF${g.docs === 1 ? "" : "s"} saved` : ""].filter(Boolean) : [];
+    const done = el("button", { className: "chip strong", textContent: "Close ⌃" });
+    done.onclick = () => { l._edit = false; lineList(box, arr, onChange); };
+    const rm = el("button", { className: "link danger", textContent: "Remove" });
+    rm.onclick = () => { arr.splice(i, 1); lineList(box, arr, onChange); onChange(); };
+    const info = (l.image_url || l.product_url || (box.id === "lines" && histFor(l))) ? el("div", { className: "line-info" },
+      l.image_url ? el("img", { src: l.image_url, alt: "", referrerPolicy: "no-referrer", onerror() { this.remove(); } }) : null,
+      el("div", {}, detailLine(l.product_url), box.id === "lines" ? histBadge(l) : null,
+        l.product_url ? el("a", { href: l.product_url, target: "_blank", rel: "noopener", textContent: "Open the product page ↗" }) : null)) : null;
+    wrap.append(el("div", { className: "line-edit" }, info, desc,
+      el("div", { className: "heads" }, el("span", { textContent: "Part #" }), el("span", { textContent: "Qty" }), el("span", { textContent: "Each $" })),
+      el("div", { className: "grid" }, inp("vendor_part_number", "text", "Part #"), qtyRow, inp("unit_cost", "number", "0.00")),
+      facts.length ? el("div", { className: "line-facts", textContent: facts.join(" · ") }) : null,
+      el("div", { className: "row" }, kb, el("span", {}, rm, " ", done))));
+    if (!l.description) setTimeout(() => desc.focus(), 0);
+    return wrap;
+  }));
+}
+const newLine = () => ({ description: "", vendor_part_number: "", qty: 1, unit_cost: 0, unit: "each", kanban: stockish(), _edit: true });
+function renderLines() { lineList($("lines"), lines, totals); show("linesEmpty", !lines.length); totals(); }
+function renderSayLines() { lineList($("sayLines"), sayLines, () => {}); show("sayAddLine", sayLines.length > 0); }
+function totals() {
+  const sub = lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unit_cost) || 0), 0);
+  const tot = sub + Number($("tax").value || 0) + Number($("shipping").value || 0);
+  $("total").textContent = money(tot);
+  updateGetPo(tot);
+  try { if (!$("foundBox").hidden) renderFound(); } catch (_) { /* not set up yet at start */ }
+}
+function updateGetPo(tot) {
+  if (tot === undefined) tot = lines.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unit_cost) || 0), 0) + Number($("tax").value || 0) + Number($("shipping").value || 0);
+  $("getPo").textContent = mode === "quick" ? "Get PO number now" : (lines.length ? `Next: a few questions · ${money(tot)}` : "Step 1: Read cart");
+}
+$("tax").oninput = totals; $("shipping").oninput = totals;
+$("addLine").onclick = () => { lines.forEach((l) => l._edit = false); lines.push(newLine()); renderLines(); };
+$("sayAddLine").onclick = () => { sayLines.forEach((l) => l._edit = false); sayLines.push(newLine()); renderSayLines(); };
+const toLine = (l, stock) => ({ description: l.description, vendor_part_number: l.vendor_part_number, qty: l.qty, unit_cost: l.unit_cost, unit: l.unit || "each", kanban: stock,
+  product_url: l.product_url || "", image_url: l.image_url || "" });
+const clean = (arr) => arr.filter((l) => String(l.description).trim() && Number(l.qty) > 0)
+  .map(({ _edit, ...l }) => l);
+
+// ---------------- Read cart (finds the cart by itself) ----------------
+// Tyler 12/7: every checked item, all at once. If Claude returns fewer lines than the page has checked items, it reads again.
+async function readCartService(pageRead) {
+  let r = await service({ action: "read_cart", ...pageRead });
+  const want = pageRead.checked_items?.length || 0;
+  const got = r.cart?.lines?.length || 0;
+  if (r.cart?.is_cart && want > got) {
+    const again = await service({ action: "read_cart", ...pageRead,
+      text: `=== CHECK AGAIN: a first read found only ${got} line${got === 1 ? "" : "s"}, but ${want} items are checked. Return all ${want}. ===\n${pageRead.text}` }).catch(() => null);
+    if ((again?.cart?.lines?.length || 0) > got) r = again;
+  }
+  return r;
+}
+async function readTab(tabId) {
+  const [{ result }] = await chrome.scripting.executeScript({ target: { tabId }, func: readPageInTab });
+  return result;
+}
+async function readInBackground(url) {
+  const tab = await chrome.tabs.create({ url, active: false });
+  try {
+    await new Promise((resolve) => {
+      const done = (id, info) => { if (id === tab.id && info.status === "complete") { chrome.tabs.onUpdated.removeListener(done); resolve(); } };
+      chrome.tabs.onUpdated.addListener(done);
+      setTimeout(() => { chrome.tabs.onUpdated.removeListener(done); resolve(); }, 20000);
+    });
+    await sleep(1500); // let the cart finish drawing
+    return await readTab(tab.id);
+  } finally { chrome.tabs.remove(tab.id).catch(() => {}); }
+}
+let readTimer = null, readStart = 0;
+const reading = (t) => {
+  clearInterval(readTimer);
+  show("reading", !!t);
+  if (!t) return;
+  show("linesEmpty", false);
+  const draw = () => { const s = Math.round((Date.now() - readStart) / 1000); $("readingText").textContent = s >= 2 ? `${t} ${s}s` : t; };
+  draw(); readTimer = setInterval(draw, 500);
+};
+$("readCart").onclick = async () => {
+  const t = await activeTab();
+  if (!t?.url || !/^https?:/.test(t.url)) { say("Open the vendor's website first.", "warn"); return; }
+  $("readCart").disabled = true;
+  readStart = Date.now();
+  show("cartDone", false); show("cartNotes", false); show("claudeTips", false);
+  try {
+    let onCart = /(cart|basket|checkout|\/order\/?$)/i.test(new URL(t.url).pathname);
+    let here = null;
+    if (!onCart) { try { here = await readTab(t.id); if (here?.cart_panel) onCart = true; } catch (_) {} } // a cart drawer is open on this page
+    let cartUrl = null;
+    if (!onCart) {
+      cartUrl = site?.cart_url;
+      if (!cartUrl) { try { [{ result: cartUrl }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: findCartLinkInTab }); } catch (_) {} }
+    }
+    reading(cartUrl ? "Opening your cart in the background…" : "Reading the cart…");
+    let pageRead = cartUrl ? await readInBackground(cartUrl) : (here?.cart_panel ? here : await readTab(t.id));
+    reading("✦ Claude is reading your cart…");
+    let r = await readCartService(pageRead);
+    if (!cartUrl && r.cart && !r.cart.is_cart) {
+      // Not the cart after all: look for the cart link and try once more.
+      let link = site?.cart_url;
+      if (!link) { try { [{ result: link }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: findCartLinkInTab }); } catch (_) {} }
+      if (link) { reading("Opening your cart in the background…"); pageRead = await readInBackground(link); reading("✦ Claude is reading your cart…"); r = await readCartService(pageRead); }
+    }
+    lastCart = { url: pageRead.url, title: pageRead.title, read: r.cart };
+    if (!site?.vendor_id && r.cart?.is_cart && r.cart.lines?.length) {
+      const dom = site?.domain || r.domain;
+      const m = await matchVendor(dom, r.cart.vendor_name || "");
+      if (!m?.vendor_id) addVendorFromSite(dom, pageRead.url, r.cart.vendor_name || "");   // background: never holds up the cart
+    }
+    if (r.warning) { say(r.warning, "warn"); if (!lines.length) $("addLine").click(); return; }
+    if (!r.cart?.is_cart || !r.cart.lines.length) { say("Couldn't find items in the cart. Open the cart page and try again, or add items by hand.", "warn"); return; }
+    const stock = stockish();
+    lines = r.cart.lines.map((l) => toLine(l, stock));
+    $("tax").value = r.cart.tax ?? 0; $("shipping").value = r.cart.shipping ?? 0;
+    $("readCart").textContent = "Read again";
+    renderLines();
+    const notes = [r.cart.notes, ...r.cart.lines.filter((l) => /back|delay|ship/i.test(l.availability)).map((l) => `${l.description}: ${l.availability}`)].filter(Boolean);
+    $("cartNotesText").textContent = notes.join(" · "); show("cartNotes", notes.length > 0);
+    const secs = Math.max(1, Math.round((Date.now() - readStart) / 1000));
+    $("cartDone").textContent = `✓ Loaded · ${lines.length} item${lines.length === 1 ? "" : "s"} · ${secs}s`; show("cartDone");
+    say("");
+    // Cart is in: move the buyer on to the next question.
+    if (!purpose()) { const f = $("forCard"); f.classList.add("next"); f.scrollIntoView({ behavior: "smooth", block: "center" }); }
+    startGather();
+    cartCheck();
+    if (mode === "cart" && clean(lines).length) setTimeout(() => openWiz(), 300);
+    cartStock = null; cartHist = null; renderFound();
+    rpc("reid_buy_item_history", { p_lines: clean(lines).map((l) => ({ description: l.description, vendor_part_number: l.vendor_part_number || "", product_url: l.product_url || "" })) })
+      .then((h) => { cartHist = h || []; renderLines(); }).catch(() => { cartHist = []; renderFound(); });
+    rpc("reid_buy_stock_check", { p_lines: clean(lines).map((l) => ({ description: l.description, vendor_part_number: l.vendor_part_number || "" })) })
+      .then((st) => { cartStock = st || []; renderFound(); }).catch(() => { cartStock = []; renderFound(); });
+  } catch (e) { say(e.message, "bad"); }
+  finally { $("readCart").disabled = false; reading(""); show("linesEmpty", !lines.length); }
+};
+
+// ---------------- Claude's buying helper ----------------
+// Runs in the background after Read cart; never holds up Get PO. Checks each item against Reid's own
+// history (last price, already on a PO, on the shelf) and the "How Reid buys" rules.
+let checkSeq = 0;
+const cartLinesForClaude = () => lines.filter((l) => (l.description || "").trim()).map((l) => ({
+  description: l.description, vendor_part_number: l.vendor_part_number || "", product_url: l.product_url || "",
+  unit_cost: Number(l.unit_cost) || 0, qty: Number(l.qty) || 0,
+}));
+async function cartCheck() {
+  const seq = ++checkSeq;
+  const cl = cartLinesForClaude();
+  if (!cl.length) { show("claudeTips", false); return; }
+  const status = $("tipsStatus");
+  const spin = document.createElement("span"); spin.className = "spin";
+  status.replaceChildren(spin, "Checking prices, past orders and stock…");
+  $("tipsList").replaceChildren();
+  show("claudeTips");
+  try {
+    const r = await service({ action: "cart_check", vendor_id: site?.vendor_id || null, vendor_name: site?.vendor || "", url: lastCart?.url || "", lines: cl });
+    if (seq !== checkSeq) return;
+    if (r.warning) { show("claudeTips", false); return; }
+    const tips = r.tips || [];
+    chatTips(tips);
+    status.textContent = tips.length ? "" : "Checked: nothing unusual in this cart.";
+    $("tipsList").replaceChildren(...tips.map((t) => {
+      const li = document.createElement("li");
+      if (t.level === "warn") li.className = "warn";
+      if (t.line) { const n = document.createElement("span"); n.className = "ln"; n.textContent = `#${t.line}`; li.append(n); }
+      li.append(t.text);
+      return li;
+    }));
+  } catch (_) {
+    if (seq === checkSeq) status.textContent = "Couldn't check this cart right now.";
+  }
+}
+// Ask = Reid's records, the saved product pages, equipment list and know-how. 🔎 Research = same, plus Claude
+// searches the web (only when the buyer taps it). "Save to Reid's notes" keeps a new fact for next time.
+let askPrev = [], askRemember = null;
+const RESEARCH_WORDS = /\b(look (it |that )?up|research|search|google|online|on the web)\b/i;
+async function askClaude(research = false) {
+  let q = $("askClaude").value.trim();
+  if (!q && research && askPrev.length) q = askPrev[askPrev.length - 1].q;
+  if (!q) { $("askClaude").focus(); return; }
+  research = research || RESEARCH_WORDS.test(q);
+  $("askClaudeBtn").disabled = $("askResearchBtn").disabled = true;
+  $("askAnswerText").textContent = research ? "Looking it up online… (up to a minute)" : "Thinking…";
+  show("askAnswer"); show("askSources", false); show("askRemember", false);
+  try {
+    const r = await service({ action: "ask", question: q, research, prev: askPrev, vendor_id: site?.vendor_id || null, vendor_name: site?.vendor || "", lines: cartLinesForClaude() });
+    $("askAnswerText").textContent = r.answer || "No answer.";
+    askPrev = [...askPrev, { q, a: r.answer || "" }].slice(-2);
+    $("askClaude").value = "";
+    $("askClaude").placeholder = "Ask a follow-up…";
+    const src = r.sources || [];
+    $("askSources").replaceChildren(...src.map((s) => el("li", {}, el("a", { href: s.url, target: "_blank", rel: "noopener", textContent: s.title || s.url }))));
+    show("askSources", src.length > 0);
+    askRemember = r.remember?.text ? r.remember : null;
+    if (askRemember) {
+      $("askRememberText").textContent = `${askRemember.kind === "equipment" ? "Equipment" : "Know-how"}: ${askRemember.text}`;
+      $("askRememberBtn").disabled = false; $("askRememberBtn").textContent = "Save to Reid's notes";
+      show("askRemember");
+    }
+  } catch (e) { $("askAnswerText").textContent = `Couldn't ask Claude: ${e.message}`; }
+  finally { $("askClaudeBtn").disabled = $("askResearchBtn").disabled = false; }
+}
+$("askClaudeBtn").onclick = () => askClaude(false);
+$("askResearchBtn").onclick = () => askClaude(true);
+$("askClaude").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); askClaude(false); } });
+$("askRememberBtn").onclick = async () => {
+  if (!askRemember) return;
+  $("askRememberBtn").disabled = true;
+  try { await rpc("reid_buy_add_knowledge", { p_kind: askRemember.kind, p_text: askRemember.text }); $("askRememberBtn").textContent = "✓ Saved"; }
+  catch (e) { $("askRememberBtn").disabled = false; say(e.message, "bad"); }
+};
+
+// ---------------- Equipment & know-how (menu) ----------------
+// Everyone can read and add a line; owners can rewrite the lists.
+let knowCanEdit = false;
+async function openKnow() {
+  show("know");
+  $("knowEquip").value = $("knowRules").value = "Loading…";
+  try {
+    const k = await rpc("reid_buy_knowledge", {});
+    knowCanEdit = !!k.can_edit;
+    $("knowEquip").value = k.equipment || ""; $("knowRules").value = k.rules || "";
+  } catch (e) { $("knowEquip").value = $("knowRules").value = ""; say(e.message, "bad"); }
+  $("knowEquip").readOnly = $("knowRules").readOnly = !knowCanEdit;
+  show("knowSave", knowCanEdit);
+}
+$("knowEdit").onclick = (e) => { e.stopPropagation(); show("menu", false); openKnow(); };
+$("knowClose").onclick = $("knowCancel").onclick = () => show("know", false);
+$("knowSave").onclick = async () => {
+  $("knowSave").disabled = true;
+  try {
+    await rpc("reid_buy_set_knowledge", { p_kind: "equipment", p_text: $("knowEquip").value.trim() });
+    await rpc("reid_buy_set_knowledge", { p_kind: "rule", p_text: $("knowRules").value.trim() });
+    say("Saved. Claude uses it on the next cart."); show("know", false);
+  } catch (e) { say(e.message, "bad"); }
+  finally { $("knowSave").disabled = false; }
+};
+async function knowAddLine(kind) {
+  const t = $("knowAdd").value.trim();
+  if (t.length < 4) { $("knowAdd").focus(); return; }
+  try { await rpc("reid_buy_add_knowledge", { p_kind: kind, p_text: t }); $("knowAdd").value = ""; await openKnow(); }
+  catch (e) { say(e.message, "bad"); }
+}
+$("knowAddEquip").onclick = () => knowAddLine("equipment");
+$("knowAddRule").onclick = () => knowAddLine("rule");
+
+// ---------------- Gather each item's details while the buyer is signed in ----------------
+// Starts right after Read cart and runs while they pick the job and check out. A hidden page in the
+// add-on opens each product page with their sign-in (account prices), copies every photo and spec sheet,
+// and saves it all. It keeps going if the panel is closed.
+let gatherKey = null;
+let gathered = {};          // product link -> what was found {name, brand, mpn, pack, price, photo, specs, docs, missing}
+const answered = new Set(); // product links the buyer answered or skipped
+function startGather() {
+  const items = [...new Map(lines.filter((l) => l.product_url).map((l) => [l.product_url, { url: l.product_url, img: l.image_url || "", name: l.description || "" }])).values()];
+  gathered = {};
+  if (!items.length) { gatherKey = null; show("gathering", false); return; }
+  gatherKey = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+  showGather({ done: 0, total: items.length });
+  chrome.runtime.sendMessage({ type: "gather", job: { key: gatherKey, domain: site?.domain || domainOf(items[0].url), vendor_id: site?.vendor_id || null, items } })
+    .then((r) => { if (r?.error) showGather({ error: r.error }); })
+    .catch((e) => showGather({ error: String(e.message || e) }));
+}
+function showGather(g) {
+  const box = $("gathering");
+  box.classList.toggle("done", !!g.finished);
+  show("gathering");
+  if (g.error) { $("gatherText").textContent = "Couldn't gather item details this time."; box.classList.add("done"); return; }
+  if (!g.finished) { $("gatherText").textContent = `Getting photos & part #s on their own ${g.done}/${g.total}…`; return; }
+  const all = Object.values(gathered);
+  const photos = all.filter((x) => x.photo && !x.error).length;
+  const mpns = all.filter((x) => x.mpn && !x.error).length;
+  $("gatherText").textContent = `✓ Photos & part #s saved: ${photos} of ${all.length} photo${all.length === 1 ? "" : "s"}, ${mpns} of ${all.length} maker part #s`;
+}
+function detailLine(url) {
+  const d = url && gathered[url];
+  if (!d || d.error) return null;
+  const bits = [d.brand && el("b", { textContent: d.brand }), d.mpn && `mfr # ${d.mpn}`, /^\s*1\s*(each|ea|count|ct|pack|piece|unit)?\s*$/i.test(d.pack || "") ? "" : d.pack, d.specs ? `${d.specs} specs` : "", d.docs ? `${d.docs} PDF${d.docs === 1 ? "" : "s"}` : ""].filter(Boolean);
+  if (!bits.length) return null;
+  const row = el("div", { className: "line-more" });
+  bits.forEach((b, i) => { if (i) row.append(" · "); row.append(b); });
+  return row;
+}
+// One quick question per item, only for what we couldn't find: the manufacturer part #.
+function renderAsk() {
+  show("askBox", false); return;   // Tyler 12/7: "it should not have to ask you": details are gathered on their own, no questions.
+  const ask = Object.values(gathered).filter((d) => !d.error && d.missing?.includes("mpn") && !answered.has(d.url)).slice(0, 5);
+  show("askBox", ask.length > 0 && current?.mode === "cart");
+  $("askList").replaceChildren(...ask.map((d) => {
+    const line = lines.find((l) => l.product_url === d.url);
+    const inp = el("input", { placeholder: "Manufacturer part #", autocomplete: "off" });
+    const save = async (v) => {
+      answered.add(d.url);
+      renderAsk();
+      if (v) rpc("reid_buy_answer_item", { p_url: d.url, p_field: "mpn", p_value: v }).then(() => { gathered[d.url] = { ...d, mpn: v, missing: d.missing.filter((x) => x !== "mpn") }; })
+        .catch((e) => say(`Couldn't save the part #: ${e.message}`, "warn"));
+    };
+    const ok = el("button", { className: "chip strong", textContent: "Save", onclick: () => save(inp.value.trim()) });
+    inp.onkeydown = (e) => { if (e.key === "Enter") save(inp.value.trim()); };
+    const vp = /^B0[A-Z0-9]{8}$/i.test(line?.vendor_part_number || "") ? "" : line?.vendor_part_number;   // an Amazon ASIN is never the maker's part #
+    return el("div", { className: "ask-row" },
+      d.photo ? el("img", { className: "line-img", src: d.photo, alt: "", referrerPolicy: "no-referrer", onerror() { this.remove(); } }) : el("span"),
+      el("div", { className: "q", textContent: "Manufacturer part # for this?" }, el("small", { textContent: (d.name || line?.description || "").slice(0, 90) })),
+      el("div", { className: "a" }, inp, ok,
+        vp ? el("button", { className: "chip", textContent: `Same as ${vp}`, title: "The vendor's part # is the manufacturer's", onclick: () => save(vp) }) : null,
+        el("button", { className: "link", textContent: "Don't know", onclick: () => save("") })));
+  }));
+}
+
+// ---------------- Get PO (instant: straight to the database) ----------------
+$("getPo").onclick = () => {
+  if (mode === "cart") { if (!clean(lines).length) { $("readCart").click(); return; } openWiz(); return; }
+  issuePo();
+};
+async function issuePo() {
+  if (!site?.vendor_id) { say("Pick the vendor first.", "warn"); show("vendorPick"); $("vendorSearch").focus(); return; }
+  const good = clean(lines);
+  if (mode === "cart" && !good.length) { say("Read the cart first (or add an item by hand).", "warn"); return; }
+  if (!purpose()) { askFor("Pick what it's for: a job, shop supplies, computers & tech, tools, a machine, or office."); return; }
+  if (purpose() === "repair" && !forAnswered()) { askFor("Which machine is it for?"); show("repairFor"); $("repairFor").focus(); return; }
+  if (!forAnswered()) { askFor("Pick the job this is for."); openPicker(); return; }
+  if (!reqAnswered()) { askFor("Who asked for this? Pick a name, or \"Nobody, it's mine\"."); $("reqChips").scrollIntoView({ behavior: "smooth", block: "center" }); return; }
+  const reqName = requester.mine ? "" : requester.name;
+  const reqEmail = requester.mine ? "" : (requester.email || "");
+  $("getPo").disabled = true;
+  const spare = await store.get("sparePO");   // an unused PO number from a Start over gets used first
+  try {
+    const r = await rpc("reid_buy_issue_po", { p: {
+      reuse_po_id: spare?.po_id || null,
+      quick: mode === "quick",
+      vendor_id: site.vendor_id, site_domain: site.domain || "", cart_url: mode === "cart" ? lastCart?.url : null,
+      purpose: purpose(), job_number: pick.job?.job_number || "", work_order: pick.wo?.wo_number || "", work_order_id: pick.wo?.id || null, notes: $("notes").value.trim(),
+      requester_name: reqName, requester_email: reqEmail, repair_for: purpose() === "repair" ? $("repairFor").value.trim() : "",
+      tax: Number($("tax").value || 0), shipping: Number($("shipping").value || 0),
+      lines: mode === "cart" ? good : [], cart_capture: mode === "cart" ? lastCart : null,
+    } });
+    current = { po_id: r.po_id, po_number: r.po_number, status: r.status, total: r.total, mode,
+      domain: site.domain, vendor: site.vendor, job: pick.job?.job_number || "", job_name: pick.job?.name || "", customer: pick.job?.customer_name || "", wo: pick.wo?.wo_number || "", wo_name: pick.wo?.name || "", purpose: purpose(), issued_at: new Date().toISOString(), gatherKey: mode === "cart" ? gatherKey : null,
+      requester: reqName, requester_email: reqEmail, repair_for: purpose() === "repair" ? $("repairFor").value.trim() : "" };
+    await store.set("currentPO", current);
+    if (spare) await store.del("sparePO");
+    if (r.reused) {   // the number came from an unused PO (Start over, or the same cart again): drop the old entry
+      const open = (await store.get("openPOs")) || {};
+      for (const [id, o] of Object.entries(open)) if (id !== r.po_id && o?.po_number === r.po_number) delete open[id];
+      await store.set("openPOs", open);
+    }
+    if (mode === "cart") {
+      const open = (await store.get("openPOs")) || {};
+      open[current.po_id] = current; await store.set("openPOs", open);
+    }
+    service({ action: "innergy_check" }).catch(() => {}); // background, never blocks the buyer
+    say(r.reused ? `${r.po_number} again: it was never used, so this order keeps that number.` : "");
+    renderIssued();
+    return true;
+  } catch (e) { say(e.message, "bad"); return false; }
+  finally { $("getPo").disabled = false; }
+}
+
+let tellOpen = false;
+// Done = ordered, the items are in, and we know what paid: the buyer tapped it, or the page showed one of Reid's cards.
+const knownCard = (v) => !!v && Object.prototype.hasOwnProperty.call(payInfo?.cards || {}, v);
+const cardSettled = (c) => !!c?.paid_with && (c.paid_with_source === "buyer" || c.paid_with_source === "planned" || knownCard(c.paid_with));
+const poDone = (c) => !!c && c.status === "ordered" && !c.finishing && cardSettled(c);
+// A finished PO clears itself after a few seconds so the next order starts clean. "Keep it open" stops that.
+let clearTimer = null, clearFor = null, keepOpen = null;
+function autoClear() {
+  if (!poDone(current) || keepOpen === current.po_id) { clearTimeout(clearTimer); clearTimer = null; clearFor = null; return; }
+  if (clearFor === current.po_id) return;
+  clearFor = current.po_id;
+  const n = current.po_number, id = current.po_id;
+  const keep = el("button", { className: "link", textContent: "Keep it open" });
+  keep.onclick = () => { keepOpen = id; clearTimeout(clearTimer); clearTimer = null; clearFor = null; say(`${n} stays open. Tap “Done, start another” when you're finished.`); };
+  say(`✓ ${n} is done. Clearing it for the next order… `, "ok"); clearTimeout(msgTimer);
+  $("msgText").append(keep);
+  clearTimer = setTimeout(async () => {
+    clearTimer = null; clearFor = null;
+    if (current?.po_id !== id || keepOpen === id) return;
+    await clearForNew(boughtNote(current), "bought");
+  }, 6000);
+}
+// The items on the PO, listed under Read cart (Tyler 12/7: "it didn't list the items").
+function renderPoLines(list) {
+  const good = (list || []).filter((l) => String(l.description || "").trim());
+  show("poLines", good.length > 0);
+  if (!good.length) return;
+  lineList($("poLines"), list, poLinesChanged);
+}
+async function loadPoLines() {
+  if (!current?.po_id) return;
+  if (!clean(lines).length) {
+    const id = current.po_id;
+    const rows = await select(`po_lines?purchase_order_id=eq.${id}&cancelled=eq.false&select=description,vendor_part_number,qty,unit,unit_cost,product_url,image_url&order=line_no`).catch(() => []);
+    if (current?.po_id !== id || !rows?.length) return;
+    lines = rows.map((r) => ({ ...r, qty: Number(r.qty), unit_cost: Number(r.unit_cost), kanban: false }));
+  }
+  renderPoLines(lines);
+}
+// Changes made on the PO screen (qty, price, part #, remove) save to the PO a moment after you stop typing.
+let poSaveTimer = null;
+function poLinesChanged() {
+  clearTimeout(poSaveTimer);
+  poSaveTimer = setTimeout(async () => {
+    const good = clean(lines);
+    if (!current?.po_id || current.status === "ordered" || !good.length) return;
+    try {
+      const r = await rpc("reid_buy_set_lines", { p_po: current.po_id, p: { lines: good, job_number: current.job || "", work_order: current.wo || "", ordered: false, reason: "Changed by buyer on the PO screen" } });
+      current = { ...current, total: Number(r.subtotal || 0) };
+      await store.set("currentPO", current);
+      $("poStatus").textContent = `${current.vendor || ""} · ${money(current.total)} · saved`;
+    } catch (e) { say(e.message, "bad"); }
+  }, 1200);
+}
+// Tyler 12/7: "one workflow, clicking and answering the questions as you go." On the PO screen the next question is
+// "check out?", asked in the chat; checkout then runs inside the chat too. Nothing to find elsewhere on the screen.
+let buyChosen = null;
+function askBuy() {
+  if (!current || current.mode !== "cart" || current.status === "ordered" || screenNow !== "issued") return;
+  if (chatLive() || coWorking() || buyChosen === current.po_id || tellOpen) return;
+  if (!wz) wz = { i: -1, trail: [], ship: current.ship_speed || "standard", ask: {}, stockUse: "", machineKind: "repair", cat: "", leftCart: false, cartTab: null, codeAnswers: [] };
+  wz.poNumber = current.po_number; wz.trail = []; wz.i = WZ_ORDER.indexOf("buy");
+  activeTab().then((t) => { if (wz && !wz.cartTab) wz.cartTab = t?.id; });
+  wzRender();
+}
+// Checkout's running notes, Pause / Keep going and ✦ Place order show as a Claude message in the chat.
+const CO_BOX = document.getElementById("coBox");
+function coInChat() {
+  let b = document.getElementById("coBub");
+  if (!b || !b.isConnected) { b = chatBubble("claude"); b.id = "coBub"; }
+  b.append(CO_BOX); show("coBox"); chatKeepLiveLast();
+}
+function coHome() {
+  document.getElementById("coBub")?.removeAttribute("id"); $("cartSteps").append(CO_BOX);
+  document.getElementById("paidBub")?.removeAttribute("id"); document.querySelector(".po-card").after(PAID_BOX);
+}
+function renderIssued() {
+  if (!current) { screen(screenNow === "issued" ? "home" : screenNow); return; }
+  screen("issued");
+  // Back on this PO, so it's in use again: it's no longer the spare number for the next order.
+  const onPo = current.po_id;
+  store.get("sparePO").then((sp) => { if (sp?.po_id === onPo) store.del("sparePO"); });
+  const ordered = current.status === "ordered";
+  $("poNum").textContent = current.po_number;
+  document.querySelector(".po-card").classList.toggle("done", ordered);
+  const st = $("poStatus");
+  st.className = "po-status";
+  if (current.status === "waiting_approval") { st.textContent = "Waiting for approval. Don't order yet."; st.classList.add("warn"); }
+  else if (ordered) st.textContent = `✓ Ordered${current.vendor_order_number ? ` · vendor order ${current.vendor_order_number}` : ""}.${poDone(current) ? " You're done." : ""}`;
+  else st.textContent = `${current.vendor || ""}${current.mode === "cart" ? ` · ${money(current.total)}` : " · give this number to the vendor"}`;
+
+  show("cartSteps", current.mode === "cart" && !ordered && !current.finishing);
+  if (current.mode === "cart" && !ordered) loadPoLines(); else show("poLines", false);
+  const flow = current.mode === "cart" && !ordered;
+  if (ordered && wz && WZ_ORDER[wz.i] === "buy" && chatLive()) {
+    chatLive().remove(); closeWiz(); wz = null;
+    if (Date.now() - boughtAt > 15000)   // markOrdered already put up the green "Purchased" box: don't say it twice
+      chatBubble("claude", el("div", { textContent: `✓ ${current.po_number} is ordered${current.vendor_order_number ? ` (vendor order ${current.vendor_order_number})` : ""}.` }));
+  }
+  $("issued").classList.toggle("flow", flow);
+  if (flow) setTimeout(askBuy, 0);
+  const needsLines = current.mode === "quick" || current.finishing;
+  show("tellBox", !ordered || needsLines);
+  show("tellToggle", !needsLines);
+  $("tellBox").classList.toggle("open", needsLines || tellOpen);
+  show("tellBody", needsLines || tellOpen);
+  $("tellTitle").textContent = needsLines ? "What did you order?" : "Tell it what you ordered";
+  const jobBtn = $("issuedJobBtn");
+  show("issuedJobBtn", current.purpose === "job" && !ordered && (needsLines || tellOpen));
+  fillPickBtn(jobBtn, { job: current.job ? { job_number: current.job, name: current.job_name || current.job, customer_name: current.customer || "" } : null,
+    wo: current.wo ? { wo_number: current.wo, name: current.wo_name || "" } : null, later: false });
+  show("voidPo", !ordered);
+  renderPaid();
+  if (ordered) refreshPaid();
+  renderAsk();
+  $("newPo").textContent = ordered ? "← Done, start another" : "← Start another";
+  autoClear();
+  if (needsLines && !ordered) setTimeout(() => $("mic").focus(), 50);
+}
+$("issuedJobBtn").onclick = () => openPicker(async (j, w) => {
+  current = { ...current, job: j.job_number, job_name: j.name || "", customer: j.customer_name || "", wo: w?.wo_number || "", wo_name: w?.name || "", wo_id: w?.id || null };
+  await store.set("currentPO", current); renderIssued();
+});
+$("tellToggle").onclick = () => { tellOpen = !tellOpen; renderIssued(); };
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); }
+  catch { const t = el("textarea", { value: text }); document.body.append(t); t.select(); document.execCommand("copy"); t.remove(); }
+  say(`Copied ${text}`);
+}
+$("copyPo").onclick = () => copy(current.po_number);
+$("poNum").onclick = () => copy(current.po_number);
+$("copyNote").onclick = () => copy([current.po_number,
+  jobNote(current), `Attn ${me.name}`].join(" | "));
+const jobNote = (c) => c.purpose === "job" ? `Job ${c.job}${c.wo ? " WO " + c.wo : ""}` : c.purpose === "stock" ? "Shop supplies"
+  : c.purpose === "repair" ? `Machine repair${c.repair_for ? ": " + c.repair_for : ""}` : c.purpose === "tech" ? "Computers & tech" : c.purpose === "tools" ? "Tools" : "Office";
+$("fillPo").onclick = async () => {
+  const t = await activeTab();
+  try {
+    const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: fillPoFieldInTab, args: [current.po_number] });
+    if (result.filled) say(`Filled "${result.label}" with ${current.po_number}${result.cut ? " (cut to fit)" : ""}.`);
+    else say("No PO box on this page yet. It's usually on the checkout or payment step. Or use Copy.", "warn");
+  } catch (e) { say("Can't fill boxes on this page. Use Copy.", "warn"); }
+};
+// ---------------- Claude fills in the checkout (the buyer clicks Place order) ----------------
+// Claude reads each checkout page and says what to fill or click: ship-to, delivery, PO box, notes,
+// order email = purchasing@. The page code refuses the final buy button and card/password boxes.
+// Captchas, sign-ins and codes go back to the buyer ("your turn"), then they press Keep going.
+let coRun = 0;
+// What the buyer does when Claude hands back. Card numbers and passwords come from 1Password, never from Reid Buy.
+const NEED_SAY = {
+  card: "Fill the card with 1Password (click the card box, pick the Reid card), then press Keep going.",
+  sign_in: "Sign in (1Password can fill it), then press Keep going. Claude clicks Sign in if it's filled.",
+  code: "Type the code they sent you, then press Keep going.",
+  robot: "Do the “not a robot” check, then press Keep going.",
+  file: "Pick the file on the page, then press Keep going.",
+  cart: "Change the cart yourself if you want, then tap ↻ Read cart. Or press Keep going to check out as is.",
+};
+// Tyler 12/7: never strand the buyer. Pausing loses nothing; messages typed while Claude works go into its next step.
+let coLive = 0, coSaid = [], coAuto = 0;   // coAuto: cart re-reads Claude did on its own since the buyer's last tap
+// After handing back (card, sign-in, code), watch the page: once the buyer has done it (page moved on, or
+// 1Password filled a locked box), carry on by itself. No Keep going tap needed (Tyler 12/7).
+async function coWatch(tabId) {
+  const myRun = coRun;
+  const sig = async () => {
+    try { const [{ result: s }] = await chrome.scripting.executeScript({ target: { tabId }, func: checkoutSnapshotInTab });
+      return `${s.url.split("#")[0]}|${s.items.filter((i) => i.locked && i.filled).length}`; } catch { return null; }
+  };
+  const first = await sig();
+  const t0 = Date.now();
+  while (Date.now() - t0 < 15 * 60000) {
+    await sleep(2500);
+    if (coRun !== myRun) return;
+    const now = await sig();
+    if (first && now && now !== first) {
+      await sleep(1500);
+      if (coRun !== myRun) return;
+      coLog("Got it. Carrying on…");
+      runCheckout(true);
+      return;
+    }
+  }
+}
+const coWorking = () => coLive > 0 && coLive === coRun;
+function coLog(text, you = false) { const li = el("li", { textContent: text }); if (you) li.className = "you"; $("coLog").append(li); li.scrollIntoView({ block: "nearest" }); }
+function coStop(msg) {
+  coRun++;
+  coPlaceFor = null; cancelPlace().catch(() => {});
+  if (msg === "") { show("coBox", false); $("coLog").replaceChildren(); show("coReady", false); $("coStart").disabled = false; return; }
+  if (msg) $("coStatus").textContent = msg;
+  $("coStart").disabled = false; show("coAgain", true); show("coStop", false);
+  $("coStop").textContent = "Pause";
+}
+async function waitForTab(tabId, ms = 8000) {
+  const t0 = Date.now();
+  await sleep(700);
+  while (Date.now() - t0 < ms) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    if (!t || t.status === "complete") break;
+    await sleep(300);
+  }
+  await sleep(500);
+}
+async function runCheckout(auto = false) {
+  if (auto !== true) coAuto = 0;   // a tap from the buyer starts the count over
+  const run = ++coRun;
+  const t = await activeTab();
+  if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the vendor's cart or checkout page first.", "warn"); return; }
+  coInChat();
+  $("coStart").disabled = true; show("coAgain", false); show("coReady", false); show("coBox"); show("coStop"); $("coStop").textContent = "Pause";
+  const spin = el("span", { className: "spin" });
+  $("coStatus").replaceChildren(spin, "Working through checkout…");
+  coLive = run;
+  const history = [];
+  let stuckOnce = false, robotChecked = false;
+  for (let step = 1; step <= 30; step++) {
+    if (run !== coRun) return;
+    while (coSaid.length) history.push({ buyer_says: coSaid.shift() });
+    let snap;
+    try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); }
+    catch { coStop("Can't work on this page. Fill it in by hand."); return; }
+    // Already on the order confirmation (the order went through, maybe on another site than the PO's): catch it.
+    if (looksLikeConfirmation(snap.url || t.url || "", snap.title || "") && await captureOrder(t.id, { fromCheckout: true })) return;
+    let r;
+    try { r = await service({ action: "checkout_step", po_id: current.po_id, page: snap, history }); }
+    catch (e) { coStop(`Claude stopped: ${e.message}`); return; }
+    if (run !== coRun) return;
+    // The cart is the buyer's: if it doesn't match the PO, read the cart into the PO and keep going (no tap).
+    if (r.state === "your_turn" && r.need === "cart") {
+      coLog((r.say || "The cart doesn't match the PO.").replace(/\s*Fix the cart.*$/i, ""));
+      if (coAuto >= 2) { coStop("The cart and PO still don't match after two reads. Check the cart, then tap ↻ Read cart."); return; }
+      coAuto++;
+      coLog("Reading the whole cart into the PO…");
+      await rereadCart();
+      return;
+    }
+    if (r.say && !(r.need === "robot" && !robotChecked)) coLog(r.say, r.state === "your_turn");   // a robot ask is shown only once checked
+    if (r.state === "ready") { coReady(r, t.id); return; }
+    if (r.state === "your_turn" && r.need === "robot" && !robotChecked) {
+      robotChecked = true;
+      let shown = true;
+      try { [{ result: shown }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: robotShownInTab }); } catch { shown = true; }
+      if (!shown) {   // nothing on the page: tell Claude and keep going (once), instead of stopping the buyer
+        coLog("No robot check on this page after all. Carrying on.");
+        history.push({ step, url: snap.url, note: "The add-on checked: NO robot check / captcha is visible on this page. Do not ask for one; carry on with the checkout." });
+        await waitForTab(t.id, 1500);
+        continue;
+      }
+      if (r.say) coLog(r.say, true);
+    }
+    if (r.state === "your_turn") {
+      coStop((NEED_SAY[r.need] || "Your turn: do that on the page.").replace(/,? then press Keep going\.?/i, ".") + " Claude carries on by itself when you're done.");
+      coWatch(t.id);
+      return;
+    }
+    if (r.state === "stuck" && /confirmation|order (was |has been )?placed|thank you for your order/i.test(r.say || "") && await captureOrder(t.id, { fromCheckout: true })) return;
+    if ((r.state === "stuck" || !r.actions?.length) && !stuckOnce) { stuckOnce = true; await waitForTab(t.id, 3000); continue; }   // one more look before giving up
+    if (r.state === "stuck" || !r.actions?.length) { coStop(r.say ? "Stopped. Finish by hand, or press Keep going." : "Not sure what to do here. Finish by hand, or press Keep going."); return; }
+    stuckOnce = false;
+    let done = [];
+    try { [{ result: done }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [r.actions] }); }
+    catch { done = []; }
+    history.push({ step, url: snap.url, did: r.actions.map((a, i) => ({ ...a, ok: done?.[i]?.ok, why: done?.[i]?.why })) });
+    if (done?.some((d) => d.why?.startsWith("final"))) { coReady(r, t.id); return; }
+    await waitForTab(t.id, r.actions.some((a) => a.do === "click") ? 9000 : 1500);
+  }
+  coStop("That took a lot of steps. Check the page and finish by hand, or press Keep going.");
+}
+async function coReady(r, tabId) {
+  coRun++;
+  show("coStop", false);   // nothing to pause on the review: the next tap is Place order
+  $("coStart").disabled = false; show("coAgain", true);
+  $("coStatus").textContent = "Ready for you.";
+  const want = Number(current.total) || 0;
+  const seen = Number(r.review?.total);
+  // The PO is items only. Shipping and tax on the page are expected (Tyler 12/7: a shipping charge blocked Place order),
+  // so compare the ITEMS: the page's items subtotal, or its total minus shipping and tax.
+  // Red only when the items cost more than the PO. Cheaper (a coupon) is good news, not a problem (Tyler 12/7).
+  const ship = Number(r.review?.shipping) || 0, taxSeen = Number(r.review?.tax) || 0;
+  if (current && r.review) { current.seenShip = ship; current.seenTax = taxSeen; }   // saved with the order if the confirmation leaves them out
+  const itemsSeen = Number(r.review?.items_subtotal) > 0 ? Number(r.review.items_subtotal) : seen > 0 ? seen - ship - taxSeen : 0;
+  const off = want > 0 && itemsSeen > 0 && itemsSeen - want > Math.max(1, want * 0.02);
+  // Things Claude lists that are fine: a coupon / discount that lowers the price, or an optional box the page doesn't have.
+  const isFine = (t) => (/coupon|discount|promo|saving|you save|lower(s|ed)? (the|it|price)/i.test(t) && !/higher|more than|extra charge|added fee/i.test(t))
+    || (/shipping|delivery (fee|charge)|freight|sales tax|\btax\b/i.test(t) && !/item|quantit|qty|backorder|address|wrong|missing|exempt/i.test(t))
+    || (/(order )?(notes?|comments?|instructions?) (box|field)/i.test(t) && /\bnot\b|n't|\bno\b|missing|unavailable/i.test(t))
+    // Tyler 12/14 (PO-100082): "Items (9) while the PO has 9 units, which matches" showed in red.
+    || (/\bmatch(es|ed|ing)?\b|same as the po|as expected/i.test(t) && !/n't match|not match|mismatch|doesn|differ|wrong|missing|instead/i.test(t));
+  const allProbs = r.review?.problems || [];
+  const probs = allProbs.filter((t) => !isFine(t)), fyi = allProbs.filter(isFine);
+  const row = (k, v, bad) => el("div", { className: "row" + (bad ? " bad" : "") }, el("span", { textContent: k }), el("b", { textContent: v || "?" }));
+  const saved = want > 0 && itemsSeen > 0 && want - itemsSeen >= 0.5 && fyi.some((t) => /coupon|discount|promo|saving|you save/i.test(t)) ? Math.round((want - itemsSeen) * 100) / 100 : 0;
+  $("coSummary").replaceChildren(
+    row("Total on page", seen > 0 ? money(seen) : "", off),
+    ...(ship > 0 ? [row("Shipping", money(ship))] : []),
+    ...(off ? [row("Items on page", money(itemsSeen), true), row("PO items were", money(want), true)] : []),
+    ...(saved ? [row("Saved", `${money(saved)} with a coupon. The PO is lowered to match.`)] : []),
+    row("Ship to", r.review?.ship_to),
+    ...(r.tax_exempt_expected || Number(r.review?.tax) > 0 ? [row("Sales tax",
+      r.review?.tax == null ? "" : Number(r.review.tax) > 0 ? `${money(Number(r.review.tax))}${r.tax_exempt_expected ? " charged: should be exempt" : ""}` : "Exempt ($0)",
+      r.tax_exempt_expected && Number(r.review?.tax) > 0)] : []),
+    row("Payment", (() => {   // the card they picked vs the card on the page: the page wins, no fuss
+      const pg = (String(r.review?.payment || "").match(/(\d{4})\D*$/) || [])[1] || "";
+      const planned = /^\d{4}$/.test(current.paid_with || "") ? current.paid_with : "";
+      return (r.review?.payment || "") + (pg && planned && pg !== planned ? ` (you picked ··${planned}; I'll go with the card on the page)` : "");
+    })()),
+    row("Delivery", r.review?.delivery),
+    row("PO box", r.review?.po_box, r.review?.po_box && !r.review.po_box.includes(current.po_number)),
+    ...probs.map((p) => row("Check", p, true)),
+    ...fyi.map((p) => row("Note", p)),
+    ...(r.review?.terms?.length ? [row("Place order also ticks", r.review.terms.map((x) => x.label).join("; "))] : []));
+  coPlaceFor = { tabId, terms: r.review?.terms || [], warn: off || !!probs.length || (r.tax_exempt_expected && Number(r.review?.tax) > 0) };
+  if (saved) lowerPoBy(saved);
+  // Tyler 12/8: the last step has to jump out. Big green button with the total on it, scrolled into view.
+  // Tyler 12/15: the green button itself is drawn by the add-on, under these screens, so no web change can click
+  // Place order. This line points at it (and brings it back if the buyer tapped Not yet).
+  coPlaceFor.total = seen > 0 ? money(seen) : "";
+  $("coPlace").disabled = false; $("coPlace").textContent = "✦ Tap the green Place order button below"; show("coPlace");
+  setTimeout(() => $("coPlace").scrollIntoView({ behavior: "smooth", block: "center" }), 50);
+  coArmPlace();
+  show("coMailRow", !!current.requester);
+  if (current.requester) $("coMailText").textContent = `Email ${current.requester} the confirmation after it's ordered`;
+  show("coReady");
+  if (r.paid_with && current.paid_with_source !== "buyer") current = { ...current, paid_with: r.paid_with, paid_with_source: "checkout" };
+  renderPaid();
+  chrome.scripting.executeScript({ target: { tabId }, func: markFinalButtonInTab }).catch(() => {});
+  if (current.requester) rpc("reid_buy_notify_requester", { p_po: current.po_id, p_ok: $("coMail").checked }).catch(() => {});
+}
+$("coMail").onchange = () => rpc("reid_buy_notify_requester", { p_po: current.po_id, p_ok: $("coMail").checked }).catch(() => {});
+// One tap places the order: the buyer has seen the review card. If something on it is red, it takes a second tap.
+let coPlaceFor = null;
+// A coupon on the checkout page lowers the PO to what's really paid: one "Discount" line (replaced if read again).
+async function lowerPoBy(amount) {
+  try {
+    if (!lines.length) await loadPoLines();
+    const base = clean(lines).filter((l) => !/^Discount:/i.test(l.description));
+    const fresh = [...base, { description: "Discount: coupon on the checkout page", vendor_part_number: "", qty: 1, unit: "each", unit_cost: -amount }];
+    const r = await rpc("reid_buy_set_lines", { p_po: current.po_id, p: { lines: fresh, job_number: current.job || "", work_order: current.wo || "", ordered: false, reason: `Coupon on the checkout page: -${money(amount)}` } });
+    lines = fresh; renderPoLines(fresh);
+    current = { ...current, total: Number(r.subtotal || 0) }; await store.set("currentPO", current);
+    $("poStatus").textContent = `${current.vendor || ""} · ${money(current.total)} · saved`;
+  } catch (e) { say(`Couldn't lower the PO for the coupon: ${e.message}`, "warn"); }
+}
+$("coPlace").onclick = () => coArmPlace();
+async function coArmPlace() {
+  const mine = coPlaceFor; if (!mine) return;
+  $("coPlace").disabled = true;
+  const res = await placeOrder({ tabId: mine.tabId, terms: mine.terms, warn: mine.warn, total: mine.total })
+    .catch((e) => ({ clicked: false, why: e.message }));
+  if (coPlaceFor !== mine) return;   // checkout moved on or stopped
+  if (res?.cancelled) { $("coPlace").disabled = false; $("coPlace").textContent = "✦ Show the Place order button again"; return; }
+  // Which card paid (last 4 only): the add-on read it from the page right before the click.
+  // The review showed this card and the buyer tapped Place order: that's their confirmation, no extra question.
+  const c = res?.card;
+  const l4 = c?.last4 || (/^\d{4}$/.test(current.paid_with || "") || current.paid_with === "account" ? current.paid_with : "");
+  if (res?.clicked && l4 && (l4 !== current.paid_with || current.paid_with_source !== "buyer")) {
+    const was = current.paid_with;
+    const r = await rpc("reid_buy_set_payment", { p_po: current.po_id, p_paid: l4, p_source: "buyer" }).catch(() => null);
+    if (r?.paid_with) {
+      current = { ...current, paid_with: r.paid_with, paid_with_source: "buyer" }; await store.set("currentPO", current); renderPaid();
+      if (was && was !== r.paid_with) coLog(`The page is paying with ${cardName(r.paid_with)}, not ${cardName(was)}. The PO now says ${cardName(r.paid_with)}.`);
+    }
+  }
+  if (!res?.clicked) { $("coPlace").disabled = false; $("coPlace").textContent = "✦ Show the Place order button again"; coLog(res?.why || "Didn't place it.", true); return; }
+  const placedTab = mine.tabId;
+  coPlaceFor = null; show("coPlace", false);
+  coLog(`Clicked “${res.label}”${res.ticked?.length ? ` and ticked: ${res.ticked.join("; ")}` : ""}. Waiting for the confirmation page…`);
+  $("coStatus").textContent = "Order placed. Catching the confirmation…";
+  watchForConfirmation(placedTab);
+}
+// Tyler 12/7: after Place order the panel waits for the confirmation page itself (the background only knows the PO's
+// own site), reads it, and says plainly that it's purchased.
+async function watchForConfirmation(tabId) {
+  const po = current?.po_id;
+  for (let i = 0; i < 25; i++) {
+    await waitForTab(tabId, 3000); await sleep(1200);
+    if (!current || current.po_id !== po || current.status === "ordered") return;
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return;
+    if (looksLikeConfirmation(tab.url || "", tab.title || "") && await captureOrder(tabId, { fromCheckout: true, quiet: true })) return;
+  }
+  if (current?.po_id === po && current.status !== "ordered")
+    coLog("No confirmation page yet. When it shows up I'll catch it, or tap “Or read the page I'm on as the confirmation”.", true);
+}
+// Read the confirmation page into the PO. fromCheckout: Claude drove this checkout for this PO, so a different
+// site than the PO's is fine (the vendor follows where it was really bought).
+let capturing = false;
+async function captureOrder(tabId, { fromCheckout = false, quiet = false } = {}) {
+  if (capturing || !current?.po_id) return false;
+  if (current.status === "ordered") return true;
+  capturing = true;
+  try {
+    let p;
+    try { p = await readTab(tabId); } catch (_) { const t = await chrome.tabs.get(tabId); p = { url: t.url, title: t.title, text: "" }; }
+    if (!quiet) say("Claude is reading the confirmation page…");
+    const r = await service({ action: "confirm", po_id: current.po_id, from_checkout: fromCheckout, seen_shipping: current.seenShip ?? null, seen_tax: current.seenTax ?? null, ...p });
+    if (!r.ordered) {
+      if (!quiet) say(r.why || "That page doesn't look like an order confirmation. Say or type what you ordered instead.", "warn");
+      return false;
+    }
+    await markOrdered(r.found?.vendor_order_numbers?.join(" / ") || "", r);
+    return true;
+  } catch (e) { if (!quiet) say(e.message, "bad"); return false; }
+  finally { capturing = false; }
+}
+$("coStart").onclick = runCheckout;
+
+// ---------------- Ready to purchase: one question at a time ----------------
+// 1 tax-exempt on this site  2 who's it for  3 what's it for (job + WO / shop supplies / machine / office)
+// 4 used up or shelved (shop supplies)  5 which machine  6 kanban cards  7 how fast  8 review + Get PO
+// 9 (Tyler 12/5) Ready to purchase is its own last question, after the PO number is handed out.
+let taxOn = false, wz = null;
+async function loadTaxOn() {
+  const rows = await select("app_settings?key=eq.purchasing.tax_exempt&select=value").catch(() => []);
+  taxOn = !!rows?.[0]?.value?.number;
+}
+const WZ = {
+  // Phone / in-store orders only (Tyler 12/14): same cards, two questions first since there's no cart to read.
+  qvendor: { q: () => "Who are you ordering from?", help: "The store or vendor you called or are standing in.", skip: () => !wz.quick },
+  qwhat: { q: () => "What are you ordering?", help: "A few words is fine. You'll put in the exact items after you get the PO number.", skip: () => !wz.quick },
+  stock: { q: () => "Reid already has some of these", help: "Order them anyway, or stop and take them out of the cart?", skip: () => !wz.stock?.length },
+  tax: { q: () => `Is Reid set up as tax-exempt on ${site?.vendor || site?.domain || "this site"}?`,
+         help: "Most sites need it on our account once. After that there's no sales tax.",
+         skip: () => wz.quick || !taxOn || !site?.domain || site.tax_status === "exempt" || site.tax_status === "pending" || site.tax_status === "no_option" },
+  // Tyler 12/7: what Claude can work out itself, it fills in; the buyer confirms it on the review (Change to fix).
+  // Tyler 12/8: every question that matters is asked, one tap each, with Claude's pick marked Recommended.
+  who: { q: () => "Who is this for?", help: "They get the confirmation email once it's ordered." },
+  for: { q: () => wz.codeQ?.question || "What's it for?", help: "" },
+  detail: { q: () => `${CATS[wz.cat]?.title || "This"}: what's it for?`, help: "A few words for the PO, so the books show what it was. Optional.",
+            skip: () => wz.coded || !CATS[wz.cat]?.detail || !!wz.forNote },
+  use: { q: () => "Used up, or kept on the shelf?", help: "Shop supplies only.", skip: () => purpose() !== "stock" || (!!wz.cat && wz.cat !== "supplies") },
+  machine: { q: () => wz.machineKind === "install" ? "Which machine is being installed?" : "Which machine is it for?", help: "Goes to shop overhead (P-26-1507).", skip: () => purpose() !== "repair" },
+  kanban: { q: () => "Make kanban cards so these get reordered?", help: "Tap the items we keep in stock. Skip if none.", skip: () => !clean(lines).length },
+  ship: { q: () => wz?.quick ? "Picking it up, or are they delivering it?" : "How fast does it need to get here?",
+    help: () => wz?.quick ? "Goes on the PO so receiving knows what to expect." : "Claude picks this at checkout." },
+  card: { q: () => "Which card will you pay with?", help: "I check the card on the checkout page too. If you end up using a different one, I go with what the page shows." },
+  review: { q: () => "Here's what I worked out. Look right?", help: "Tap Change on anything that's off." },
+  buy: { q: () => `${wz.poNumber || "Your PO"} is ready. Ready to purchase?`, help: "Claude fills in checkout; you tap Place order at the end.", skip: () => !wz.poNumber || wz.quick },
+};
+// Tyler 12/7: Claude's "20 questions" for the books first, then the rest, straight through to Get PO.
+const WZ_ORDER = ["qvendor", "qwhat", "for", "detail", "use", "machine", "stock", "tax", "who", "ship", "card", "review", "buy"];   // no kanban question (Tyler 12/7)
+async function openWiz() {
+  for (let i = 0; i < 40 && addingVendor && !site?.vendor_id; i++) await sleep(500);
+  if (!site?.vendor_id) { say("Pick the vendor first.", "warn"); show("vendorPick"); $("vendorSearch").focus(); return; }
+  if (!clean(lines).length) { say("Read the cart first (or add an item by hand).", "warn"); return; }
+  if (!requester) { requester = { name: "Nobody, it's mine", mine: true }; renderReq(); }   // the buyer, unless the review says otherwise
+  wz = { i: -1, trail: [], poNumber: "", ship: wz?.ship || "standard", ask: {}, stockUse: wz?.stockUse || "", machineKind: wz?.machineKind || "repair", cat: purpose() ? (wz?.cat || "") : "", leftCart: false, cartTab: null };
+  activeTab().then((t) => { if (wz) wz.cartTab = t?.id; });
+  const good = clean(lines);
+  $("getPo").disabled = true;
+  wz.stock = cartStock ?? await rpc("reid_buy_stock_check", { p_lines: good.map((l) => ({ description: l.description, vendor_part_number: l.vendor_part_number || "" })) }).catch(() => []);
+  wz.stockLines = good;
+  wz.codeAnswers = []; wz.codeQ = null; wz.coded = false; wz.manualFor = false;
+  wz.codeFirst = codeAsk(good).catch(() => null);
+  guessCard();
+  if (!jobsCache.length) loadJobs();   // Claude's first question is ready by the time it's needed
+  for (let i = 0; i < 12 && cartHist === null; i++) await sleep(500);
+  $("getPo").disabled = false;
+  coHome(); $("chatLog").replaceChildren();
+  show("wiz"); document.body.classList.add("chatting");
+  wzNext();
+  chatIntro(good);   // under the question card's buttons
+}
+// Phone or in-store order (Tyler 12/14): the same question cards, starting with the vendor and what it is.
+// Get PO hands out the number to give the vendor; the exact items get typed or said after.
+async function openQuickWiz() {
+  loadCatalog().catch(() => {});
+  if (!requester) { requester = { name: "Nobody, it's mine", mine: true }; renderReq(); }
+  wz = { i: -1, trail: [], poNumber: "", ship: "standard", ask: {}, stockUse: "", machineKind: "repair", cat: "", leftCart: false, cartTab: null,
+    quick: true, what: "", stock: [], stockLines: [], codeAnswers: [], codeQ: null, coded: false, manualFor: true, codeFirst: null };
+  ["job", "stock", "office", "repair", "tech", "tools"].forEach((v) => { const r = document.querySelector(`input[name=purpose][value=${v}]`); if (r) r.checked = false; });
+  pick = { job: null, wo: null, later: false }; $("repairFor").value = ""; $("notes").value = ""; renderFor();
+  if (!jobsCache.length) loadJobs();
+  coHome(); $("chatLog").replaceChildren();
+  show("wiz"); document.body.classList.add("chatting");
+  wzNext();
+  chatBubble("claude", el("div", { textContent: "Phone or in-store order. A few questions, then you get the PO number to give the vendor. Tap an answer or type." }));
+}
+// Which card to recommend (Tyler 12/8): a vendor that bills us (QuickBooks terms like Net 30) = on account.
+// Having an account isn't enough: Mockett and the like make us pay up front, and they have no terms. Otherwise the
+// card last used at this vendor, else the buyer's last card.
+function guessCard() {
+  if (!site?.vendor_id || !wz) return;
+  wz.cardGuess = ""; wz.cardWhy = "";
+  (async () => {
+    const v = (await select(`vendors?id=eq.${site.vendor_id}&select=terms`).catch(() => []))?.[0];
+    const terms = String(v?.terms || "");
+    if (/\bnet\s*\d+|\d+%\s*\d+/i.test(terms) && !/pre ?pay|credit card|\bcod\b|due on receipt|deposit/i.test(terms)) {
+      if (wz) { wz.cardGuess = "account"; wz.cardWhy = `${site.vendor || "This vendor"} bills us (${terms})`; }
+      return;
+    }
+    const q = (f) => select(`purchase_orders?${f}&paid_with=not.is.null&status=in.(ordered,partially_received,received)&order=ordered_at.desc&limit=1&select=paid_with`).catch(() => []);
+    const hit = (await q(`vendor_id=eq.${site.vendor_id}`))?.[0] || (await q(`buyer_id=eq.${me.person_id}`))?.[0];
+    if (wz && hit?.paid_with) { wz.cardGuess = hit.paid_with; wz.cardWhy = (await q(`vendor_id=eq.${site.vendor_id}`))?.[0] ? "Used last time here" : "Your last card"; }
+    if (wz && !wz.cardWhy) wz.cardWhy = terms ? `No charge account here (${terms})` : "";
+  })();
+}
+// ---- chat helpers ----
+function chatBubble(who, ...kids) {
+  const b = el("div", { className: "bub " + who }, ...kids.filter(Boolean));
+  // While the question card is up, side talk (notes, typed questions and Claude's answers) goes under its
+  // buttons, so the buttons never move.
+  const aside = chatLive()?.classList.contains("qmode") ? document.getElementById("wizAside") : null;
+  if (aside) { aside.append(b); return b; }
+  $("chatLog").append(b);
+  chatKeepLiveLast();
+  return b;
+}
+// The question card fills the chat area and sits at its top, so every question's buttons start in the same spot.
+function wizFit() {
+  const live = chatLive(); if (!live?.classList.contains("qmode")) return;
+  live.style.minHeight = Math.max(260, $("chatLog").clientHeight - 16) + "px";
+  chatStick = true; chatToBottom();
+}
+new ResizeObserver(() => wizFit()).observe($("chatLog"));
+// Leaving question mode: the side talk goes back into the chat as normal bubbles.
+function wizUnpin(live) {
+  if (!live?.classList.contains("qmode")) return;
+  const aside = live.querySelector("#wizAside");
+  if (aside) { live.after(...aside.children); aside.remove(); }
+  live.querySelector("#wizHelp")?.remove();
+  live.classList.remove("qmode"); live.style.minHeight = "";
+}
+// Stay pinned to the bottom (newest message right above the typing box) unless the buyer scrolled up to read.
+// With the question card up, pin its top instead.
+let chatStick = true;
+const chatToBottom = () => {
+  const log = $("chatLog"), live = chatLive();
+  if (live?.classList.contains("qmode")) { log.scrollTop += live.getBoundingClientRect().top - log.getBoundingClientRect().top - 6; return; }
+  log.scrollTop = log.scrollHeight;
+};
+$("chatLog").addEventListener("scroll", () => {
+  const log = $("chatLog"), live = chatLive();
+  chatStick = live?.classList.contains("qmode") ? Math.abs(live.getBoundingClientRect().top - log.getBoundingClientRect().top) < 60
+    : log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+});
+new MutationObserver(() => { if (chatStick) chatToBottom(); }).observe($("chatLog"), { childList: true, subtree: true, characterData: true });
+new ResizeObserver(() => { if (chatStick) chatToBottom(); }).observe($("chatLog"));
+const chatLive = () => document.getElementById("wizLive");
+// Keep the open question at the bottom after Claude answers something else.
+// The open question always sits last, right above the typing box, until it's answered.
+function chatKeepLiveLast() {
+  const live = chatLive(), log = $("chatLog");
+  if (live && log.lastElementChild !== live) log.append(live);
+  chatStick = true; chatToBottom();
+}
+function chatIntro(good) {
+  const tot = good.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unit_cost) || 0), 0);
+  const notes = [];
+  (cartHist || []).forEach((h) => {
+    const l = good[h.line - 1]; if (!l) return;
+    const name = String(l.description).slice(0, 60);
+    if (h.status === "new") notes.push(`🆕 "${name}" is new to Reid. We've never bought it. Make sure it's the right thing.`);
+    else if (h.status === "similar") { const r = h.rows?.[0]; notes.push(`≈ "${name}" hasn't been bought before. Closest thing Reid bought${r ? `: ${String(r.description).slice(0, 60)}, ${money(r.unit_cost)} at ${r.vendor || "?"}` : ""}. Make sure the difference is on purpose (tap the item above to compare).`); }
+    else if (h.status === "same") { const r = h.rows?.[0]; const d = r && Number(r.unit_cost) ? (Number(l.unit_cost) - Number(r.unit_cost)) / Number(r.unit_cost) : 0; if (d >= 0.1) notes.push(`💲 "${name}" costs ${Math.round(d * 100)}% more than last time (${money(r.unit_cost)} at ${r.vendor || "?"}).`); }
+  });
+  (wz?.stock || cartStock || []).forEach((h) => notes.push(`📦 Already on the shelf: ${Number(h.on_hand).toLocaleString()} of "${h.item}" in ${h.bins.map((b) => b.bin).join(", ")}.`));
+  chatBubble("claude",
+    el("div", { textContent: `I read the cart: ${good.length} item${good.length === 1 ? "" : "s"}, ${money(tot)}${site?.vendor ? " from " + site.vendor : ""}.` }),
+    notes.length ? el("ul", {}, ...notes.map((n) => el("li", { textContent: n }))) : null,
+    el("div", { className: "sub", textContent: "A few questions, then Get PO, and you check out. Tap an answer or type. Ask me anything about this order too." }));
+}
+// Claude's background cart check (fit, price, rules) shows up in the chat when it's open.
+function chatTips(tips) {
+  if ($("wiz").hidden || !tips?.length) return;
+  const warn = tips.filter((t) => t.level === "warn");
+  const use = warn.length ? warn : tips.slice(0, 3);
+  chatBubble("claude", el("b", { textContent: warn.length ? "Heads up:" : "FYI:" }), el("ul", {}, ...use.map((t) => el("li", { textContent: (t.line ? `#${t.line} ` : "") + t.text }))));
+  chatKeepLiveLast();
+}
+// Typed in the chat: an answer to the open question if it matches one, otherwise a question for Claude.
+$("chatForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("chatText").value.trim();
+  if (!text) return;
+  $("chatText").value = ""; grow($("chatText"));
+  const live = chatLive();
+  if (!live && screenNow === "issued" && current?.mode === "cart" && current.status !== "ordered") {
+    coInChat(); $("coSay").value = text; coSend(); return;
+  }
+  if (live && wz) {
+    const t = text.toLowerCase();
+    const opts = [...live.querySelectorAll(".big-opt:not(:disabled)")];
+    const hits = opts.filter((b) => { const name = (b.querySelector("b")?.textContent || "").toLowerCase().replace(/[^a-z0-9 ]/g, "").trim(); const tw = t.replace(/[^a-z0-9 ]/g, "").trim(); return name && tw && (tw === name || new RegExp(`(^| )${tw}( |$)`).test(name) || (tw.length >= 3 && tw.includes(name))); });
+    if (hits.length === 1) { hits[0].click(); return; }
+    // Said out loud and misheard (Tyler 12/14): a button whose name sounds like it, if one clearly does.
+    if (!hits.length && !wz.onFree && text.split(/\s+/).length <= 4) {
+      const w = sayWinner(sayRank(text, opts, (b) => b.querySelector("b")?.textContent || ""));
+      if (w) { w.click(); return; }
+    }
+    const key = WZ_ORDER[wz.i];
+    if (wz.onFree && !/\?\s*$/.test(text)) { wz.onFree(text); return; }
+    if (key === "who" && text.split(/\s+/).length <= 3 && !/\?$/.test(text)) {
+      wz.picked = text;
+      requester = { name: text, other: true }; $("reqOther").value = text; renderReq(); wzNext(); return;
+    }
+    const inp = live.querySelector("input:not([hidden])");
+    if (inp && !/\?$/.test(text)) { wz.picked = text; inp.value = text; inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); return; }
+  }
+  chatBubble("you", el("span", { textContent: text }));
+  await chatAsk(text, live?.querySelector(".wiz-q")?.textContent || "");
+};
+// "When is it getting here?": Claude reads the vendors' order pages itself first (Tyler 12/7: don't send the buyer to look).
+const DELIVERY_Q = /\b(when|where)\b.*\b(here|arriv\w*|deliver\w*|come|coming|ship\w*|show up)\b|\b(tracking|eta|shipped|delivered|status of)\b/i;
+async function freshOrders(q, setText) {
+  if (!DELIVERY_Q.test(q)) return "";
+  setText("Checking the vendors' order pages…");
+  const r = await Promise.race([chrome.runtime.sendMessage({ type: "check-orders" }).catch(() => null), sleep(40000).then(() => null)]);
+  const c = r?.checked || [];
+  return c.length ? `\n(Order pages just checked: ${c.map((x) => `${x.domain} ${x.ok ? "read" : "not read: " + x.why}`).join("; ")}.)` : "";
+}
+async function chatAsk(q, openQuestion) {
+  const research = RESEARCH_WORDS.test(q);
+  const b = chatBubble("claude", el("span", { textContent: research ? "Looking it up online… (up to a minute)" : "Thinking…" }));
+  try {
+    const seen = await freshOrders(q, (t) => b.replaceChildren(el("span", { textContent: t })));
+    const r = await service({ action: "ask", question: (openQuestion ? `${q}\n(The buyer is in the middle of this checkout question: "${openQuestion}")` : q) + seen, research, prev: askPrev, vendor_id: site?.vendor_id || null, vendor_name: site?.vendor || "", lines: cartLinesForClaude() });
+    askPrev = [...askPrev, { q, a: r.answer || "" }].slice(-2);
+    // The chat may change the PO note (and only that), so the review card shows what the chat says (Tyler 12/11).
+    if (r.po_note && wz && !wz.poNumber) { setForNote(r.po_note); if (WZ_ORDER[wz.i] === "review") wzRender(); }
+    const src = r.sources || [];
+    const kids = [el("div", { textContent: r.answer || "No answer." })];
+    if (src.length) kids.push(el("ul", { className: "ask-sources" }, ...src.map((s) => el("li", {}, el("a", { href: s.url, target: "_blank", rel: "noopener", textContent: s.title || s.url })))));
+    if (r.remember?.text) {
+      const rem = r.remember;
+      const btn = el("button", { type: "button", className: "chip", textContent: "Save to Reid's notes" });
+      btn.onclick = async () => { btn.disabled = true; try { await rpc("reid_buy_add_knowledge", { p_kind: rem.kind, p_text: rem.text }); btn.textContent = "✓ Saved"; } catch (err) { btn.disabled = false; say(err.message, "bad"); } };
+      kids.push(el("div", { className: "ask-remember" }, el("span", { textContent: `${rem.kind === "equipment" ? "Equipment" : "Know-how"}: ${rem.text}` }), btn));
+    }
+    if (!research && !src.length) {
+      const more = el("button", { type: "button", className: "chip", textContent: "🔎 Research online" });
+      more.onclick = () => { more.disabled = true; chatBubble("you", el("span", { textContent: "Look it up online" })); chatAsk(`Research online: ${q}`, openQuestion); };
+      kids.push(el("div", { style: "margin-top:6px" }, more));
+    }
+    b.replaceChildren(...kids);
+  } catch (err) { b.replaceChildren(el("span", { textContent: `Couldn't ask Claude: ${err.message}` })); }
+  chatKeepLiveLast();
+}
+function wzVisible() { return WZ_ORDER.filter((k) => !WZ[k].skip?.()); }
+function wzNext() { const order = WZ_ORDER; let i = wz.i; do { i++; } while (i < order.length && WZ[order[i]].skip?.()); if (wz.i >= 0) wz.trail.push(wz.i); wz.i = Math.min(i, order.length - 1); wzRender(); }
+function wzBackStep() {
+  if (wz.quick && !wz.trail.length && !wz.poNumber) { screen("home"); return; }   // back out of a phone order
+  if (!wz.trail.length || wz.poNumber) { closeWiz(); return; } wz.i = wz.trail.pop(); wzRender(); }
+// Remember what was tapped so the chat can show it as the buyer's answer.
+$("chatLog").addEventListener("click", (e) => {
+  const b = e.target.closest(".big-opt");
+  if (!b || !b.closest("#wizLive") || !wz) return;
+  const title = b.querySelector("b")?.textContent || "";
+  wz.picked = /^(next|→)$/i.test(title) ? (b.querySelector("small")?.textContent || "") : title;
+}, true);
+function closeWiz() {
+  $("taskBox").append($("taskOut")); show("taskOut", false); if (tkPending || tkOnDone) tkStop("Stopped.");
+  const live = chatLive(); if (live) { wizUnpin(live); live.querySelector("#wizBody")?.remove(); live.querySelectorAll("[id]").forEach((x) => x.removeAttribute("id")); live.removeAttribute("id"); }
+  $("wizStep").textContent = "Ask me anything"; show("wizBack", false);
+}
+$("wizClose").onclick = closeWiz;
+$("wizBack").onclick = () => wzBackStep();
+const opt = (ico, title, sub, onclick, on = false) => el("button", { type: "button", className: "big-opt" + (on ? " on" : ""), onclick },
+  el("span", { className: "ico", textContent: ico }), el("span", {}, el("b", { textContent: title }), sub ? el("small", { textContent: sub }) : null));
+// Claude's pick: highlighted and labeled, so confirming it is one tap.
+const recOpt = (b) => { b.classList.add("best"); b.append(el("span", { className: "rec", textContent: "Recommended" })); return b; };
+// Tyler 12/14: "like you set up for vendors, on pretty much everything": one scroll list for picking anything
+// (jobs, work orders, people, machines, parts). Tabs sort it, A-Z gets letter headers, and the search box
+// (with its own 🎤) finds plain matches first, then names that sound like what was said.
+//   items: array or () => array (null = still loading)   tabs: [{k, label, list(all) => sorted array, letters}]
+//   query: () => text, when the search box lives elsewhere (search: false)   rank(q, all): custom search
+function scrollPick({ items, nameOf, subOf = () => "", icoOf = () => "•", hayOf, tabs, onPick, isOn = () => false,
+  placeholder = "Type or say it", search = true, query, rank, onDraw, max = 250, empty = "Nothing matches that. Check the spelling, or scroll the list." }) {
+  let tab = tabs[0].k;
+  const inp = search ? el("input", { type: "text", placeholder, autocomplete: "off" }) : null;
+  const q = () => (query ? query() : inp?.value || "").trim();
+  const tabBar = el("div", { className: "vlist-tabs" }, ...tabs.map((t) => el("button", { type: "button", className: "chip" + (t.k === tab ? " on" : ""), textContent: t.label,
+    onclick: () => { tab = t.k; [...tabBar.children].forEach((c, i) => c.classList.toggle("on", tabs[i].k === tab)); if (inp) inp.value = ""; draw(); } })));
+  const list = el("div", { className: "vlist" });
+  const hay = hayOf || nameOf;
+  function draw() {
+    const all = typeof items === "function" ? items() : items;
+    if (!all) { list.replaceChildren(el("p", { className: "sub", textContent: "Loading…" })); return; }
+    onDraw?.(q());
+    const t = tabs.find((x) => x.k === tab) || tabs[0];
+    const text = q();
+    let rows = null, letters = false;
+    if (text && rank) { rows = rank(text, all); if (!rows.length) rows = null; }   // custom search found nothing: show the tab
+    else if (text) {
+      const words = text.toLowerCase().split(/\s+/).filter(Boolean);
+      rows = all.filter((x) => { const h = String(hay(x) || "").toLowerCase(); return words.every((w) => h.includes(w)); });
+      if (rows.length < 5) for (const r of sayRank(text, all, nameOf)) if (!rows.includes(r.item)) rows.push(r.item);
+    }
+    if (!rows) { rows = t.list ? t.list(all) : all; letters = !!t.letters; }
+    const kids = [], heads = {};
+    let L = "";
+    rows.slice(0, max).forEach((x, i) => {
+      if (letters) { const c = (String(nameOf(x)).trim()[0] || "#").toUpperCase(); const h = /[A-Z]/.test(c) ? c : "#"; if (h !== L) { L = h; kids.push(heads[h] = el("div", { className: "vlist-letter", textContent: h })); } }
+      const b = opt(icoOf(x), nameOf(x), subOf(x), () => onPick(x));
+      kids.push(isOn(x) || (text && i === 0) ? recOpt(b) : b);
+    });
+    if (rows.length > max) kids.push(el("p", { className: "sub", textContent: `Showing ${max} of ${rows.length}. Type or say part of it to narrow it down.` }));
+    if (!rows.length) kids.push(el("p", { className: "sub", textContent: text && !rank ? empty : (t.empty || "Nothing here.") }));
+    list.replaceChildren(...kids); list.scrollTop = 0;
+    // Long A-Z lists: a strip of letters to jump with (tap M, go to M).
+    const hk = Object.keys(heads);
+    jump.replaceChildren(...(letters && rows.length > 40 && hk.length > 3 ? hk.map((h) => el("button", { type: "button", textContent: h, onclick: () => { list.scrollTop = heads[h].offsetTop; } })) : []));
+    jump.hidden = !jump.children.length;
+  }
+  const jump = el("div", { className: "vlist-jump", hidden: true });
+  if (inp) { let tm = null; inp.addEventListener("input", () => { clearTimeout(tm); tm = setTimeout(draw, 150); }); }
+  const node = el("div", { className: "spick" }, ...(tabs.length > 1 ? [tabBar] : []), ...(inp ? [inp] : []), jump, list);
+  draw();
+  return { node, inp, draw, list };
+}
+const cardName = (v) => v === "account" ? "On account / they bill us"
+  : payInfo?.cards?.[v] ? `${String(payInfo.cards[v]).replace(/^\d+\s+/, "")} ··${v}` : `Card ··${v}`;
+function wzRender() {
+  const key = WZ_ORDER[wz.i], st = WZ[key];
+  const vis = wzVisible();
+  // Chat: close out the last question (drop its buttons, show the answer), then ask the next one in a new bubble.
+  $("taskBox").append($("taskOut")); show("taskOut", false);
+  // Tyler 12/8: the questions are one card that stays put. Each answer swaps in the next question in the same
+  // spot, so the buttons don't move while you tap through. The review at the end lists every answer to change.
+  // The checkout step ("buy") goes back to a normal chat bubble.
+  const qmode = key !== "buy";
+  const old = chatLive();
+  if (old && qmode && old.classList.contains("qmode")) {
+    wz.picked = ""; wz.echoed = false; wz.onFree = null; wz.onVoice = null;
+    old.querySelector("#wizTaskSlot")?.replaceChildren();
+    $("wizBody").replaceChildren();
+    wizFit();
+  } else {
+    if (old) {
+      const typed = [...old.querySelectorAll("input")].map((x) => x.value.trim()).find(Boolean) || "";
+      wizUnpin(old);
+      old.querySelector("#wizBody")?.remove(); old.querySelector("#wizTaskSlot")?.remove();
+      old.querySelectorAll("[id]").forEach((x) => x.removeAttribute("id"));
+      old.removeAttribute("id");
+      const said = wz.picked || typed;
+      if (said && !wz.echoed) chatBubble("you", el("span", { textContent: said }));
+    }
+    wz.picked = ""; wz.echoed = false; wz.onFree = null; wz.onVoice = null;
+    const card = chatBubble("claude", el("div", { id: "wizQ", className: "wiz-q" }), el("p", { id: "wizHelp", className: "sub" }), el("div", { id: "wizBody" }), el("div", { id: "wizTaskSlot" }), qmode ? el("div", { id: "wizAside", className: "wiz-aside" }) : null);
+    card.id = "wizLive";
+    if (qmode) { card.classList.add("qmode"); wizFit(); }
+  }
+  show("wizBack");
+  const qs = vis.filter((k) => k !== "review" && k !== "buy");
+  // Tyler 12/14 (PO-100082): "Question 1 of 4" but only 3 were asked, because answers skip later questions.
+  // Number only the questions actually shown; no total, so it's never wrong.
+  if (qs.includes(key)) { wz.shownQs ||= []; if (!wz.shownQs.includes(key)) wz.shownQs.push(key); }
+  $("wizStep").textContent = key === "buy" ? "Last step" : key === "review" ? "Check it, then Get PO" : `Question ${(wz.shownQs || []).indexOf(key) + 1}`;
+  $("wizQ").textContent = st.q(); const helpTxt = typeof st.help === "function" ? st.help() : st.help; $("wizHelp").textContent = helpTxt || ""; show("wizHelp", !!helpTxt || qmode);
+  $("taskBox").append($("taskOut")); show("taskOut", false);
+  const body = $("wizBody");
+  if (key === "qvendor") {
+    const choose = (v) => { site = { domain: "", manual: true, quick: true, vendor_id: v.id, vendor: v.name }; showVendor(); guessCard(); wz.picked = v.name; wzNext(); };
+    // Tyler 12/14: scroll through Reid's vendors, most used first or A-Z; type or say a name to narrow it.
+    const inp = el("input", { placeholder: "Type or say the vendor's name", autocomplete: "off" });
+    const list = el("div", { className: "vlist" });
+    const tab = (k, t) => el("button", { type: "button", className: "chip" + (wz.vSort === k ? " on" : ""), textContent: t, onclick: () => { wz.vSort = k; tabs.querySelectorAll(".chip").forEach((c, i) => c.classList.toggle("on", (i === 0) === (k === "used"))); draw(); } });
+    wz.vSort ||= "used";
+    const tabs = el("div", { className: "vlist-tabs" }, tab("used", "⭐ Most used"), tab("az", "A–Z"));
+    let all = null;
+    const shown = () => {
+      const q = inp.value.trim().toLowerCase();
+      // Typed or said: ranked by spelling and by sound, so "rich a loo" finds Richelieu. Busy vendors win ties.
+      if (q) return sayRank(q, all, (v) => v.name, (v) => Math.min(v.uses || 0, 40) / 400).map((x) => x.item);
+      if (wz.vSort === "az") return all;
+      return all.filter((v) => v.supplier).sort((a, b) => b.uses - a.uses || a.name.localeCompare(b.name));
+    };
+    const draw = () => {
+      if (!all) { list.replaceChildren(el("p", { className: "sub", textContent: "Loading vendors…" })); return; }
+      const vs = shown();
+      // Tyler 12/15: a vendor Reid has never used was a dead end. Now it can be used as typed: it goes on Reid's
+      // list right away and Tyler gets asked to set it up in QuickBooks and Innergy. The order keeps going.
+      const typed = inp.value.trim();
+      const addNew = () => typed.length >= 2 ? opt("➕", `Use "${typed}". It's not on the list`, "New vendor: added now, Tyler sets it up in QuickBooks and Innergy", async () => {
+        try { const r = await rpc("reid_buy_vendor_add", { p_name: typed }); choose({ id: r.id, name: r.name }); if (r.added) say(`Added ${r.name}. Tyler will set it up in QuickBooks and Innergy.`); }
+        catch (e) { say(`Couldn't add it: ${e.message}`, "bad"); }
+      }) : null;
+      if (!vs.length) { list.replaceChildren(el("p", { className: "sub", textContent: typed.length >= 2 ? "No vendor by that name. Check the spelling, or use it as a new vendor:" : "No vendor by that name. Check the spelling." }), addNew()); return; }
+      const kids = [];
+      let letter = "";
+      vs.forEach((v, i) => {
+        if (wz.vSort === "az" && !inp.value.trim()) { const L = (v.name[0] || "#").toUpperCase(); if (L !== letter) { letter = L; kids.push(el("div", { className: "vlist-letter", textContent: L })); } }
+        const b = opt("🏬", v.name, "", () => choose(v));
+        kids.push(site?.vendor_id === v.id || (i === 0 && inp.value.trim()) ? recOpt(b) : b);
+      });
+      if (typed.length >= 2 && !vs.some((v) => v.name.toLowerCase() === typed.toLowerCase())) kids.push(addNew());
+      list.replaceChildren(...kids); list.scrollTop = 0;
+    };
+    inp.oninput = draw;
+    inp.onkeydown = (e) => { if (e.key === "Enter" && all) { const vs = shown(); if (vs.length) choose(vs[0]); } };
+    // Said or typed (Tyler 12/14): the list narrows to the sound-alike matches, best one on top and marked.
+    // Nothing is picked until the buyer taps it, so they can see it heard the right vendor.
+    const heardIt = (t) => {
+      inp.value = t; draw();
+      const vs = all ? shown() : [];
+      $("wizHelp").textContent = vs.length ? `I heard "${t}". Tap ${vs.length === 1 ? "it" : "the right one"} to go on.` : `I heard "${t}" and don't know that vendor. Try again or scroll the list.`;
+      show("wizHelp");
+    };
+    wz.onFree = heardIt; wz.onVoice = heardIt;
+    body.replaceChildren(cardMic(inp, heardIt, { fresh: true }), inp, tabs, list);
+    draw();
+    rpc("reid_buy_phone_vendors", {}).then((r) => { all = Array.isArray(r) ? r : []; if (chatLive()?.querySelector("#wizBody") === body) { draw(); wizFit(); } })
+      .catch((e) => { all = []; list.replaceChildren(el("p", { className: "sub", textContent: `Couldn't load vendors: ${e.message}` })); });
+  } else if (key === "qwhat") {
+    const inp = el("textarea", { rows: 3, placeholder: "e.g. 2 boxes of Blum hinges, a router bit, glue", value: wz.what || wz.whatDraft || "" });
+    // Tyler 12/14: what was said once vanished before Next. Keep a copy of every change, and Next uses it
+    // if the box comes up empty. Only Skip saves nothing.
+    const keep = () => { if (inp.value.trim()) wz.whatDraft = inp.value.trim(); };
+    inp.addEventListener("input", keep);
+    const save = (v) => {
+      if (v === undefined) v = inp.value.trim() || wz.whatDraft || "";
+      if (!v) wz.whatDraft = "";
+      wz.what = v; wz.picked = v;
+      wz.codeAnswers = []; wz.codeQ = null; wz.coded = false;
+      // With a description, Claude books it the same way as a cart; without one, the list of choices.
+      wz.manualFor = !v; wz.codeFirst = v ? codeAsk(null).catch(() => null) : null;
+      if (v) setNoteLine("Ordered", v);
+      wzNext();
+    };
+    inp.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); save(); } };
+    wz.onFree = (t) => save([inp.value.trim(), t].filter(Boolean).join("\n"));
+    // Reid's items (kanban, Innergy, past POs): spelling fixed after talking, and items to tap.
+    const vendorName = site?.vendor || "";
+    const pickHead = el("div", { className: "sub", style: "margin:6px 0 2px" });
+    // Tyler 12/14: parts scroll like the vendor list. What was just said finds the item; otherwise tabs:
+    // what we've gotten from this vendor, the kanban cards A-Z, or everything A-Z.
+    let fromSaid = false;
+    const said = () => inp.value.split("\n").pop().trim();
+    const sameV = vendorMatcher(vendorName);
+    const azSort = (a) => [...a].sort((x, y) => x.n.localeCompare(y.n));
+    const ip = scrollPick({ items: () => catalog, search: false, query: said, max: 800,
+      nameOf: (it) => it.n, hayOf: (it) => `${it.n} ${it.p || ""} ${it.v || ""}`,
+      icoOf: (it) => it.s === "kanban" ? "🏷️" : it.s === "po" ? "🧾" : "📦",
+      subOf: (it) => [it.p, it.v && !sameV(it.v) ? it.v : "", it.s === "kanban" ? "kanban card" : it.s === "po" ? "bought before" : ""].filter(Boolean).join(" · "),
+      rank: (t) => itemRank(t, vendorName),
+      onDraw: (t) => { fromSaid = !!t && itemRank(t, vendorName).length > 0; pickHead.textContent = fromSaid ? "Is it one of these? Tap the exact item:" : "Or scroll and tap it:"; },
+      tabs: [
+        ...(vendorName ? [{ k: "v", label: `From ${vendorName.split(/\s+/)[0]}`, list: (a) => vendorItems(vendorName), empty: `Nothing from ${vendorName} on file yet. Try the other tabs.` }] : []),
+        { k: "kb", label: "Kanban A–Z", letters: true, list: (a) => azSort(a.filter((it) => it.s === "kanban")) },
+        { k: "all", label: "Everything A–Z", letters: true, list: (a) => azSort(a) },
+      ],
+      onPick: (it) => addItem(it) });
+    const addItem = (it) => {
+      const line = it.n + (it.p && !it.n.includes(it.p) ? ` [${it.p}]` : "");
+      const lines = inp.value.trim() ? inp.value.trim().split("\n") : [];
+      if (lines.some((x) => x.includes(it.n))) return;
+      if (fromSaid && lines.length) {
+        const qty = lines.pop().match(/^\s*(\d+(?:\.\d+)?)\s*(?!\s*(?:inch|in\b|mm|cm|ft\b|foot|feet|gal|["'\/-]))(?:x\b|×)?\s*(?=\D)/i);   // "18 inch" is a size, not a count
+        lines.push((qty ? `${qty[1]} × ` : "") + line);
+      } else lines.push(line);
+      inp.value = lines.join("\n") + "\n"; keep();
+      inp.focus();
+      drawPicks();
+    };
+    const drawPicks = () => ip.draw();
+    let tPick = null;
+    inp.addEventListener("input", () => { clearTimeout(tPick); tPick = setTimeout(drawPicks, 250); });
+    const heardItems = (t) => {
+      // Line by line, so items already picked keep their own lines.
+      const fixed = inp.value.split("\n").map((x) => spellFix(x));
+      const f = { text: fixed.map((x) => x.text).join("\n"), fixes: fixed.flatMap((x) => x.fixes) };
+      inp.value = f.text; keep();
+      drawPicks();
+      $("wizHelp").textContent = (f.fixes.length ? `Spelling fixed: ${f.fixes.join(", ")}. ` : "") + "Check it, tap an item below if it's there, then tap Next.";
+      show("wizHelp");
+    };
+    // Spoken (card mic or chat mic): the words go in the box to check; Next moves on.
+    wz.onVoice = (t) => { if (!inp.value.includes(t)) inp.value = [inp.value.trim(), t].filter(Boolean).join(" "); heardItems(t); };
+    loadCatalog().then(() => { if (chatLive()?.querySelector("#wizBody") === body) { drawPicks(); wizFit(); } }).catch((e) => { pickHead.textContent = `Couldn't load the item list: ${e.message}`; });
+    drawPicks();
+    body.replaceChildren(cardMic(inp, heardItems, { quietMs: 2500, maxMs: 30000 }), inp, pickHead, ip.node, el("div", { style: "height:8px" }),
+      opt("→", "Next", "", () => save()),
+      opt("⏭️", "Skip", "I'll put the items in after", () => save("")));
+    setTimeout(() => inp.focus(), 50);
+  } else if (key === "stock") {
+    const n = (v) => Number(v).toLocaleString(undefined, { maximumFractionDigits: 2 });
+    body.replaceChildren(
+      ...wz.stock.map((h) => {
+        const l = wz.stockLines[h.line - 1] || {};
+        return el("div", { className: "wiz-line" }, el("span", {},
+          el("b", { textContent: `${l.qty ?? ""} × ${String(l.description || "").slice(0, 70)}` }),
+          el("br"),
+          el("small", { textContent: `On hand: ${n(h.on_hand)} in ${h.bins.map((b) => `${b.bin} (${n(b.qty)})`).join(", ")}${h.match === "name" ? ` · looks like "${h.item}"` : ` · ${h.part}`}` })));
+      }),
+      el("div", { style: "height:10px" }),
+      opt("→", "Order anyway", "We need more than what's on the shelf", () => wzNext()),
+      opt("✋", "Stop. I'll take them out of the cart", "Then press Read cart again", () => { closeWiz(); say("Take those out of the cart, then press Read cart again.", "warn"); }));
+  } else if (key === "tax") {
+    const ran = (r) => {
+      const status = r?.tax_status || "";
+      if (status && site?.domain) { site.tax_status = status; rpc("reid_buy_set_site_tax", { p_domain: site.domain, p_status: status }).catch(() => {}); }
+      if (status === "not_exempt") {
+        $("wizQ").textContent = "Not set up yet. Want Claude to fill out their tax-exempt form?";
+        $("wizHelp").textContent = "It uses Reid's Oklahoma sales tax permit. Anything it sends waits for your Approve.";
+        body.replaceChildren(
+          opt("✦", "Yes, fill it out", "Claude finds the form and fills it in", () => wzTask("Set up this account as tax-exempt using Reid's sales tax permit: find the tax-exempt / resale form and fill it out.", ran)),
+          opt("→", "Not now", "Buy with tax this time", () => wzNext()));
+        return;
+      }
+      body.replaceChildren(
+        el("p", { className: "sub", textContent: status === "exempt" ? "✓ Reid is tax-exempt on this site." : status === "pending" ? "Sent. The vendor still has to approve it." : status === "no_option" ? "They don't do it on the website. Ask the vendor by email or phone." : "Couldn't tell." }),
+        opt("→", "Next", "", () => wzNext()));
+    };
+    body.replaceChildren(
+      opt("✦", "Check for me", "Claude looks at our account on this site", () => wzTask("Check whether this account is set up as tax-exempt (sales tax exemption or resale certificate on file). Don't change anything.", ran)),
+      opt("✓", "Yes, it's set up", "", () => { ran({ tax_status: "exempt" }); }),
+      opt("→", "Skip for now", "", () => wzNext()));
+  } else if (key === "who") {
+    const mine = me?.name || "";
+    const people = requesters.filter((r) => r.name !== mine);
+    const other = el("input", { placeholder: "Their name", value: requester?.other ? requester.name : "" });
+    other.hidden = !requester?.other;
+    other.onkeydown = (e) => { if (e.key === "Enter" && other.value.trim()) { requester = { name: other.value.trim(), other: true }; $("reqOther").value = other.value.trim(); renderReq(); wzNext(); } };
+    const meOpt = opt("🙋", `Me${mine ? ` (${mine.split(" ")[0]})` : ""}`, "Nobody asked; I'm buying it", () => { requester = { name: "Nobody, it's mine", mine: true }; renderReq(); wzNext(); });
+    // People scroll like the vendor list (Tyler 12/14), say or type a name to find it.
+    const pp = scrollPick({ items: people, placeholder: "Type or say their name", nameOf: (r) => r.name, subOf: (r) => r.email || "", icoOf: () => "👤",
+      isOn: (r) => requester?.name === r.name && !requester?.other,
+      tabs: [{ k: "az", label: "A–Z", letters: true, list: (a) => [...a].sort((x, y) => x.name.localeCompare(y.name)) }],
+      onPick: (r) => { requester = r; renderReq(); wzNext(); } });
+    wz.onVoice = (t) => { pp.inp.value = t; pp.draw(); $("wizHelp").textContent = `I heard "${t}". Tap the right person.`; show("wizHelp"); };
+    body.replaceChildren(
+      !requester || requester.mine ? recOpt(meOpt) : meOpt,
+      ...(people.length ? [pp.node] : []),
+      opt("➕", "Someone else", "Type their name, then Enter", () => { other.hidden = false; other.focus(); }, !!requester?.other), other);
+  } else if (key === "for" && !wz.manualFor) {
+    renderCoding(body);
+  } else if (key === "for") {
+    const pickJob = () => { pickCat("job"); openPicker((j, w) => { pick = { job: j, wo: w, later: false }; renderFor(); wzNext(); }); };
+    const choose = (k) => { if (k === "job") { pickJob(); return; } pickCat(k); wzNext(); };
+    const catOpt = (k, sub, on) => opt(CATS[k].ico, CATS[k].title, sub ?? CATS[k].sub, () => choose(k), on);
+    // "Something else" (Tyler 12/5, 12/7): the buyer's words go on the PO; Claude's best guess is lit up,
+    // and the questions after it follow whichever one they tap.
+    const freeFor = (text) => { wz.forNote = text; wz.picked = text; wz.forBucket = true; wzRender(); };
+    if (wz.forBucket && wz.forNote) {
+      const g = guessCat(wz.forNote);
+      $("wizQ").textContent = `"${wz.forNote}": which is it closest to?`;
+      $("wizHelp").textContent = `Looks like ${CATS[g].title}. Your words go on the PO either way.`; show("wizHelp");
+      body.replaceChildren(
+        ...[g, ...Object.keys(CATS).filter((k) => k !== g)].map((k) => catOpt(k, k === g ? `Best guess · ${CATS[k].sub}` : undefined, k === g)),
+        el("button", { type: "button", className: "link", textContent: "Change what I typed", onclick: () => { wz.forBucket = false; wz.forNote = ""; wzRender(); } }));
+      return;
+    }
+    wz.onFree = freeFor;
+    const other = el("input", { placeholder: "What's it for? e.g. scanning in the shop, shop truck, safety", hidden: true });
+    other.onkeydown = (e) => { if (e.key === "Enter" && other.value.trim()) freeFor(other.value.trim()); };
+    body.replaceChildren(
+      catOpt("job", pick.job ? `${pick.job.job_number} ${pick.job.name || ""}${pick.wo ? " · WO " + shortWo(pick.wo.wo_number) : ""}` : undefined, wz.cat === "job"),
+      ...Object.keys(CATS).filter((k) => k !== "job").map((k) => catOpt(k, undefined, wz.cat === k)),
+      opt("✏️", "Something else", "Type what it's for", () => { other.hidden = false; other.focus(); }, false),
+      other);
+  } else if (key === "detail") {
+    const c = CATS[wz.cat];
+    const inp = el("input", { placeholder: c.ph || "What's it for?" });
+    const save = (v) => { if (v) { wz.forNote = v; wz.picked = v; setNoteLine("For", v); } wzNext(); };
+    inp.onkeydown = (e) => { if (e.key === "Enter") save(inp.value.trim()); };
+    wz.onFree = (t) => save(t);
+    body.replaceChildren(inp, el("div", { style: "height:8px" }),
+      opt("→", "Next", "", () => save(inp.value.trim())),
+      opt("⏭️", "Skip", "", () => save("")));
+    setTimeout(() => inp.focus(), 50);
+  } else if (key === "use") {
+    const u = (v, ico, t, sub) => { const b = opt(ico, t, sub, () => { wz.stockUse = v; wzNext(); }); return (wz.stockUse || "expense") === v ? recOpt(b) : b; };
+    body.replaceChildren(
+      u("expense", "🔥", "Used up right away", "Expensed (sandpaper, glue, tape)"),
+      u("inventory", "📦", "Goes on the shelf", "Inventory (stocked hardware, spare parts)"));
+  } else if (key === "machine") {
+    const cur = $("repairFor").value.replace(/^Install:\s*/i, "");
+    // Machines we've bought for before scroll like the vendor list (Tyler 12/14); a new one can be typed or said.
+    const known = [...$("machineList").options].map((o) => o.value).filter(Boolean);
+    const setM = (v) => { $("repairFor").value = wz.machineKind === "install" ? `Install: ${v}` : v; renderFor(); wzNext(); };
+    const mp = scrollPick({ items: known, placeholder: "e.g. edgebander, CNC, saw", nameOf: (m) => m, icoOf: () => "⚙️", isOn: (m) => m === cur,
+      tabs: [{ k: "az", label: "A–Z", letters: true, list: (a) => [...a].sort((x, y) => x.localeCompare(y)) }], onPick: setM });
+    const inp = mp.inp; inp.value = cur; if (cur) mp.draw();
+    const go = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } setM(v); };
+    inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    wz.onVoice = (t) => { inp.value = t; mp.draw(); $("wizHelp").textContent = `I heard "${t}". Tap the machine, or tap Use what I typed.`; show("wizHelp"); };
+    body.replaceChildren(mp.node, el("div", { style: "height:8px" }), opt("→", "Use what I typed", "A machine that isn't in the list", go));
+    setTimeout(() => inp.focus(), 50);
+  } else if (key === "kanban") {
+    const draw = () => body.replaceChildren(
+      ...lines.filter((l) => String(l.description).trim()).map((l) => el("div", { className: "wiz-line" },
+        el("span", { textContent: `${l.qty} × ${String(l.description).slice(0, 70)}` }),
+        el("button", { type: "button", className: "chip kb" + (l.kanban ? " on" : ""), textContent: l.kanban ? "✓ Card" : "+ Card", onclick: () => { l.kanban = !l.kanban; renderLines(); draw(); } }))),
+      el("div", { style: "height:10px" }),
+      opt("→", "Next", lines.some((l) => l.kanban) ? `${lines.filter((l) => l.kanban).length} card(s)` : "No cards", () => wzNext()));
+    draw();
+  } else if (key === "ship") {
+    const pickS = (v) => { wz.ship = v; wz.shipBucket = false; wzNext(); };
+    const freeShip = (text) => { setNoteLine("Shipping", text); wz.shipNote = text; wz.picked = text; wz.shipBucket = true; wzRender(); };
+    if (wz.shipBucket && wz.shipNote) {
+      $("wizQ").textContent = `Got it: "${wz.shipNote}". Which shipping is closest?`;
+      $("wizHelp").textContent = "Your words go on the PO notes. Claude picks this speed at checkout."; show("wizHelp");
+    } else {
+      wz.onFree = freeShip;
+    }
+    const otherS = el("input", { placeholder: "e.g. need it by Friday, ship to the job site", hidden: true });
+    otherS.onkeydown = (e) => { if (e.key === "Enter" && otherS.value.trim()) freeShip(otherS.value.trim()); };
+    // Phone / in-store (Tyler 12/14): picking it up is the usual answer, so it's first and suggested.
+    const sp = (v, ico, t, sub) => { const b = opt(ico, t, sub, () => pickS(v)); return (wz.ship || (wz.quick ? "pickup" : "standard")) === v ? recOpt(b) : b; };
+    body.replaceChildren(...(wz.quick ? [
+      sp("pickup", "🏬", "I'm picking it up", "At the counter / will call"),
+      sp("standard", "🚚", "They're delivering it", "Their truck or regular shipping"),
+      sp("fast", "⚡", "Delivering it rush", "Need it in a day or two"),
+    ] : [
+      sp("standard", "🚚", "Standard", "Cheapest. It's not in a hurry"),
+      sp("fast", "⚡", "Faster", "About 2 days"),
+      sp("overnight", "🚀", "Overnight", "Need it tomorrow"),
+      sp("pickup", "🏬", "I'll pick it up", "Store pickup / will call"),
+    ]),
+      ...(wz.shipBucket ? [] : [opt("✏️", "Something else", "Type it", () => { otherS.hidden = false; otherS.focus(); }, !!wz.shipNote), otherS]));
+  } else if (key === "card") {
+    const pickC = (v) => { wz.card = v; wzNext(); };
+    const guess = wz.card || wz.cardGuess || Object.keys(payInfo?.cards || {})[0] || "";
+    const other = el("input", { placeholder: "Last 4 digits", inputmode: "numeric", maxLength: 4, hidden: true });
+    other.oninput = () => { other.value = other.value.replace(/\D/g, ""); if (other.value.length === 4) { wz.picked = `Card ··${other.value}`; pickC(other.value); } };
+    const co = (v) => { const b = opt("💳", cardName(v), v === wz.cardGuess && !wz.card ? wz.cardWhy || "" : "", () => pickC(v)); return v === guess ? recOpt(b) : b; };
+    const acct = opt("🧾", "On account / they bill us", guess === "account" && wz.cardWhy ? `${wz.cardWhy}. Pick "on account" / "bill me" at checkout` : "No card at checkout", () => pickC("account"));
+    body.replaceChildren(
+      ...Object.keys(payInfo?.cards || {}).map(co),
+      guess === "account" ? recOpt(acct) : acct,
+      ...(guess && guess !== "account" && !payInfo?.cards?.[guess] ? [co(guess)] : []),
+      opt("➕", "Another card", "Type the last 4", () => { other.hidden = false; other.focus(); }), other);
+  } else if (key === "review") {
+    const good = clean(lines);
+    const tot = good.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unit_cost) || 0), 0) + Number($("tax").value || 0) + Number($("shipping").value || 0);
+    const p = purpose();
+    const cat = CATS[wz.cat];
+    const forTxt = (p === "job" ? `Job ${pick.job?.job_number || "?"}${pick.wo ? " · WO " + shortWo(pick.wo.wo_number) : ""}`
+      : p === "repair" ? (wz.machineKind === "install" ? $("repairFor").value : `Repair: ${$("repairFor").value}`)
+      : cat && wz.cat !== "supplies" ? cat.title
+      : p === "stock" ? `Shop supplies · ${wz.stockUse === "inventory" ? "on the shelf" : "used up"}` : "Office")
+      + (wz.forNote ? ` · "${wz.forNote}"` : "");
+    const row = (k, v, i) => el("div", { className: "wiz-row" }, el("span", { textContent: k }), el("b", { textContent: v }), i != null ? el("button", { type: "button", className: "link", textContent: "Change", onclick: () => { wz.trail.push(wz.i); wz.i = i; wzRender(); } }) : null);
+    const ix = (k) => WZ_ORDER.indexOf(k);
+    body.replaceChildren(
+      row("Vendor", site?.vendor || site?.domain || "", wz.quick ? ix("qvendor") : null),
+      wz.quick ? row("Ordering", wz.what || "Put in after", ix("qwhat")) : row("Items", `${good.length} · ${money(tot)}`),
+      row("For", forTxt, ix("for")),
+      ...((wz.codeResult?.account || payInfo?.accounts?.[p]) ? [row("Books to", wz.codeResult?.account || payInfo.accounts[p])] : []),
+      row("Who", requester?.mine ? "Me" : requester?.name || "?", ix("who")),
+      row("Shipping", ({ standard: "Standard", fast: "Faster (~2 days)", overnight: "Overnight", pickup: "Pick up" }[wz.ship] || "?") + (wz.shipNote ? ` · "${wz.shipNote}"` : ""), ix("ship")),
+      row("Card", wz.card ? cardName(wz.card) : "?", ix("card")),
+      ...(taxOn ? [row("Tax-exempt here", site?.tax_status === "exempt" ? "Yes" : site?.tax_status === "pending" ? "Waiting on vendor" : site?.tax_status === "no_option" ? "Not online" : site?.tax_status === "not_exempt" ? "No" : "Not checked", WZ.tax.skip() ? null : ix("tax"))] : []),
+      el("div", { style: "height:12px" }),
+      (() => { const b = opt("🧾", "Yes, get the PO", "Everything above right? This hands out the PO number", () => wzGetPo()); b.classList.add("go"); return b; })());
+    // The list can be taller than the chat: keep the green button on screen.
+    const go = body.querySelector(".go");
+    requestAnimationFrame(() => { chatStick = false; go?.scrollIntoView({ block: "end" }); });
+  } else if (key === "buy") {
+    const pick = (fn) => () => { buyChosen = current?.po_id; fn(); };
+    body.replaceChildren(
+      opt("✦", "Yes, check out for me", "I fill in checkout; you tap Place order at the end", pick(() => wzBuy(true)), true),
+      opt("🛒", "I'll check out myself", `Put ${wz.poNumber} in the PO box. I'll catch the confirmation.`, pick(() => { wzBuy(false); chatBubble("claude", el("div", { textContent: `OK. Put ${wz.poNumber} in the PO box when you check out. I'll catch the confirmation page by myself.` })); })),
+      opt("↻", "I changed the cart", "I'll read it again and update the PO", pick(() => { closeWiz(); coInChat(); rereadCart(); })),
+      opt("📦", "I already ordered it", "Tell me what you ordered", pick(() => { closeWiz(); tellOpen = true; renderIssued(); $("tellBox").scrollIntoView({ behavior: "smooth" }); })),
+      opt("✕", "Don't need it", `Void ${wz.poNumber} and clear the screen`, pick(() => { closeWiz(); voidCurrent(); })));
+  }
+}
+// "Something else" answers go on the PO's notes (one line each, replaced if answered again).
+function setNoteLine(label, text) {
+  // The notes box is one line: parts are joined with " · ".
+  const keep = $("notes").value.split(" · ").map((x) => x.trim()).filter((x) => x && !x.startsWith(label + ": "));
+  $("notes").value = [...keep, `${label}: ${text}`].join(" · ");
+  show("notes"); show("noteToggle", false);
+}
+function setForNote(text) { wz.forNote = text; setNoteLine("For", text); }
+// ---- "20 questions" for the books (Tyler 12/7): Claude asks one short question at a time, each answer picks the
+// next question, until it knows the bucket (job / shop supplies / computers & tech / tools / machine / office) and details.
+// The account shown always comes from the settings for that bucket. "Pick from the list" is always there.
+// Phone orders have no cart: the buyer's own words are the one line Claude books from.
+const codeLines = (good) => (wz?.quick && !(good || clean(lines)).length ? [{ description: wz.what || "", qty: 1, unit_cost: 0 }] : (good || clean(lines))).map((l) => ({ description: l.description, qty: l.qty, unit_cost: l.unit_cost }));
+function codeAsk(good, typed) {
+  return coding({ lines: codeLines(good), vendor: site?.vendor || site?.domain || "", answers: wz.codeAnswers || [], typed: typed || "" });
+}
+const PURPOSE_CAT = { job: "job", stock: "supplies", tech: "tech", tools: "tools", office: "office" };
+function codeAnswer(text) {
+  if (!wz.codeQ) return;
+  wz.codeAnswers.push({ q: wz.codeQ.question, a: text });
+  wz.picked = text; wz.codeQ = null;
+  wzRender();   // closes this bubble (shows the answer) and opens the next one
+}
+function renderCoding(body) {
+  const manual = el("button", { type: "button", className: "link", textContent: "Pick from the list instead",
+    onclick: () => { wz.manualFor = true; wz.echoed = true; wzRender(); } });
+  if (wz.codeQ) {
+    const q = wz.codeQ;
+    $("wizHelp").textContent = q.why || ""; show("wizHelp", !!q.why);
+    const inp = el("input", { placeholder: q.text_hint || "Or type your answer", hidden: !q.allow_text });
+    inp.onkeydown = (e) => { if (e.key === "Enter" && inp.value.trim()) codeAnswer(inp.value.trim()); };
+    wz.onFree = (t) => codeAnswer(t);
+    body.replaceChildren(
+      ...q.options.map((o, i) => { const b = opt("", o.label, o.sub, () => codeAnswer(o.label)); if (i === 0) b.classList.add("best"); return b; }),
+      ...(q.allow_text ? [inp] : []),
+      manual);
+    return;
+  }
+  // Waiting on Claude's next question.
+  $("wizHelp").textContent = "✦ Claude is thinking…"; show("wizHelp");
+  body.replaceChildren(manual);
+  wz.onFree = (t) => { wz.codeTyped = t; };   // typed while waiting: a hint for the next question
+  const live = chatLive();
+  const first = wz.codeAnswers.length === 0 && wz.codeFirst;
+  const sent = wz.codeTyped || "";
+  const p = first ? wz.codeFirst.then((r) => r || codeAsk(null, wz.codeTyped)) : codeAsk(null, wz.codeTyped);
+  wz.codeFirst = null;
+  p.then((r) => {
+    if (chatLive() !== live || wz.manualFor) return;   // the buyer moved on
+    // Tyler 12/14 (PO-100082): he typed "the printer is for the office" while Claude was thinking and it was
+    // ignored. Anything typed after the question went out is added as an answer and Claude is asked again.
+    if (wz.codeTyped && wz.codeTyped !== sent) {
+      (wz.codeAnswers ||= []).push({ q: "Buyer added", a: wz.codeTyped }); wz.codeTyped = ""; renderCoding($("wizBody")); return;
+    }
+    if (r.state === "ask") { wz.codeQ = r; $("wizQ").textContent = r.question; renderCoding($("wizBody")); return; }
+    codeDone(r);
+  }).catch((e) => {
+    if (chatLive() !== live) return;
+    $("wizHelp").textContent = `Claude couldn't ask right now (${e.message}). Pick from the list.`;
+    wz.manualFor = true; setTimeout(() => { if (chatLive() === live) { wz.echoed = true; wzRender(); } }, 1200);
+  });
+}
+function codeDone(r) {
+  const res = r.result || {};
+  const k = res.purpose === "repair" ? (res.machine_kind === "install" ? "install" : "repair") : PURPOSE_CAT[res.purpose] || "supplies";
+  wz.forNote = res.note || "";
+  // Mixed cart (Tyler 12/11): job pulls + a shop reorder of screws. The PO stays one order; the books split it by line.
+  const sl = (res.split_lines || []).filter((n) => n >= 1 && n <= (wz.stockLines || []).length);
+  wz.splitNote = sl.length && res.split_purpose ? `line${sl.length > 1 ? "s" : ""} ${sl.join(", ")} → ${res.split_purpose}${res.split_stock_use ? ` (${res.split_stock_use})` : ""}` : "";
+  if (wz.splitNote) setNoteLine("Split", wz.splitNote);
+  // Who asked, from the buyer's own words (Tyler 12/11: "<a coworker> asked for them" but it recommended "Me").
+  const rb = String(res.requested_by || "").trim().toLowerCase();
+  if (rb && (!requester || requester.mine)) {
+    const hit = requesters.find((r) => r.name.toLowerCase() === rb || r.name.toLowerCase().split(" ")[0] === rb.split(" ")[0]);
+    if (hit) { requester = hit; renderReq(); }
+  }
+  if (res.repair_for) $("repairFor").value = res.machine_kind === "install" ? `Install: ${res.repair_for}` : res.repair_for;
+  pickCat(k);
+  if (res.purpose === "stock" && res.stock_use) wz.stockUse = res.stock_use;
+  wz.coded = true; wz.codeResult = r;
+  const acct0 = r.account || payInfo?.accounts?.[res.purpose] || "";
+  // Claude already named the job from the open-jobs list (Tyler 12/7): pick it, no job list needed.
+  const jn = String(res.job_number || "").toUpperCase().trim();
+  const jobHit = res.purpose === "job" && jn ? jobsCache.find((j) => j.job_number === jn) : null;
+  if (jobHit) {
+    const wos = jobHit.work_orders || [];
+    const wo = wos.find((w) => w.wo_number === res.wo_number) || (wos.length === 1 ? wos[0] : null);
+    pick = { job: jobHit, wo, later: false }; renderFor();
+  }
+  // Tyler 12/8: Claude works it out, the buyer confirms it with one tap (no silent skip).
+  const acct = acct0;
+  const head = jobHit ? `Job ${jobHit.job_number} · ${jobHit.name}${pick.wo ? " · WO " + shortWo(pick.wo.wo_number) : ""}` : CATS[k]?.title || res.purpose;
+  $("wizQ").textContent = "Here's how I'd book it. Right?";
+  $("wizHelp").textContent = ""; show("wizHelp", false);
+  const jobPick = () => openPicker((j, w) => { pick = { job: j, wo: w, later: false }; renderFor(); wzNext(); });
+  const go = () => { if (res.purpose === "job" && !jobHit) jobPick(); else wzNext(); };
+  // Tyler 12/14 (PO-100082): the correction he typed after "No, ask me again" was lost. Now it asks for the
+  // correction in a box and keeps the earlier answers, so Claude books it again with everything the buyer said.
+  const again = () => { wz.coded = false; wz.echoed = true; wz.codeQ = { question: "What should I change?", why: "Say it in your own words, like which item is for what.", options: [], allow_text: true, text_hint: "e.g. the printer is for the office, the rest is for the shop" }; wzRender(); };
+  $("wizBody").replaceChildren(
+    el("div", { className: "wiz-line" }, el("span", {},
+      el("b", { textContent: `📒 ${head}${acct ? ` → ${acct}` : ""}` }), el("br"),
+      el("small", { textContent: [res.summary, wz.forNote ? `PO note: "${wz.forNote}"` : "", wz.splitNote ? `Split: ${wz.splitNote}` : ""].filter(Boolean).join(" · ") }))),
+    ...(res.asset_check ? [el("p", { className: "sub", textContent: "⚠ One item is over the fixed-asset limit and lasts years. The CPA may book it as an asset; the back office will flag it." })] : []),
+    el("div", { style: "height:8px" }),
+    recOpt(opt("✓", res.purpose === "job" && !jobHit ? "Right. Pick the job" : "Yes, that's right", "", go)),
+    ...(jobHit ? [opt("🏗️", "A different job", "Pick from the job list", jobPick)] : []),
+    opt("↺", "No, ask me again", "Or type what it's really for", again),
+    el("button", { type: "button", className: "link", textContent: "Pick from the list instead", onclick: () => { wz.coded = false; wz.manualFor = true; wz.echoed = true; wzRender(); } }));
+  // Typing a correction here starts the booking over with it as the first answer.
+  wz.onFree = (t) => { (wz.codeAnswers ||= []).push({ q: "Buyer's correction", a: t }); wz.codeQ = null; wz.coded = false; wz.picked = t; wzRender(); };
+}
+
+// What it's for (Tyler 12/7): everyday choices. Each one books to an accounting bucket (purpose) and brings
+// only the questions that fit it. QuickBooks accounts per bucket live in app_settings purchasing.payment (Tyler 12/7):
+// tech 6520 Office Equipment - Small (software 6510), tools 6350 Small Tools; over $2,500 an item is flagged for the CPA.
+const CATS = {
+  job:      { ico: "🏗️", title: "A customer job", sub: "Pick the job and work order", purpose: "job" },
+  supplies: { ico: "🧰", title: "Shop supplies", sub: "Sandpaper, glue, blades, stock hardware", purpose: "stock" },
+  tech:     { ico: "💻", title: "Computers & tech", sub: "Computers, scanners, network, printers, software", purpose: "tech", detail: true, ph: "e.g. scanning stations in the shop" },
+  tools:    { ico: "🛠️", title: "Tools & shop gear", sub: "Hand / power tools, jigs, carts, ladders", purpose: "tools", detail: true, ph: "e.g. drill for the assembly bench" },
+  repair:   { ico: "🔧", title: "Machine repair", sub: "Fixing a machine", purpose: "repair", kind: "repair" },
+  install:  { ico: "⚙️", title: "Machine install", sub: "Setting up a new machine", purpose: "repair", kind: "install" },
+  office:   { ico: "🗂️", title: "Office", sub: "Paper, desk, break room", purpose: "office" },
+};
+function pickCat(k) {
+  const c = CATS[k];
+  const prev = wz.cat;
+  wz.cat = k; wz.forBucket = false;
+  const r = document.querySelector(`input[name=purpose][value=${c.purpose}]`); r.checked = true;
+  if (c.kind) wz.machineKind = c.kind;
+  if (c.use) wz.stockUse = c.use;
+  if (k === "repair" || k === "install") { if (wz.forNote && !$("repairFor").value) $("repairFor").value = wz.forNote; }
+  // The PO note says what it really was, so the books aren't just "Office" or "Shop supplies".
+  // The PO already says the bucket ("Computers & tech"); the note keeps the buyer's own words.
+  if (wz.forNote) setNoteLine("For", wz.forNote);
+  if (prev !== k) lines.forEach((l) => { l.kanban = k === "supplies"; });   // kanban cards are for shop supplies we restock
+  renderLines(); renderFor();
+}
+// Best guess for a typed "what's it for" (the buyer always taps the answer).
+function guessCat(t) {
+  t = t.toLowerCase();
+  if (/\b(p-?\d{2}-\d{3,}|job|customer|project)\b/.test(t)) return "job";
+  if (/\b(computers?|laptops?|pcs?|monitors?|screens?|scann(er|ers|ing)|barcodes?|label printer|printers?|network(ing)?|wi-?fi|switch(es)?|access points?|ethernet|cat ?[56]e?|tablets?|ipads?|software|licen[cs]es?|servers?|nas|cameras?|keyboards?|mouse|ups|tv|tech|it)\b/.test(t)) return "tech";
+  const machine = /\b(machines?|saws?|cnc|edgebander|bander|compressors?|press|wide belt|sander|dust collect\w*|motors?|belts?)\b/.test(t);
+  if (machine && /\b(install\w*|new|set ?up|setting up|hook ?up)\b/.test(t)) return "install";
+  if (machine || /\b(repair|fix|broken)\b/.test(t)) return "repair";
+  if (/\b(tools?|drills?|drivers?|impacts?|clamps?|jigs?|carts?|ladders?|vacuums?|shop ?vac|levels?|squares?|tape measures?|bits?|chargers?|batter(y|ies))\b/.test(t)) return "tools";
+  if (/\b(office|paper|ink|toner|desks?|chairs?|phones?|coffee|kitchen|party|break ?room)\b/.test(t)) return "office";
+  return "supplies";
+}
+
+// Runs a "Have Claude do it on this site" task inside the questions window.
+function wzTask(text, onDone) {
+  $("wizTaskSlot").append($("taskOut"));
+  wz.leftCart = true;
+  $("taskText").value = text;
+  runTask(true, text, onDone);
+}
+// "Get PO": hands out the number, then the last question is Ready to purchase.
+async function wzGetPo() {
+  if (!wz.ship) { wz.i = WZ_ORDER.indexOf("ship"); wzRender(); return; }
+  if (!wz.card) { wz.i = WZ_ORDER.indexOf("card"); wzRender(); return; }
+  const ship = wz.ship, use = wz.stockUse;
+  $("wizBody").querySelectorAll("button").forEach((b) => { b.disabled = true; });
+  $("wizHelp").textContent = "Getting the PO number…"; show("wizHelp");
+  const ok = await issuePo();
+  if (!ok || !current?.po_id) { $("wizHelp").textContent = "Couldn't get a PO number. Close this and look at the message."; $("wizBody").querySelectorAll("button").forEach((b) => { b.disabled = false; }); return; }
+  current = { ...current, ship_speed: ship };
+  await store.set("currentPO", current);
+  await rpc("reid_buy_set_po_answers", { p_po: current.po_id, p_ship_speed: ship, p_stock_use: use }).catch((e) => say(e.message, "bad"));
+  if (wz.card) {   // the card they said they'd use; the checkout page can still change it (Place order reads it)
+    const r = await rpc("reid_buy_set_payment", { p_po: current.po_id, p_paid: wz.card, p_source: "planned" }).catch(() => null);
+    if (r?.paid_with) { current = { ...current, paid_with: r.paid_with, paid_with_source: "planned" }; await store.set("currentPO", current); }
+  }
+  wz.poNumber = current.po_number || "Your PO";
+  if (wz.quick) {
+    // Phone order: give the number to the vendor, then say or type the exact items (the "What did you order?" box).
+    const what = wz.what;
+    closeWiz(); wz = null;
+    chatBubble("claude", el("div", { className: "wiz-q", textContent: `Your PO number is ${current.po_number}` }),
+      el("div", { textContent: "Give this number to the vendor. When the order's placed, say or type exactly what you ordered in the box above, then Save." }));
+    if (what && !$("said").value.trim()) $("said").value = what;
+    renderIssued();
+    return;
+  }
+  wz.trail = []; wz.i = WZ_ORDER.indexOf("buy"); wzRender();
+}
+async function wzBuy(checkout) {
+  const left = wz.leftCart, cartTab = wz.cartTab;
+  closeWiz();
+  if (!checkout) return;
+  // The tax check may have moved the tab to the account pages: go back to the cart first.
+  if (left && lastCart?.url && cartTab) { await chrome.tabs.update(cartTab, { url: lastCart.url, active: true }).catch(() => {}); await waitForTab(cartTab, 12000); }
+  runCheckout();
+}
+
+// ---------------- ✦ Have Claude do it on this site ----------------
+// The buyer types a task; Claude fills and clicks around the page. Anything that saves or sends waits for Approve.
+// Same page locks as checkout: no final buy button, no card / password boxes; codes and robot checks go to the buyer.
+const SAVE_WORDS = /\b(save|submit|update|apply|send|confirm|register|upload|create account|sign up|request|enroll|add (card|payment))\b/i;
+let tkRun = 0, tkHistory = [], tkPending = null, tkTab = null, tkTask = "", tkOnDone = null;
+function tkLog(text, you = false) { const li = el("li", { textContent: text }); if (you) li.className = "you"; $("taskLog").append(li); li.scrollIntoView({ block: "nearest" }); }
+function tkStop(msg, again = true) {
+  tkRun++;
+  if (msg) $("taskStatus").textContent = msg;
+  $("taskGo").disabled = false; show("taskStop", false); show("taskAgain", again); show("taskAsk", false);
+}
+async function tkAct(actions) {
+  let done = [];
+  try { [{ result: done }] = await chrome.scripting.executeScript({ target: { tabId: tkTab }, func: checkoutActInTab, args: [actions] }); } catch { done = []; }
+  return done || [];
+}
+// ---- Background first (Tyler 12/5) ----
+// Read the vendor's pages with the buyer's sign-in, without touching the screen. Claude answers from them, asks for
+// more pages by number, or names the page to open on screen. Links that could change something are never fetched.
+const NEVER_FETCH = /log.?out|sign.?out|logoff|delete|remove|cancel|unsubscribe|add.?to.?cart|addtocart|reorder|buy.?now|checkout|place.?order|empty.?cart|clear/i;
+async function scoutPage(url, host) {
+  try {
+    const res = await fetch(url, { credentials: "include", redirect: "follow" });
+    if (!res.ok || !/html/i.test(res.headers.get("content-type") || "")) return null;
+    const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+    doc.querySelectorAll("script,style,noscript,svg,template").forEach((e) => e.remove());
+    const base = res.url || url;
+    const links = [...doc.querySelectorAll("a[href]")].map((a) => {
+      try {
+        const u = new URL(a.getAttribute("href"), base);
+        if (!/^https?:$/.test(u.protocol) || !u.hostname.endsWith(host)) return null;
+        u.hash = "";
+        const text = (a.textContent || a.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+        if (NEVER_FETCH.test(`${text} ${u.pathname}${u.search}`)) return null;
+        return { text, url: u.href };
+      } catch { return null; }
+    }).filter(Boolean);
+    const main = doc.querySelector("main,[role=main],#main,#content") || doc.body;
+    return { url: base, title: doc.title || "", text: (main?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 9000), links };
+  } catch { return null; }
+}
+async function bgScout(task, startUrl, run) {
+  let start; try { start = new URL(startUrl); } catch { return null; }
+  const host = start.hostname.split(".").slice(-2).join(".");
+  const pages = [], linkList = [], seen = new Set();
+  const addPage = (pg) => {
+    if (!pg) return;
+    pages.push({ url: pg.url, title: pg.title, text: pg.text });
+    for (const l of pg.links) { if (seen.has(l.url) || linkList.length >= 150) continue; seen.add(l.url); linkList.push({ n: linkList.length + 1, text: l.text, url: l.url }); }
+  };
+  $("taskStatus").replaceChildren(el("span", { className: "spin" }), "Reading the site in the background…");
+  addPage(await scoutPage(startUrl, host));
+  if (start.pathname !== "/") addPage(await scoutPage(start.origin + "/", host));
+  if (!pages.length) return null;
+  for (let round = 1; round <= 3; round++) {
+    if (run !== tkRun) return { stopped: true };
+    let r;
+    try { r = await service({ action: "site_peek", task, round, pages: pages.slice(-6), links: linkList.map((l) => { let path = l.url; try { const u = new URL(l.url); path = u.pathname + u.search; } catch {} return { n: l.n, text: l.text, path }; }) }); }
+    catch { return null; }
+    if (run !== tkRun) return { stopped: true };
+    if (r.say) tkLog(r.say);
+    if (r.state === "done") return { done: r };
+    if (r.state === "go_to") { const l = linkList.find((x) => x.n === r.go); return l ? { goTo: l.url } : null; }
+    if (r.state !== "fetch" || !r.fetch?.length) return null;
+    const urls = r.fetch.map((n) => linkList.find((x) => x.n === n)?.url).filter(Boolean);
+    $("taskStatus").replaceChildren(el("span", { className: "spin" }), `Reading ${urls.length} more page${urls.length === 1 ? "" : "s"}…`);
+    for (const u of urls) addPage(await scoutPage(u, host));
+  }
+  return null;
+}
+
+async function runTask(fresh, taskText, onDone) {
+  const run = ++tkRun;
+  if (taskText) { tkTask = taskText; tkOnDone = onDone || null; } else if (fresh) { tkTask = $("taskText").value.trim(); tkOnDone = null; }
+  const task = tkTask;
+  if (!task) { say("Type what you want Claude to do on this site.", "warn"); return; }
+  const t = await activeTab();
+  if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the vendor's website first.", "warn"); return; }
+  if (fresh) { tkHistory = []; $("taskLog").replaceChildren(); }
+  tkTab = t.id; tkPending = null;
+  $("taskGo").disabled = true; show("taskStop"); show("taskAgain", false); show("taskAsk", false); show("taskOut");
+  // New task: try reading the site in the background first; the screen is only used if it has to be.
+  if (fresh || taskText) {
+    const sc = await bgScout(task, t.url, run);
+    if (sc?.stopped || run !== tkRun) return;
+    if (sc?.done) {
+      const r = sc.done;
+      if (r.answer) tkLog(r.answer);
+      tkStop("Done. (Read in the background, nothing clicked.)", false);
+      const cb = tkOnDone; tkOnDone = null; cb?.(r); return;
+    }
+    if (sc?.goTo) {
+      tkLog("Opening that page to work on it.");
+      await chrome.tabs.update(tkTab, { url: sc.goTo }).catch(() => {});
+      await waitForTab(tkTab, 12000);
+      if (run !== tkRun) return;
+    }
+  }
+  $("taskStatus").replaceChildren(el("span", { className: "spin" }), "Working on the page…");
+  for (let step = 1; step <= 20; step++) {
+    if (run !== tkRun) return;
+    let snap;
+    try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: tkTab }, func: checkoutSnapshotInTab }); }
+    catch { tkStop("Can't work on this page."); return; }
+    let r;
+    try { r = await service({ action: "site_task", task, page: snap, history: tkHistory }); }
+    catch (e) { tkStop(`Claude stopped: ${e.message}`); return; }
+    if (run !== tkRun) return;
+    if (r.say) tkLog(r.say, r.state === "your_turn" || r.state === "approve");
+    if (r.state === "done") { if (r.answer) tkLog(r.answer); tkStop("Done.", false); const cb = tkOnDone; tkOnDone = null; cb?.(r); return; }
+    if (r.state === "your_turn") { tkStop(NEED_SAY[r.need] || "Your turn: do that on the page, then press Keep going."); return; }
+    if (r.state === "approve" && r.actions?.length) {
+      tkPending = { actions: r.actions, url: snap.url, say: r.say };
+      $("taskAskText").textContent = r.say || "Claude is ready to save this.";
+      tkRun++; $("taskStatus").textContent = "Waiting for your OK.";
+      show("taskStop", false); show("taskAsk"); return;
+    }
+    if (r.state === "stuck" || !r.actions?.length) { tkStop(r.say ? "Stopped." : "Not sure what to do here."); return; }
+    // A click on a save / submit / send button always waits for Approve, whatever state Claude gave.
+    const byN = new Map((snap.items || []).map((i) => [i.n, i]));
+    const risky = r.actions.findIndex((a) => a.do === "click" && SAVE_WORDS.test(byN.get(a.n)?.label || ""));
+    if (risky >= 0) {
+      const before = r.actions.slice(0, risky);
+      if (before.length) await tkAct(before);
+      tkPending = { actions: [r.actions[risky]], url: snap.url, say: `Click “${byN.get(r.actions[risky].n)?.label}”` };
+      $("taskAskText").textContent = `${r.say ? r.say + " " : ""}Claude wants to click “${byN.get(r.actions[risky].n)?.label}”. OK?`;
+      tkRun++; $("taskStatus").textContent = "Waiting for your OK.";
+      show("taskStop", false); show("taskAsk"); return;
+    }
+    const done = await tkAct(r.actions);
+    tkHistory.push({ step, url: snap.url, did: r.actions.map((a, i) => ({ ...a, ok: done[i]?.ok, why: done[i]?.why })) });
+    await waitForTab(tkTab, r.actions.some((a) => a.do === "click") ? 9000 : 1500);
+  }
+  tkStop("That took a lot of steps. Press Keep going, or finish by hand.");
+}
+$("taskGo").onclick = () => runTask(true);
+$("taskAgain").onclick = () => runTask(false);
+$("taskStop").onclick = () => tkStop("Stopped.");
+$("taskText").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runTask(true); } };
+$("taskApprove").onclick = async () => {
+  if (!tkPending) return;
+  const p = tkPending; tkPending = null; show("taskAsk", false);
+  const done = await tkAct(p.actions);
+  tkHistory.push({ step: "approved", url: p.url, approved_by_buyer: p.say, did: p.actions.map((a, i) => ({ ...a, ok: done[i]?.ok, why: done[i]?.why })) });
+  if (!done[0]?.ok) { tkLog(`Couldn't click it${done[0]?.why ? ": " + done[0].why : ""}.`, true); tkStop("Stopped."); return; }
+  tkLog("Approved and saved.");
+  await waitForTab(tkTab, 9000);
+  runTask(false);
+};
+$("taskNo").onclick = () => { tkPending = null; tkLog("Not saved.", true); tkStop("Stopped. Nothing was saved."); };
+$("coAgain").onclick = runCheckout;
+$("coStop").onclick = () => coStop("Paused. Nothing is lost: press Keep going, type to Claude, or change the cart and tap ↻ Read cart.");
+// Talk to Claude during checkout. While it's working, the message goes into its next step; while paused, it starts it again.
+async function coSend() {
+  const text = $("coSay").value.trim();
+  if (!text || !current?.po_id) return;
+  $("coSay").value = ""; grow($("coSay"));
+  coInChat(); coLog(`You: ${text}`, true);
+  // Tyler 12/7: asking "do you have all the part numbers and photos?" made Claude start filling out the page.
+  // Questions get an answer here and nothing on the page changes; only instructions go to the checkout.
+  if (isQuestion(text)) { coAnswer(text); return; }
+  coSaid.push(text.slice(0, 400));
+  if (!coWorking()) runCheckout(true);
+}
+const isQuestion = (t) => /\?\s*$/.test(t) || /^(do|does|did|is|are|was|were|what|what's|whats|how|can|could|which|where|who|why|when|will|would|should|have|has)\b/i.test(t.trim());
+async function coAnswer(q) {
+  const li = el("li", { textContent: "Claude: thinking…" }); $("coLog").append(li); li.scrollIntoView({ block: "nearest" });
+  const all = Object.values(gathered).filter((d) => !d.error);
+  const have = all.length ? `\n(Item details saved so far: ${all.length} items; ${all.filter((d) => d.photo).length} with photos; ${all.filter((d) => d.mpn).length} with the maker's part #.)` : "";
+  try {
+    const seen = await freshOrders(q, (t) => { li.textContent = `Claude: ${t}`; });
+    const r = await service({ action: "ask", question: q + have + seen, research: RESEARCH_WORDS.test(q), prev: askPrev, vendor_id: site?.vendor_id || current?.vendor_id || null, vendor_name: site?.vendor || current?.vendor || "", lines: cartLinesForClaude() });
+    askPrev = [...askPrev, { q, a: r.answer || "" }].slice(-2);
+    li.textContent = `Claude: ${r.answer || "No answer."}`;
+  } catch (e) { li.textContent = `Claude: couldn't answer (${e.message}).`; }
+}
+$("coSend").onclick = coSend;
+$("coSay").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); coSend(); } };
+
+// Re-read the cart after the PO is out (added or removed something): the PO's items and total follow the cart.
+$("coReread").onclick = () => { coAuto = 0; rereadCart(); };
+async function rereadCart() {
+  if (!current?.po_id || current.status === "ordered") { say("This PO is already ordered.", "warn"); return; }
+  const wasWorking = coWorking();
+  coStop("Re-reading the cart…"); show("coBox");
+  const b = $("coReread"); b.disabled = true; b.textContent = "Reading the cart…";
+  try {
+    const t = await activeTab();
+    if (!t?.url || !/^https?:/.test(t.url)) throw new Error("Open the vendor's website first.");
+    let pageRead;
+    if (/(cart|basket|bag)(?![a-z])/i.test(new URL(t.url).pathname)) pageRead = await readTab(t.id);
+    else {
+      let link = site?.domain === current.domain ? site?.cart_url : null;
+      if (!link) { try { [{ result: link }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: findCartLinkInTab }); } catch (_) {} }
+      if (!link) throw new Error("Open the cart page, then tap ↻ Read cart.");
+      pageRead = await readInBackground(link);
+    }
+    b.textContent = "✦ Claude is reading the cart…";
+    const r = await readCartService(pageRead);
+    if (!r.cart?.is_cart || !r.cart.lines?.length) throw new Error(r.warning || "Couldn't find items in the cart. Open the cart page and try again.");
+    const fresh = clean(r.cart.lines.map((l) => toLine(l, current.purpose !== "job")));
+    const res = await rpc("reid_buy_set_lines", { p_po: current.po_id, p: {
+      lines: fresh, job_number: current.job || "", work_order: current.wo || "", ordered: false,
+      tax: r.cart.tax ?? null, shipping: r.cart.shipping ?? null, reason: "Cart re-read by buyer" } });
+    lines = fresh; renderPoLines(fresh);
+    current = { ...current, total: Number(res.subtotal || 0) + Number(r.cart.tax || 0) + Number(r.cart.shipping || 0) };
+    await store.set("currentPO", current);
+    const open = (await store.get("openPOs")) || {}; if (open[current.po_id]) { open[current.po_id] = current; await store.set("openPOs", open); }
+    renderIssued();
+    coLog(`✓ Cart re-read: ${fresh.length} item${fresh.length === 1 ? "" : "s"}, ${money(res.subtotal)}. ${current.po_number} now matches the cart.`);
+    coStop(wasWorking ? "PO updated. Picking checkout back up…" : `PO updated: it matches the cart. Check out when you're ready (PO box: ${current.po_number}).`);
+    if (!wasWorking) show("coAgain", false);
+    if (wasWorking) runCheckout(true);
+  } catch (e) { coLog(e.message, true); coStop("Cart not re-read. Nothing changed on the PO."); }
+  finally { b.disabled = false; b.textContent = "↻ Read cart"; }
+}
+
+// Close the panel; the background puts a small PO tag on the vendor's page.
+$("hidePanel").onclick = () => window.close();
+
+// ---------------- tell it what you ordered (voice or typing) ----------------
+// The "what did you order" mic on the PO screen: tap to talk too; every voice note goes through Claude.
+function micLive(on) {
+  $("mic").classList.toggle("live", on);
+  $("micLabel").textContent = on ? "Listening… tap to stop" : "Tap to talk";
+}
+
+// Sound-alike matching (Tyler 12/14): voice typing doesn't know names like Richelieu or Plunkett and writes
+// "rich a loo" or "plunk it". Compare by the consonant sounds and by spelling, so the right name still wins.
+const SAY_FILLER = /^(?:(?:it'?s|it is|that'?s|from|to|the|we|i|i'?m|are|am|called|calling|ordering|order|buying|at|um|uh|uh huh|ok|okay)\s+)+/i;
+const NAME_JUNK = /\b(inc|llc|l\.l\.c|co|company|corp|corporation|ltd|the|and|of|distributing|distributors?|supply|supplies|holdings|group|business|online|usa|industries|enterprises)\b\.?/gi;
+const sayLetters = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+function saySkel(s) {
+  return sayLetters(s).replace(/ph/g, "f").replace(/ck/g, "k").replace(/x/g, "ks").replace(/qu/g, "kw").replace(/[cq]/g, "k")
+    .replace(/z/g, "s").replace(/th/g, "t").replace(/dg/g, "j").replace(/[aeiouyhw]/g, "").replace(/(.)\1+/g, "$1");
+}
+function sayLev(a, b) {
+  const m = a.length, n = b.length; if (!m || !n) return Math.max(m, n);
+  let p = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; }
+  return p[n];
+}
+const saySim = (a, b) => (a && b ? 1 - sayLev(a, b) / Math.max(a.length, b.length) : 0);
+// 0..1: how well what was heard matches a name (its full name, short name, first word or two).
+function sayScore(heard, name) {
+  const h = String(heard || "").replace(SAY_FILLER, "").trim();
+  const hl = sayLetters(h), hs = saySkel(h);
+  if (hl.length < 2) return 0;
+  const words = String(name).replace(NAME_JUNK, " ").split(/\s+/).filter(Boolean);
+  const cands = [...new Set([name, words.join(" "), words[0], words.slice(0, 2).join(" ")].filter(Boolean))];
+  let best = 0;
+  for (const c of cands) {
+    const cl = sayLetters(c), cs = saySkel(c);
+    if (!cl) continue;
+    let s = (cs.length >= 2 && hs.length >= 2 ? 0.55 * saySim(hs, cs) : 0) + 0.45 * saySim(hl, cl);
+    if (cl === hl) s = 1;
+    else if (hl.length >= 3 && cl.startsWith(hl)) s = Math.max(s, 0.9);
+    else if (hl.length >= 4 && cl.includes(hl)) s = Math.max(s, 0.8);
+    best = Math.max(best, s);
+  }
+  return best;
+}
+// Names ranked by sound for what was heard: [{item, score}], best first. weight(item) nudges ties (0..0.1).
+function sayRank(heard, items, nameOf, weight = () => 0) {
+  return items.map((it) => ({ item: it, score: sayScore(heard, nameOf(it)) + weight(it) }))
+    .filter((x) => x.score >= 0.5).sort((a, b) => b.score - a.score);
+}
+// One clear winner: good score and well ahead of the next.
+const sayWinner = (ranked) => ranked[0] && ranked[0].score >= 0.78 && (!ranked[1] || ranked[0].score - ranked[1].score >= 0.08) ? ranked[0].item : null;
+
+// ---- What Reid buys (Tyler 12/14): the kanban cards, Innergy's materials and past PO lines. Voice typing gets
+// these names wrong ("to bloom hinges"); the catalog fixes the spelling and offers the items to tap. ----
+let catalog = null, catalogLoading = null, vocab = null, vocabBySkel = null;
+const SAY_STOP = new Set(("a an the and or of to too for in on at by with from this that these those it its is are was be "
+  + "i me my we our you your he she they them some any all more most need needs want get got buy order ordered ordering "
+  + "please also just like about each per one two three four five six seven eight nine ten dozen hundred thousand "
+  + "half quarter inch inches foot feet ft yard yards pack packs box boxes case cases roll rolls pair pairs set sets "
+  + "piece pieces sheet sheets bag bags can cans gallon gallons quart quarts big small large medium long short new old "
+  + "white black clear gray grey brown silver gold red blue green yellow same other another few lot lots thing things "
+  + "stuff shop office job uh um okay ok yes no not do does did have has had will would could should there here what "
+  + "which when where who how then than so if but because up down out over under into onto off again way ready today tomorrow").split(/\s+/));
+const RANK_KEEP = new Set("white black clear gray grey brown silver gold red blue green yellow long short".split(" "));
+const tokLetters = (t) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+function catTokens(name) {
+  return String(name).split(/[\s,/()[\]"'*:;+&]+/).map((t) => t.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "")).filter((t) => /[a-z]/i.test(t) && t.length >= 2);
+}
+async function loadCatalog() {
+  if (catalog) return catalog;
+  if (catalogLoading) return catalogLoading;
+  catalogLoading = (async () => {
+    let rows;
+    const cached = await store.get("buyCatalog").catch(() => null);
+    if (cached?.rows && Date.now() - cached.at < 12 * 3600e3) rows = cached.rows;
+    else { rows = await rpc("reid_buy_phone_items", {}); store.set("buyCatalog", { at: Date.now(), rows }).catch(() => {}); }
+    // One entry per name; what Reid really buys (kanban, past POs) wins over the Innergy library.
+    const rank = { kanban: 0, po: 1, innergy: 2 }, byName = new Map();
+    for (const r of rows || []) {
+      const k = String(r.n || "").toLowerCase().trim(); if (!k) continue;
+      const had = byName.get(k);
+      if (!had || rank[r.s] < rank[had.s] || (!had.v && r.v)) byName.set(k, { ...had, ...r, s: had && rank[had.s] < rank[r.s] ? had.s : r.s });
+    }
+    vocab = new Map(); vocabBySkel = new Map();
+    catalog = [...byName.values()].map((r) => {
+      const toks = catTokens(r.n);
+      for (const t of toks) {
+        const l = tokLetters(t); if (l.length < 2) continue;
+        const v = vocab.get(l) || { w: t, n: 0, forms: {} };
+        v.n++; v.forms[t] = (v.forms[t] || 0) + 1;
+        if (v.forms[t] > (v.forms[v.w] || 0)) v.w = t;
+        vocab.set(l, v);
+      }
+      return { ...r, t: toks.map((x) => ({ l: tokLetters(x), k: saySkel(x) })) };
+    });
+    for (const [l, v] of vocab) { const k = saySkel(l); if (k.length >= 2) { const a = vocabBySkel.get(k) || []; a.push(l); vocabBySkel.set(k, a); } }
+    return catalog;
+  })().catch((e) => { catalogLoading = null; throw e; });
+  return catalogLoading;
+}
+// Fix the spelling of Reid's product names in what was heard: "to bloom hinges" -> "2 Blum hinges",
+// "rev a shelf" -> "Rev-A-Shelf", "meta box" -> "Metabox". Only words Reid's catalog doesn't know get changed,
+// and only to a catalog word that sounds the same.
+function spellFix(text) {
+  if (!vocab || !text) return { text, fixes: [] };
+  const fixes = [];
+  let words = String(text).split(/\s+/).filter(Boolean);
+  // A spoken number at the start: "to"/"too" -> 2, "for" stays (too often a real word).
+  if (words.length > 1 && /^(to|too)$/i.test(words[0])) { fixes.push(`${words[0]} → 2`); words[0] = "2"; }
+  const out = [];
+  for (let i = 0; i < words.length; i++) {
+    // Two or three spoken words that are one name: "tip on" -> Tip-On.
+    let joined = false;
+    for (const n of [3, 2]) {
+      if (i + n > words.length) continue;
+      const parts = words.slice(i, i + n), l = parts.map(tokLetters).join("");
+      if (parts.some((p) => /\d/.test(p))) continue;
+      let v = l.length >= 5 && (vocab.get(l) || vocab.get(l.replace(/^you/, "u"))), fuzzy = false;   // "you line" = Uline
+      // Said in pieces and a little off: "blue motion" = Blumotion, "move ento" = Movento, "rich a loo" = Richelieu.
+      // Only for names Reid uses a lot, and only when they sound nearly the same; the usual spelling wins.
+      if ((!v || v.n < 4) && l.length >= 6) {
+        const near = (vocabBySkel.get(saySkel(l)) || []).map((c) => ({ c, v: vocab.get(c), s: saySim(l, c) }))
+          .filter((x) => x.v.n >= 4 && x.c[0] === l[0] && (x.s >= 0.72 || (x.v.n >= 15 && x.s >= 0.5))).sort((a, b) => b.v.n - a.v.n || b.s - a.s)[0];
+        if (near) { v = near.v; fuzzy = Math.max(near.s, 0.8); }
+      }
+      // "a pallet" is just "pallet": a join that only drops a little word is no join.
+      if (v && parts.some((p) => tokLetters(p) === tokLetters(v.w))) v = null;
+      const allWords = parts.every((p) => vocab.has(tokLetters(p)) && tokLetters(p).length >= 4);
+      if (v && v.n >= 2 && (!allWords || (fuzzy && fuzzy >= 0.8))) {
+        fixes.push(`${parts.join(" ")} → ${v.w}`); out.push(v.w + (parts[n - 1].match(/[.,;:!?]+$/)?.[0] || "")); i += n - 1; joined = true; break;
+      }
+    }
+    if (joined) continue;
+    const w = words[i], tail = w.match(/[.,;:!?]+$/)?.[0] || "", l = tokLetters(w);
+    if (l.length < 3 || /\d/.test(l) || vocab.has(l) || SAY_STOP.has(l)) { out.push(w); continue; }
+    const k = saySkel(l);
+    const cands = (vocabBySkel.get(k) || []).map((c) => ({ c, v: vocab.get(c), s: saySim(l, c) }))
+      // A plain word is only changed to a name Reid uses a lot, or to one that is nearly the same spelling;
+      // never to a much shorter word ("picked" is not "PCD").
+      .filter((x) => {
+        const ratio = Math.min(l.length, x.c.length) / Math.max(l.length, x.c.length);
+        return (x.v.n >= 2 && x.s >= 0.75 && ratio >= 0.6)
+          || (x.v.n >= 10 && ratio >= 0.75 && x.c[0] === l[0] && x.s >= (k.length >= 3 ? 0.5 : 0.6));
+      })
+      .sort((a, b) => b.v.n - a.v.n || b.s - a.s);
+    if (cands[0]) { fixes.push(`${w.replace(/[.,;:!?]+$/, "")} → ${cands[0].v.w}`); out.push(cands[0].v.w + tail); }
+    else out.push(w);
+  }
+  return { text: out.join(" "), fixes };
+}
+// Catalog items that match what was said or typed, best first. vendor: the vendor picked, nudged up.
+function itemRank(text, vendor) {
+  if (!catalog) return [];
+  const words = String(text).split(/\s+/).map(tokLetters);
+  const sig = words.filter((l) => l.length >= 3 && !/^\d+$/.test(l) && (!SAY_STOP.has(l) || RANK_KEEP.has(l)));
+  const nums = words.filter((l) => /^\d{3,}$/.test(l));   // model / part numbers: "9208", "110"
+  if (!sig.length && !nums.length) return [];
+  const sk = sig.map(saySkel);
+  const vOk = vendorMatcher(vendor);
+  const out = [];
+  for (const it of catalog) {
+    let sum = 0;
+    for (let j = 0; j < sig.length; j++) {
+      let best = 0;
+      for (const t of it.t) {
+        if (t.l === sig[j]) { best = 1; break; }
+        if (sk[j].length >= 3 && t.k === sk[j]) best = Math.max(best, 0.85);
+        else if (sig[j].length >= 4 && t.l.startsWith(sig[j])) best = Math.max(best, 0.8);
+      }
+      sum += best;
+    }
+    let s = sig.length ? sum / sig.length : 0;
+    for (const d of nums) if (it.t.some((t) => t.l.includes(d)) || String(it.p || "").replace(/\W/g, "").includes(d)) s += sig.length ? 0.35 : 0.8;
+    if (s < 0.5) continue;
+    if (it.s !== "innergy") s += 0.15;
+    if (vOk(it.v)) s += 0.5;   // the vendor picked: their items first (Tyler 12/14: Plunkett MDF came after Jutras)
+    out.push({ it, s });
+  }
+  return out.sort((a, b) => b.s - a.s || a.it.n.length - b.it.n.length).slice(0, 12).map((x) => x.it);
+}
+// Does a catalog item's vendor text mean the picked vendor? ("Wurth Louis and Company" = "Wurth Louis And Company")
+function vendorMatcher(vendor) {
+  if (!vendor) return () => false;
+  const memo = new Map();
+  return (v) => { if (!v) return false; if (!memo.has(v)) memo.set(v, sayScore(v, vendor) >= 0.8 || sayScore(vendor, v) >= 0.8); return memo.get(v); };
+}
+// What Reid has gotten from this vendor before (kanban cards and past POs first), A-Z.
+function vendorItems(vendor) {
+  if (!catalog || !vendor) return [];
+  const ok = vendorMatcher(vendor);
+  return catalog.filter((it) => ok(it.v)).sort((a, b) => (a.s === "innergy") - (b.s === "innergy") || a.n.localeCompare(b.n));
+}
+
+// Tap to talk (Tyler 12/14: a push button, not hold): tap once and it listens; it stops by itself when you
+// stop talking (quietMs) or after maxMs. Tap again to stop early. Words go into `field`; onDone(text) runs
+// when it stops and heard something. fresh: each tap replaces what was said before.
+function attachMic(btn, field, onDone, { fresh = false, quietMs = 1800, maxMs = 8000, onLive } = {}) {
+  let r = null, on = false, tQuiet = null, tMax = null;
+  const live = (v) => { on = v; btn.classList.toggle("live", v); onLive?.(v); };
+  const stop = () => { clearTimeout(tQuiet); clearTimeout(tMax); if (!on) return; live(false); if (r) { try { r.stop(); } catch {} } };
+  const start = () => {
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) { say("Voice typing isn't available here. Press Windows + H instead.", "warn"); return; }
+    if (r) { try { r.abort(); } catch {} }
+    r = new SR(); r.lang = "en-US"; r.continuous = true; r.interimResults = true;
+    const begin = fresh ? "" : field.value.trim();
+    if (fresh) { field.value = ""; field.dispatchEvent(new Event("input")); }
+    let heard = "";
+    r.onresult = (e) => {
+      let now = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        if (e.results[i].isFinal) heard += e.results[i][0].transcript + " "; else now += e.results[i][0].transcript;
+      }
+      field.value = [begin, heard.trim(), now.trim()].filter(Boolean).join(" ");
+      field.dispatchEvent(new Event("input"));
+      clearTimeout(tQuiet); tQuiet = setTimeout(stop, quietMs);   // quiet for a moment after talking: done
+    };
+    r.onerror = (e) => {
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        openMic().catch(() => {});
+        say("One time only: allow the microphone in the tab that just opened, then tap 🎤 again. (Or press Windows + H.)", "warn");
+      } else if (e.error !== "no-speech" && e.error !== "aborted") say(`Microphone: ${e.error}. Try Windows + H.`, "warn");
+    };
+    r.onend = () => { r = null; clearTimeout(tQuiet); clearTimeout(tMax); if (on) live(false); if (heard.trim()) onDone?.(field.value.trim()); };
+    r.start();
+    live(true);
+    tQuiet = setTimeout(stop, Math.max(quietMs, 5000));   // nothing said at all: give up after a few seconds
+    tMax = setTimeout(stop, maxMs);
+  };
+  btn.addEventListener("click", (e) => { e.preventDefault(); on ? stop() : start(); });
+  return btn;
+}
+// The big mic used inside a question card.
+function cardMic(field, onDone, opts = {}) {
+  field.dataset.nomic = "1";
+  const lbl = el("b", { textContent: "Tap to talk" });
+  const sub = el("small", { textContent: "It listens a few seconds, then stops." });
+  return el("div", { className: "talk" },
+    attachMic(el("button", { type: "button", className: "mic", title: "Tap and talk. It stops by itself." }, el("span", { className: "mic-ico", textContent: "🎤" })), field, onDone,
+      { ...opts, onLive: (v) => { lbl.textContent = v ? "Listening…" : "Tap to talk"; sub.textContent = v ? "Tap again to stop" : "It listens a few seconds, then stops."; } }),
+    el("div", { className: "talk-txt" }, lbl, sub));
+}
+// Spoken answer to a question card (Tyler 12/14): never moves on by itself. The best match is marked
+// "I heard this" and the buyer taps it to go on. A card can handle voice itself (wz.onVoice).
+function voiceAnswer(text) {
+  const live = chatLive();
+  if (!live || !wz || !text) return;
+  if (wz.onVoice) { $("chatText").value = ""; grow($("chatText")); wz.onVoice(text); return; }
+  live.querySelectorAll(".big-opt.heard").forEach((b) => b.classList.remove("heard"));
+  const opts = [...live.querySelectorAll(".big-opt:not(:disabled)")];
+  const top = sayRank(text, opts, (b) => b.querySelector("b")?.textContent || "")[0];
+  if (top && top.score >= 0.6) {
+    top.item.classList.add("heard"); top.item.scrollIntoView({ block: "nearest" });
+    $("chatText").value = ""; grow($("chatText"));
+    $("wizHelp").textContent = `I heard "${text}". Tap it if that's right.`; show("wizHelp");
+    return;
+  }
+  const box = live.querySelector("input:not([hidden]), textarea:not([hidden])");
+  if (box) { box.value = text; box.focus(); $("chatText").value = ""; grow($("chatText")); $("wizHelp").textContent = `I heard "${text}". Fix it if needed, then go on.`; show("wizHelp"); return; }
+  $("wizHelp").textContent = `I heard "${text}". Tap an answer, or tap ↑ to send what I heard.`; show("wizHelp");
+}
+// Tyler 12/14: a tap-to-talk mic on every box you fill in with words. Each one gets a small 🎤 beside it;
+// what's heard goes in the box to check. One-line boxes in the question cards also get ✓ (same as pressing Enter), since some
+// questions only take the answer on Enter. Number, date, email, card-digit and item-table boxes are left alone.
+function wantsMic(f) {
+  if (f.dataset.nomic || f.closest(".inp-mic, .lines, #sayLines, .talk, .chat-input")) return false;
+  if (f.tagName === "TEXTAREA") return true;
+  const t = (f.getAttribute("type") || "text").toLowerCase();
+  return (t === "text" || t === "search") && f.inputMode !== "numeric" && f.inputMode !== "decimal" && !(f.maxLength > 0 && f.maxLength <= 6);
+}
+function addMics(root) {
+  if (!(root instanceof Element)) return;
+  const fields = root.matches?.("input, textarea") ? [root] : [...root.querySelectorAll("input, textarea")];
+  for (const f of fields) {
+    if (!wantsMic(f) || !f.parentNode) continue;
+    const wrap = el("div", { className: "inp-mic" });
+    f.replaceWith(wrap);
+    const mic = el("button", { type: "button", className: "mini-mic", title: "Tap and talk. It stops by itself.", textContent: "🎤" });
+    const ok = f.tagName === "INPUT" && f.closest("#chatLog") ? el("button", { type: "button", className: "mini-ok", title: "Use this (same as Enter)", textContent: "✓", hidden: !f.value.trim(),
+      onclick: () => { f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); } }) : null;
+    if (ok) f.addEventListener("input", () => { ok.hidden = !f.value.trim(); });
+    wrap.append(f, attachMic(mic, f, () => { f.focus(); if (ok) ok.hidden = !f.value.trim(); }, { quietMs: f.tagName === "TEXTAREA" ? 2500 : 1800, maxMs: f.tagName === "TEXTAREA" ? 30000 : 10000 }), ...(ok ? [ok] : []));
+  }
+}
+addMics(document.body);
+new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) addMics(n); }).observe(document.body, { childList: true, subtree: true });
+// The chat box mic: outside the questions, what was heard stays in the box to check before sending.
+attachMic($("chatMic"), $("chatText"), (t) => { grow($("chatText")); if (chatLive()) voiceAnswer(t); }, { fresh: true });
+attachMic($("mic"), $("said"), () => understand(), { quietMs: 3000, maxMs: 60000, onLive: micLive });
+
+let rawSaid = null;
+async function understand() {
+  const text = $("said").value.trim();
+  if (!text) { say("Say or type what you ordered first.", "warn"); return false; }
+  $("understand").disabled = true; $("understand").textContent = "Claude is checking…";
+  try {
+    const r = await service({ action: "parse_text", text, vendor: current?.vendor || "" });
+    const stock = current?.purpose !== "job";
+    if (!r.parsed) {
+      sayLines = [{ description: text.slice(0, 300), vendor_part_number: "", qty: 1, unit_cost: 0, unit: "each", kanban: false }];
+      say(r.warning || "Saved as one item.", "warn");
+    } else {
+      const p = r.parsed;
+      if (p.cleaned_text && p.cleaned_text.trim() !== text) { rawSaid = text; $("said").value = p.cleaned_text.trim(); }
+      $("fixes").replaceChildren();
+      if (p.fixes?.length) {
+        const u = el("button", { className: "link", textContent: "Undo" });
+        u.onclick = () => { if (rawSaid) $("said").value = rawSaid; rawSaid = null; show("fixes", false); };
+        $("fixes").append(el("div", { textContent: "Claude fixed: " + p.fixes.join(" · ") }), u);
+      }
+      show("fixes", !!p.fixes?.length);
+      sayLines = p.lines.map((l) => toLine(l, stock));
+      if (p.vendor_order_number) $("manualOrder").value = p.vendor_order_number;
+      if (p.expected_date) $("manualDate").value = p.expected_date;
+      if (current?.mode === "quick" || p.ordered) $("alreadyOrdered").checked = true;
+      if (p.job_number && current && !current.job) {
+        const hit = jobsCache.find((j) => j.job_number === p.job_number.toUpperCase()) || jobsCache.find((j) => j.job_number.endsWith("-" + p.job_number.replace(/\D/g, "")));
+        if (hit) { current = { ...current, job: hit.job_number, job_name: hit.name || "", customer: hit.customer_name || "" }; await store.set("currentPO", current); renderIssued(); }
+      }
+      $("questions").textContent = p.questions.length ? "Check: " + p.questions.join(" · ") : "";
+      show("questions", p.questions.length > 0);
+      say(`Got ${sayLines.length} item${sayLines.length === 1 ? "" : "s"}. Check them, then Save.`);
+    }
+    renderSayLines();
+    return true;
+  } catch (e) { say(e.message, "bad"); return false; }
+  finally { $("understand").disabled = false; $("understand").textContent = "Turn into items"; }
+}
+$("understand").onclick = understand;
+
+// Tyler 12/14: Save "did nothing": the reason went to the top of the panel, out of sight. Say it by the button.
+function saveWarn(text) {
+  say(text, "warn");
+  $("saveWarn").textContent = text; show("saveWarn", !!text);
+  if (text) $("saveWarn").scrollIntoView({ block: "center", behavior: "smooth" });
+}
+$("saveSaid").onclick = async () => {
+  saveWarn("");
+  if (!$("said").value.trim() && !clean(sayLines).length) {
+    // Tyler 12/14: on the phone it's about getting the number and getting it done, but it needs at least a short
+    // description. Item numbers and prices can come later: the order filler adds them from the vendor's email / scans.
+    saveWarn(current.mode === "quick" ? "Give it at least a short description, like \"MDF for Lockwood\". Item numbers and prices can come later: I fill them in from the vendor's email or the scans."
+      : "Tell me what you ordered first: tap 🎤 and say it, or type it in the box above.");
+    $("said").focus(); return;
+  }
+  if (!clean(sayLines).length && !(await understand())) { if ($("fixes").hidden && !clean(sayLines).length) saveWarn("I couldn't turn that into items. Check the box above, then Save again."); return; }
+  const good = clean(sayLines);
+  if (!good.length) { saveWarn("Add at least one item."); return; }
+  if (current.purpose === "job" && !current.job && !current.skipJob) {
+    // Tyler 12/14: ask, but let them skip it; it gets filled in later and doesn't hold anything up.
+    saveWarn("Which job is this for? Pick it, then Save.");
+    const w = $("saveWarn");
+    w.append(" ", el("button", { className: "link", type: "button", textContent: "Skip, fill in later",
+      onclick: () => { current.skipJob = true; saveWarn(""); $("saveSaid").click(); } }));
+    $("issuedJobBtn").click(); return;
+  }
+  $("saveSaid").disabled = true;
+  try {
+    const ordered = $("alreadyOrdered").checked;
+    const r = await rpc("reid_buy_set_lines", { p_po: current.po_id, p: {
+      lines: good, job_number: current.job || "", work_order: current.wo || "",
+      vendor_order_number: $("manualOrder").value.trim(), expected_at: $("manualDate").value, ordered,
+      reason: current.mode === "quick" ? "Phone / quick order filled in" : "Lines filled in by buyer",
+    } });
+    if (r.status === "ordered") await markOrdered($("manualOrder").value.trim());
+    else say(`${current.po_number} saved (${money(r.subtotal)}). Not marked ordered yet.`);
+  } catch (e) { say(e.message, "bad"); saveWarn(`Didn't save: ${e.message}`); }
+  finally { $("saveSaid").disabled = false; }
+};
+
+// "Check now" (Tyler 12/14): look in the emails and new scans for this PO right away.
+async function checkFillNow(btn) {
+  if (!current?.po_number) return;
+  const was = btn.textContent; btn.disabled = true; btn.textContent = "Checking emails & scans… (up to a minute)";
+  try {
+    const r = await poFill({ action: "check", po: current.po_number });
+    const got = (r.results || []).filter((x) => x.filled?.length || x.flag);
+    const msg = got.length ? got.map((x) => `${x.filled?.length ? `Filled ${x.filled.join(", ")}` : ""}${x.flag ? ` ${x.flag}` : ""} (from ${x.from === "scan" ? `scan ${x.file}` : `email "${x.subject}"`})`).join(" · ")
+      : `Nothing new about ${current.po_number} yet.`;
+    say(`${msg}${r.still_missing?.length ? ` Still missing: ${r.still_missing.join(", ")}.` : " Nothing missing now."}`, got.length ? "ok" : "warn");
+  } catch (e) { say(`Couldn't check: ${e.message}`, "bad"); }
+  finally { btn.disabled = false; btn.textContent = was; }
+}
+$("checkFill").onclick = () => checkFillNow($("checkFill"));
+// Expected date: starts on today (pickups are usually today); change it if it's another day.
+$("dateToday").onclick = () => { $("manualDate").value = todayStr(); };
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+let boughtAt = 0;
+async function markOrdered(orderNo, r = {}) {
+  const already = current.status === "ordered";
+  const f = r.found || {};
+  if (!already) boughtAt = Date.now();
+  if (Number(f.total) > 0) current = { ...current, total: Number(f.total) };
+  const vendorNow = r.vendor_changed?.to || current.vendor;
+  current = { ...current, status: "ordered", vendor_order_number: orderNo || current.vendor_order_number, vendor: vendorNow, finishing: false };
+  if (!already) {   // Tyler 12/7: "Hey, you bought this. It's purchased." One clear message, not a quiet status line.
+    coRun++; show("coStop", false); show("coReady", false); show("coPlace", false);
+    $("coStatus").textContent = "Purchased ✓";
+    const row = (k, v) => v ? el("div", { className: "row" }, el("span", { textContent: k }), el("b", { textContent: v })) : null;
+    chatBubble("claude", el("div", { className: "bought" },
+      el("div", { className: "bought-h", textContent: `✓ Purchased: ${current.po_number}` }),
+      row("Vendor", vendorNow),
+      row("Order #", orderNo),
+      row("Total", Number(f.total) > 0 ? money(f.total) : ""),
+      row("Arriving", f.expected_date ? new Date(f.expected_date + "T12:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) : ""),
+      r.vendor_changed ? el("div", { className: "bought-note", textContent: `Bought at ${r.vendor_changed.to}, not ${r.vendor_changed.from}: the PO now says ${r.vendor_changed.to}.` }) : null,
+      el("div", { className: "bought-note", textContent: "Saved on the PO. It goes to Innergy and accounting from here." })));
+  }
+  if (current.paid_with_source !== "buyer") {   // the card may already be on the PO (read at Place order): don't ask again
+    const pr = await select(`purchase_orders?id=eq.${current.po_id}&select=paid_with,paid_with_source`).catch(() => null);
+    if (pr?.[0]?.paid_with) current = { ...current, paid_with: pr[0].paid_with, paid_with_source: pr[0].paid_with_source };
+  }
+  await store.set("currentPO", current);
+  const open = (await store.get("openPOs")) || {};
+  delete open[current.po_id]; await store.set("openPOs", open);
+  tellOpen = false;
+  renderIssued();
+  if (!poDone(current)) say(current.paid_with ? `${current.po_number} is ordered. Claude read card ··${current.paid_with}: tap it to confirm.`
+    : `${current.po_number} is ordered. Tap the card you paid with.`);
+}
+$("captureNow").onclick = async () => {
+  const t = await activeTab();
+  if (t?.id) await captureOrder(t.id, { fromCheckout: true });
+};
+// ---------------- one clean finish (Tyler 12/8) ----------------
+// Every way an order ends (bought, voided, bought somewhere else, fixed by hand) goes through clearForNew: the chat,
+// the cart, the questions and the checkout notes all go, the panel is back on the start screen ready for the next
+// purchase, and one short line says what happened, so nobody wonders whether it went through.
+const boughtNote = (c) => `✓ ${c.po_number} is purchased${c.vendor ? ` at ${c.vendor}` : ""}`
+  + `${c.vendor_order_number ? ` · order ${c.vendor_order_number}` : ""}${Number(c.total) > 0 ? ` · ${money(c.total)}` : ""}. All saved, nothing more to do.`;
+async function clearForNew(note = "", kind = "") {
+  const id = current?.po_id;
+  store.del("resume").catch(() => {});
+  if (coWorking()) coStop("");
+  clearTimeout(clearTimer); clearTimer = null; clearFor = null;
+  if (wz) { closeWiz(); wz = null; }
+  coHome(); $("chatLog").replaceChildren(); setMode("cart");
+  const open = (await store.get("openPOs")) || {}; if (id && open[id]) { delete open[id]; await store.set("openPOs", open); }
+  const spare = await store.get("sparePO"); if (id && spare?.po_id === id) await store.del("sparePO");
+  if (note) chatBubble("claude", el("div", { className: kind === "bought" ? "bought done-line" : "done-line", textContent: note }));
+  await resetForm();
+  if (note) chatHello();
+  say("");
+}
+// Ask the database what really happened to the PO on screen. Returns false if it cleared the panel.
+let settling = false, lastSettle = 0;
+async function settleCurrent() {
+  if (!current?.po_id || settling || coWorking() || capturing) return true;
+  settling = true; lastSettle = Date.now();
+  try {
+    const id = current.po_id;
+    const [rows, pay] = await Promise.all([
+      select(`reid_buy_recent?id=eq.${id}&limit=1`).catch(() => null),
+      select(`purchase_orders?id=eq.${id}&select=paid_with,paid_with_source`).catch(() => null)]);
+    const row = rows?.[0];
+    if (!row || current?.po_id !== id) return true;
+    const before = current.status;
+    current = { ...current, status: row.status, vendor: row.vendor || current.vendor,
+      vendor_order_number: row.vendor_order_number || current.vendor_order_number || "",
+      total: Number(row.total) > 0 ? Number(row.total) : current.total,
+      paid_with: pay?.[0]?.paid_with ?? current.paid_with, paid_with_source: pay?.[0]?.paid_with_source ?? current.paid_with_source };
+    await store.set("currentPO", current);
+    if (current.status === "cancelled") { await clearForNew(`${current.po_number} was voided. Nothing was ordered on it.`); return false; }
+    const fresh = Date.now() - boughtAt < 15000;   // the green "Purchased" box just went up: let autoClear show it first
+    if (poDone(current) && !fresh && keepOpen !== id) { await clearForNew(boughtNote(current), "bought"); return false; }
+    if (current.status !== before && screenNow === "issued") renderIssued();
+    return true;
+  } finally { settling = false; }
+}
+// Coming back to the panel (another tab, another window) checks again, so it never shows an order as still open.
+const settleSoon = () => { if (current && Date.now() - lastSettle > 5000) settleCurrent(); };
+window.addEventListener("focus", settleSoon);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) settleSoon(); });
+// Void: answering "Don't need it" in the chat IS the go-ahead, so no second box. A PO that was really ordered
+// (maybe at another site) is never voided: it says so and clears.
+async function voidCurrent() {
+  if (!current?.po_id) return;
+  const n = current.po_number;
+  if (!(await settleCurrent()) || !current) return;   // it was already bought or voided: settle cleared it
+  if (!["draft", "waiting_approval", "approved"].includes(current.status)) { await clearForNew(boughtNote(current), "bought"); return; }
+  try {
+    await rpc("reid_buy_void", { p_po: current.po_id, p_reason: "Didn't need it" });
+    await clearForNew(`${n} is voided. Nothing was ordered on it.`);
+  } catch (e) {
+    if (/already/i.test(e.message) && !(await settleCurrent())) return;
+    say(e.message, "bad");
+  }
+}
+let voidArm = 0;
+$("voidPo").onclick = () => {   // the button on the PO screen: tap twice so a stray tap can't void
+  if (Date.now() - voidArm > 4000) { voidArm = Date.now(); $("voidPo").textContent = "Tap again to void"; setTimeout(() => { $("voidPo").textContent = "Void (didn't order)"; }, 4000); return; }
+  voidArm = 0; $("voidPo").textContent = "Void (didn't order)"; voidCurrent();
+};
+// Start over (Tyler 12/7): clears the cart reader, the questions, the chat and the PO screen. A PO number that was
+// handed out but never ordered is kept: the next Get PO reuses it (the old record stays as a void).
+async function startOver() {
+  if (coWorking()) coStop("Stopped.");
+  if (current?.po_id && !(await settleCurrent())) return;
+  if (current?.status === "ordered") { await clearForNew(boughtNote(current), "bought"); return; }
+  const keep = current?.po_id && ["approved", "waiting_approval"].includes(current.status) ? { po_id: current.po_id, po_number: current.po_number } : null;
+  if (keep) await store.set("sparePO", keep);
+  await clearForNew();
+  const spare = keep || await store.get("sparePO");
+  say(spare ? `Cleared. ${spare.po_number} wasn't used, so your next Get PO gets that number.` : "Cleared. Open a cart and tap Read cart.");
+}
+$("startOver").onclick = startOver;
+$("newPo").onclick = () => { say(""); startOver(); };
+async function resetForm() {
+  current = null; tellOpen = false; buyChosen = null; await store.del("currentPO");
+  $("coLog").replaceChildren(); $("coStatus").textContent = ""; show("coBox", false);
+  gatherKey = null; gathered = {}; show("gathering", false); show("askBox", false);
+  lines = []; sayLines = []; lastCart = null; renderLines(); renderSayLines();
+  $("tax").value = 0; $("shipping").value = 0; $("said").value = ""; $("manualOrder").value = ""; $("manualDate").value = todayStr();
+  pick = { job: null, wo: null, later: false };
+  requester = null; $("reqOther").value = ""; $("repairFor").value = ""; renderReq(); coStop("");
+  document.querySelectorAll("input[name=purpose]").forEach((r) => { r.checked = false; });
+  renderFor();
+  $("notes").value = ""; show("notes", false); show("noteToggle");
+  $("readCart").textContent = "Read cart";
+  ["cartNotes", "cartDone", "questions", "fixes", "claudeTips", "askAnswer"].forEach((id) => show(id, false));
+  askPrev = []; askRemember = null; cartHist = undefined; $("askClaude").placeholder = "✦ Ask Claude about this order…";
+  checkSeq++; $("askClaude").value = "";
+  if (site?.manual) { site = null; refreshSite(); }
+  screen("home");
+}
+
+// ---------------- my POs (anything missing info floats up with a Finish button) ----------------
+async function loadRecent() {
+  if (!me) return;
+  const rows = await select(`reid_buy_recent?buyer_id=eq.${me.person_id}&order=issued_at.desc&limit=15`).catch(() => []);
+  const label = { approved: "not ordered yet", waiting_approval: "needs approval", ordered: "ordered", received: "received", partially_received: "part received", cancelled: "void" };
+  const attn = (r) => r.needs_info && r.status !== "cancelled";
+  rows.sort((a, b) => attn(b) - attn(a));
+  $("recent").replaceChildren(...rows.map((r) => {
+    let pillTxt = r.line_count == 0 && r.status !== "cancelled" ? "what was ordered?" : (label[r.status] || r.status);
+    let pillCls = r.line_count == 0 && r.status !== "cancelled" ? "info" : r.status;
+    if (r.innergy_state === "conflict") { pillTxt = "Innergy # clash"; pillCls = "clash"; }
+    const li = el("li", { className: attn(r) ? "attn" : "" },
+      el("div", { className: "r-main" },
+        el("div", { className: "r-top" }, el("span", { className: "r-po", textContent: r.po_number }), el("span", { className: "r-amt", textContent: r.line_count == 0 && !Number(r.total) ? "—" : money(r.total) })),
+        el("div", { className: "r-sub" }, el("span", { className: "r-ven", textContent: [r.vendor, r.job_number].filter(Boolean).join(" · ") }), el("span", { className: `pill ${pillCls}`, textContent: pillTxt }))));
+    if (attn(r) && r.id !== current?.po_id) {
+      const b = el("button", { className: "chip strong", textContent: "Finish" });
+      b.onclick = async () => {
+        current = { po_id: r.id, po_number: r.po_number, status: r.status, total: r.total, mode: r.quick ? "quick" : "cart", finishing: true,
+          domain: r.site_domain, vendor: r.vendor, job: r.job_number || "", wo: "", purpose: r.purpose, issued_at: r.issued_at };
+        await store.set("currentPO", current); renderIssued();
+      };
+      li.append(b);
+    }
+    return li;
+  }));
+  show("recentEmpty", !rows.length);
+  const open = (await store.get("openPOs")) || {};
+  for (const r of rows) if (open[r.id] && r.status !== "approved") delete open[r.id];
+  await store.set("openPOs", open);
+  if (current) {
+    const mine = rows.find((r) => r.id === current.po_id);
+    if (mine && mine.status !== current.status) settleCurrent();
+  }
+}
+
+// ---------------- messages from the background ----------------
+chrome.runtime.onMessage.addListener((m) => {
+  if (m.type === "auth-changed") init();
+  if (m.type === "auth-error") say(m.message, "bad");
+  if (m.type === "po-ordered" && current?.po_id === m.po_id) markOrdered(m.found?.vendor_order_numbers?.join(" / ") || "", { found: m.found, vendor_changed: m.vendor_changed });
+  else if (m.type === "po-ordered") loadRecent();
+  if ((m.type === "gather-progress" || m.type === "gather-done") && m.key && m.key === gatherKey) {
+    gathered = m.items || {};
+    showGather({ done: m.type === "gather-done" ? m.total : m.done, total: m.total, finished: m.type === "gather-done" });
+    if (!lines.some((l) => l._edit)) renderLines();
+    if (screenNow === "issued") renderAsk();
+  }
+  if (m.type === "paid-read" && current?.po_id === m.po_id && current.paid_with_source !== "buyer") {
+    current = { ...current, paid_with: m.paid_with, paid_with_source: "checkout" };
+    store.set("currentPO", current); renderIssued();
+  }
+  if (m.type === "capture-error") say(`Couldn't catch the confirmation: ${m.message}. Say or type what you ordered instead.`, "warn");
+});
+
+renderLines();
+init();
+// ---------------- Updates and pick-up-where-you-left-off (Tyler 12/15) ----------------
+// The screens come from reidshop.com/buy (GitHub). When a fix is pushed, every open Reid Buy reloads with it, even in
+// the middle of an order: it saves where you are first (store, cart lines, answers, PO, the question on screen) and
+// puts you right back. Never while Claude is in the middle of a step on the store page; it waits for that step.
+// Card numbers, passwords and codes are never saved (they never come into these screens at all).
+const RESUME_MAX = 2 * 3600e3;
+function snapWz() {
+  if (!wz) return null;
+  return JSON.parse(JSON.stringify(wz, (k, v) => (typeof v === "function" || v instanceof Promise || k === "codeFirst") ? undefined : v));
+}
+async function saveResume(why = "") {
+  if (!me) return;
+  const snap = {
+    at: Date.now(), why, screen: screenNow, mode, site, lines, sayLines, lastCart, pick, requester, gatherKey,
+    purpose: purpose(), notes: $("notes").value, repairFor: $("repairFor").value, tax: $("tax").value, shipping: $("shipping").value,
+    wz: snapWz(), wzLive: !!chatLive() && !!wz, po_id: current?.po_id || null,
+    checkout: coWorking() || !!coPlaceFor || (!!current && WZ_ORDER[wz?.i] === "buy" && !!chatLive()),
+  };
+  await store.set("resume", snap).catch(() => {});
+}
+async function resumeIfSaved() {
+  const r = await store.get("resume").catch(() => null);
+  if (!r) return false;
+  await store.del("resume").catch(() => {});
+  if (Date.now() - r.at > RESUME_MAX) return false;
+  if ((r.po_id || null) !== (current?.po_id || null)) return false;   // a different order now
+  if (current?.status === "ordered") return false;
+  const back = () => chatBubble("claude", el("div", { textContent: "✓ Reid Buy was just updated with a fix. Picking up where you left off." }));
+  if (current) {   // a PO is out: its screen comes back by itself; carry on with checkout if it was running
+    if (r.checkout && current.mode === "cart") {
+      lines = r.lines?.length ? r.lines : lines; lastCart = r.lastCart || lastCart;
+      setTimeout(() => { back(); buyChosen = current.po_id; runCheckout(); }, 600);
+    } else if (r.wzLive) setTimeout(back, 600);
+    return true;
+  }
+  if (!r.wz && r.screen !== "build") return false;
+  mode = r.mode || "cart"; site = r.site; lines = r.lines || []; sayLines = r.sayLines || []; lastCart = r.lastCart;
+  pick = r.pick || { job: null, wo: null, later: false }; requester = r.requester || null; gatherKey = r.gatherKey || gatherKey;
+  setMode(mode); screen("build");
+  document.querySelectorAll("input[name=purpose]").forEach((x) => { x.checked = x.value === r.purpose; });
+  $("notes").value = r.notes || ""; $("repairFor").value = r.repairFor || ""; $("tax").value = r.tax || ""; $("shipping").value = r.shipping || "";
+  renderLines(); renderReq(); renderFor(); showVendor();
+  if (r.wz && r.wzLive) {
+    wz = r.wz; wz.codeFirst = null;
+    if (!wz.quick) activeTab().then((t) => { if (wz && !wz.cartTab) wz.cartTab = t?.id; });
+    coHome(); $("chatLog").replaceChildren();
+    show("wiz"); document.body.classList.add("chatting");
+    back();
+    wzRender();
+  } else back();
+  return true;
+}
+let updating = false;
+async function updateIfNewer(why = "") {
+  if (updating) return;
+  let v = "";
+  try { v = (await (await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" })).json()).v || ""; } catch { return; }
+  if (!v || !WEB_VERSION || v === WEB_VERSION) return;
+  if (coWorking() || tkPending) { setTimeout(() => updateIfNewer(why), 5000); return; }   // Claude is mid-step on the store page
+  // Never loop: if the last try for this version came back with the old copy (GitHub can take a minute), wait.
+  const tried = await store.get("updateTry").catch(() => null);
+  if (tried?.v === v && Date.now() - tried.at < 3 * 60000) return;
+  updating = true;
+  await store.set("updateTry", { v, at: Date.now() }).catch(() => {});
+  await saveResume(why || `update to ${v}`);
+  const u = new URL(location.href); u.searchParams.set("t", Date.now()); location.replace(u.href);   // a fresh copy, not the cached one
+}
+// Checked when a fix lands (fixCheckDone), when the panel comes back into view, and once a minute (a tiny file, free).
+updateIfNewer();
+setInterval(updateIfNewer, 60000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) updateIfNewer(); });
+
+// ---------------- Claude can use the panel (Tyler 12/11) ----------------
+// Claude drives the store tab with Claude in Chrome, but Chrome won't let it see or click a side panel.
+// relay.js (in the store tab) passes Claude's requests here. Only while the buyer has it switched on (2 hours),
+// with a bar at the top saying so. It uses the same buttons a person does: no back doors.
+const DRIVE_MS = 2 * 60 * 60 * 1000;
+async function driveUntil() { return (await chrome.storage.local.get("claudeDriveUntil")).claudeDriveUntil || 0; }
+// Tyler 12/11: the switch was buried in the menu. When Claude asks while it's off, the bar offers it right at the top.
+let driveAsked = 0;
+async function showDriving() {
+  const on = (await driveUntil()) > Date.now(), asked = !on && Date.now() - driveAsked < 10 * 60000;
+  show("drivingBar", on || asked);
+  $("driveText").textContent = on ? "✦ Claude can see and click this panel" : "✦ Claude is asking to see and click this panel";
+  show("driveOff", on); show("driveOn", asked);
+}
+async function driveStart() {
+  await chrome.storage.local.set({ claudeDriveUntil: Date.now() + DRIVE_MS });
+  show("menu", false); driveAsked = 0; showDriving();
+  say("Claude can now see and click this panel for 2 hours. Tap Stop at the top to end it.");
+}
+$("claudeDrive").onclick = driveStart;
+$("driveOn").onclick = driveStart;
+$("driveOff").onclick = async () => { await chrome.storage.local.set({ claudeDriveUntil: 0 }); driveTab = null; showDriving(); };
+showDriving(); setInterval(showDriving, 30000);
+
+const visible = (e) => !!(e.offsetWidth || e.offsetHeight || e.getClientRects().length) && !e.closest("[hidden]");
+function driveLook() {
+  let n = 0; const controls = [];
+  document.querySelectorAll("[data-cn]").forEach((e) => e.removeAttribute("data-cn"));
+  for (const e of document.querySelectorAll("button, a[href], input, textarea, select, [role=button], label.opt, .choice")) {
+    if (!visible(e) || e.disabled) continue;
+    if (e.closest("#drivingBar")) continue;
+    e.setAttribute("data-cn", String(++n));
+    const kind = e.tagName === "INPUT" ? (e.type || "text") : e.tagName.toLowerCase();
+    const label = (e.innerText || e.value || e.placeholder || e.getAttribute("aria-label") || e.title || "").trim().replace(/\s+/g, " ").slice(0, 120);
+    const it = { n, kind, label };
+    if (["checkbox", "radio"].includes(e.type)) it.checked = e.checked;
+    if (["text", "search", "number", "email", "textarea"].includes(kind) && e.value) it.value = e.value.slice(0, 200);
+    controls.push(it);
+  }
+  const text = (document.body.innerText || "").replace(/\n{3,}/g, "\n\n").slice(0, 8000);
+  return { version: chrome.runtime.getManifest().version, text, controls };
+}
+async function driveDo(cmd) {
+  if ((await driveUntil()) < Date.now()) { driveAsked = Date.now(); showDriving(); return { error: "Claude isn't switched on in Reid Buy. The panel now shows a 'Let Claude in' button at the top: ask the buyer to tap it." }; }
+  if (cmd.op === "look") return driveLook();
+  const e = document.querySelector(`[data-cn="${Number(cmd.n)}"]`);
+  if (!e || !visible(e)) return { error: `No control ${cmd.n} on screen now. Look again.`, ...driveLook() };
+  e.scrollIntoView({ block: "center" });
+  e.classList.add("claude-hit"); setTimeout(() => e.classList.remove("claude-hit"), 1200);
+  if (cmd.op === "click") e.click();
+  else if (cmd.op === "type") {
+    e.focus(); e.value = String(cmd.text ?? "");
+    e.dispatchEvent(new Event("input", { bubbles: true })); e.dispatchEvent(new Event("change", { bubbles: true }));
+    if (cmd.enter) e.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  } else return { error: `Unknown op ${cmd.op}. Use look, click or type.` };
+  await sleep(Number(cmd.wait) || 800);
+  return driveLook();
+}
+chrome.runtime.onMessage.addListener((m, sender, reply) => {
+  if (m.type !== "claude-drive") return;
+  (async () => {
+    // Follow Claude's tab and bring it to the front, so the buyer watches the same page the panel works on.
+    if (sender.tab?.id && sender.tab.id !== driveTab && (await driveUntil()) > Date.now()) {
+      driveTab = sender.tab.id;
+      await chrome.tabs.update(driveTab, { active: true }).catch(() => {});
+      refreshSite?.();
+    }
+    return driveDo(m.cmd || {});
+  })().then(reply, (err) => reply({ error: String(err?.message || err) }));
+  return true;
+});
+
+// ---------------- 🔧 Fix it (Tyler 12/15) ----------------
+// "A little button that opens up: did I say I need to add this feature or fix this feature, and then it does it."
+// The request goes to Supabase (fix_requests) with what's on screen; Tyler gets a push; Claude on Tyler's PC picks it
+// right away (GitHub issue -> cloud fixer), fixes these screens in reid-shop/buy and bumps the version, and every open
+// Reid Buy reloads itself with the fix and picks up where it was (updateIfNewer above).
+// Reid Buy also watches itself: an error, a question left sitting a long time, or a dead end asks "Want it fixed?".
+const fixErrs = [];                 // last few problems seen, sent along with a request
+let fixKind = "fix", fixAskWhy = "", fixAskedAt = 0;
+const fixDeclined = new Set();      // "No" means don't ask about that again today
+function fixContext() {
+  const key = wz && wz.i >= 0 ? WZ_ORDER[wz.i] : null;
+  const txt = (id) => ($(id)?.innerText || "").replace(/\s+/g, " ").trim();
+  return {
+    version: chrome.runtime.getManifest().version, at: new Date().toISOString(),
+    screen: screenNow, mode, question_key: key, question: key ? txt("wizQ") : null,
+    question_screen: key ? txt("wizBody").slice(0, 1500) : null,
+    asked_before: wz?.trail?.map((i) => WZ_ORDER[i]) || [],
+    phone_order: !!wz?.quick, vendor: site?.vendor || site?.domain || null, ordering: wz?.what || null,
+    cart_lines: (lines || []).length, po: current?.po_number || null,
+    message: $("msg").hidden ? null : txt("msgText"), problems: fixErrs.slice(-8),
+  };
+}
+function fixSawProblem(text, kind) {
+  try {
+    if (!text) return;
+    fixErrs.push({ kind, text: String(text).slice(0, 300), at: new Date().toISOString() });
+    if (fixErrs.length > 20) fixErrs.shift();
+    if (kind === "bad" || kind === "error") fixOffer(`something went wrong: "${String(text).slice(0, 140)}"`);
+  } catch (_) {}
+}
+// Errors anywhere in the panel count too.
+window.addEventListener("error", (e) => fixSawProblem(e.message, "error"));
+window.addEventListener("unhandledrejection", (e) => fixSawProblem(e.reason?.message || String(e.reason), "error"));
+const _say = say;
+say = function (text, kind = "ok") { _say(text, kind); if (text && (kind === "bad" || kind === "warn")) fixSawProblem(text, kind); };
+
+// "I see there's an issue. Want it fixed? Yes or No." At most one ask every 3 minutes, never the same one twice.
+function fixOffer(why) {
+  if (!me?.person_id || fixDeclined.has(why) || !$("fixBox").hidden) return;
+  if (!$("fixAsk").hidden || Date.now() - fixAskedAt < 3 * 60000) return;
+  fixAskWhy = why; fixAskedAt = Date.now();
+  $("fixAskText").textContent = `🔧 Looks like ${why}. Want Claude to fix it?`;
+  show("fixAsk");
+}
+$("fixAskNo").onclick = () => { fixDeclined.add(fixAskWhy); show("fixAsk", false); };
+$("fixAskYes").onclick = async () => {
+  show("fixAsk", false);
+  await fixSend("auto", `Reid Buy noticed: ${fixAskWhy}`);
+};
+async function fixSend(kind, said) {
+  try {
+    const r = await rpc("fix_request_add", { p: { kind, said, context: fixContext() } });
+    _say(r?.again ? "Already sent. Claude's on it." : "Sent. Claude will fix it and you'll see \"Fixed\" here. Keep going with your order.", "ok");
+    return true;
+  } catch (e) { _say(`Couldn't send it: ${e.message}`, "bad"); return false; }
+}
+
+// Stuck: the same question on screen 4 minutes with no answer.
+let fixStepKey = null, fixStepSince = 0;
+setInterval(() => {
+  const key = wz && wz.i >= 0 && chatLive() ? WZ_ORDER[wz.i] : null;
+  if (key !== fixStepKey) { fixStepKey = key; fixStepSince = Date.now(); return; }
+  if (key && key !== "review" && key !== "buy" && Date.now() - fixStepSince > 4 * 60000) {
+    const q = ($("wizQ")?.textContent || key).trim();
+    fixOffer(`you've been on "${q}" a while. Is it letting you go on`);
+  }
+}, 30000);
+
+// The wrench: fix something or add something.
+function fixKindSet(k) { fixKind = k; $("fixKindFix").classList.toggle("on", k === "fix"); $("fixKindAdd").classList.toggle("on", k === "add"); }
+$("fixKindFix").onclick = () => fixKindSet("fix");
+$("fixKindAdd").onclick = () => fixKindSet("add");
+$("fixBtn").onclick = () => {
+  if (!$("fixBox").hidden) { show("fixBox", false); return; }
+  fixKindSet("fix"); $("fixText").value = "";
+  if (!$("fixMicSlot").children.length) $("fixMicSlot").append(cardMic($("fixText"), () => {}, { quietMs: 2500, maxMs: 60000 }));
+  show("fixAsk", false); show("fixBox"); window.scrollTo(0, 0); $("fixText").focus();
+};
+$("fixCancel").onclick = () => show("fixBox", false);
+$("fixSend").onclick = async () => {
+  const t = $("fixText").value.trim();
+  if (!t) { $("fixText").focus(); return; }
+  $("fixSend").disabled = true;
+  if (await fixSend(fixKind, t)) show("fixBox", false);
+  $("fixSend").disabled = false;
+};
+
+// "Fixed: ..." for anything done since this person last looked (checked when the panel opens and every 5 minutes).
+let fixNoteQ = [];
+async function fixCheckDone() {
+  if (!me?.person_id) return;
+  const rows = await rpc("fix_requests_mine").catch(() => []);
+  fixNoteQ = (rows || []).filter((r) => !r.seen_at && ["fixed", "wont_fix", "needs_tyler"].includes(r.status) && r.answer);
+  fixNoteNext();
+  if (fixNoteQ.some((r) => r.status === "fixed")) updateIfNewer("fix");   // a fix landed: load it now
+}
+function fixNoteNext() {
+  const r = fixNoteQ[0];
+  if (!r) { show("fixNote", false); return; }
+  const head = r.status === "fixed" ? "✅ Fixed" : r.status === "needs_tyler" ? "⏳ Waiting on Tyler" : "ℹ️ Not changed";
+  $("fixNoteText").textContent = `${head}: "${String(r.said).slice(0, 90)}". ${r.answer}`;
+  show("fixNote");
+}
+$("fixNoteOk").onclick = () => { const r = fixNoteQ.shift(); if (r) rpc("fix_request_seen", { p_id: r.id }).catch(() => {}); fixNoteNext(); };
+setInterval(fixCheckDone, 5 * 60000);

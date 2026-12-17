@@ -57,7 +57,7 @@ function grow(t) { t.style.height = "auto"; t.style.height = Math.min(t.scrollHe
 for (const id of ["chatText", "coSay"]) $(id).addEventListener("input", () => grow($(id)));
 $("chatText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatForm").requestSubmit(); } });
 // The page leaves room for the chat at the bottom, however tall it is right now.
-new ResizeObserver(() => document.body.style.setProperty("--dockh", `${$("wiz").offsetHeight}px`)).observe($("wiz"));
+new ResizeObserver(() => requestAnimationFrame(() => document.body.style.setProperty("--dockh", `${$("wiz").offsetHeight}px`))).observe($("wiz"));   // Tyler/Claude 12/17: next frame, avoids the harmless ResizeObserver loop error
 function chatHello() {
   chatBubble("claude", el("div", { textContent: "Open the vendor's cart and tap ✦ Read cart. I'll read every checked item, then ask what I need, one question at a time." }),
     el("div", { className: "sub", textContent: "You can ask me anything about an order here too." }));
@@ -1451,7 +1451,9 @@ function wizFit() {
   live.style.minHeight = Math.max(260, $("chatLog").clientHeight - 16) + "px";
   chatStick = true; chatToBottom();
 }
-new ResizeObserver(() => wizFit()).observe($("chatLog"));
+// Tyler/Claude 12/17: run on the next frame so the browser doesn't log "ResizeObserver loop completed with undelivered notifications".
+const roLater = (fn) => { let q = 0; return () => { if (!q) q = requestAnimationFrame(() => { q = 0; fn(); }); }; };
+new ResizeObserver(roLater(() => wizFit())).observe($("chatLog"));
 // Leaving question mode: the side talk goes back into the chat as normal bubbles.
 function wizUnpin(live) {
   if (!live?.classList.contains("qmode")) return;
@@ -1474,7 +1476,7 @@ $("chatLog").addEventListener("scroll", () => {
     : log.scrollHeight - log.scrollTop - log.clientHeight < 60;
 });
 new MutationObserver(() => { if (chatStick) chatToBottom(); }).observe($("chatLog"), { childList: true, subtree: true, characterData: true });
-new ResizeObserver(() => { if (chatStick) chatToBottom(); }).observe($("chatLog"));
+new ResizeObserver(roLater(() => { if (chatStick) chatToBottom(); })).observe($("chatLog"));
 const chatLive = () => document.getElementById("wizLive");
 // Keep the open question at the bottom after Claude answers something else.
 // The open question always sits last, right above the typing box, until it's answered.
@@ -1913,6 +1915,8 @@ function wzRender() {
     const go = () => { const v = inp.value.trim(); if (!v) { inp.focus(); return; } setM(v); };
     inp.onkeydown = (e) => { if (e.key === "Enter") go(); };
     wz.onVoice = (t) => { inp.value = t; mp.draw(); $("wizHelp").textContent = `I heard "${t}". Tap the machine, or tap Use what I typed.`; show("wizHelp"); };
+    // Tyler/Claude 12/17: a machine that isn't in the list, typed or said in the chat box, goes in the box too (it was sent to Claude, who said it couldn't add it).
+    wz.onFree = (t) => wz.onVoice(t);
     body.replaceChildren(mp.node, el("div", { style: "height:8px" }), opt("→", "Use what I typed", "A machine that isn't in the list", go));
     setTimeout(() => inp.focus(), 50);
   } else if (key === "kanban") {
@@ -2697,7 +2701,7 @@ function addMics(root) {
 addMics(document.body);
 new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) addMics(n); }).observe(document.body, { childList: true, subtree: true });
 // The chat box mic: outside the questions, what was heard stays in the box to check before sending.
-attachMic($("chatMic"), $("chatText"), (t) => { grow($("chatText")); if (chatLive()) voiceAnswer(t); }, { fresh: true });
+attachMic($("chatMic"), $("chatText"), (t) => { grow($("chatText")); if (chatLive()) voiceAnswer(t); });   // Tyler/Claude 12/17: tapping again adds to what's in the box (was erasing it); same as every other 🎤
 attachMic($("mic"), $("said"), () => understand(), { quietMs: 3000, maxMs: 60000, onLive: micLive });
 // Tyler/Claude 12/17: Enter in the tap-to-talk box sends it (same as "Turn into items"); Shift+Enter still makes a new line.
 $("said").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("understand").disabled) understand(); } });
@@ -3171,7 +3175,8 @@ function fixSawProblem(text, kind) {
   } catch (_) {}
 }
 // Errors anywhere in the panel count too.
-window.addEventListener("error", (e) => fixSawProblem(e.message, "error"));
+// Tyler/Claude 12/17: the browser's ResizeObserver loop notice is harmless, not a real problem: don't offer a fix for it.
+window.addEventListener("error", (e) => { if (/ResizeObserver loop/i.test(e.message || "")) { e.stopImmediatePropagation(); return; } fixSawProblem(e.message, "error"); });
 window.addEventListener("unhandledrejection", (e) => fixSawProblem(e.reason?.message || String(e.reason), "error"));
 const _say = say;
 say = function (text, kind = "ok") { _say(text, kind); if (text && (kind === "bad" || kind === "warn")) fixSawProblem(text, kind); };

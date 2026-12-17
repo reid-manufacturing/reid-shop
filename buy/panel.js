@@ -1224,8 +1224,9 @@ async function coReady(r, tabId) {
   if (off && coAuto < 2 && current?.status !== "ordered") {
     coAuto++;
     coLog("The page has more items than the PO. Reading the whole cart into the PO…");
-    if (await rereadCart() && current?.status !== "ordered" && !coWorking()) runCheckout(true);
-    return;
+    // Tyler/Claude 12/17 (fix-it #18): if the re-read fails (e.g. not on a cart page), don't return with nothing on screen:
+    // fall through and show the summary so there is always a way to go on (tap ↻ Read cart, or Place order after a look).
+    if (await rereadCart()) { if (current?.status !== "ordered" && !coWorking()) runCheckout(true); return; }
   }
   // Things Claude lists that are fine: a coupon / discount that lowers the price, or an optional box the page doesn't have.
   const isFine = (t) => (/coupon|discount|promo|saving|you save|lower(s|ed)? (the|it|price)/i.test(t) && !/higher|more than|extra charge|added fee/i.test(t))

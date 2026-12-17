@@ -1167,7 +1167,7 @@ async function runCheckout(auto = false) {
   $("coStatus").replaceChildren(spin, "Working through checkout…");
   coLive = run;
   const history = [];
-  let stuckOnce = false, robotChecked = false;
+  let stuckOnce = false, slowWaits = 0, robotChecked = false;
   let lastGood = null, backTries = 0, clickedLast = false;   // fix-it #25-27: last working page, and whether the last step clicked a button
   for (let step = 1; step <= 60; step++) {   // Tyler/Claude 12/17: 60 steps (was 30) so it keeps going without asking
     if (run !== coRun) return;
@@ -1272,6 +1272,11 @@ async function runCheckout(auto = false) {
     if (r.state === "stuck" && /confirmation|order (was |has been )?placed|thank you for your order/i.test(r.say || "") && await captureOrder(t.id, { fromCheckout: true })) return;
     if (r.state === "working" && !r.actions?.length && r.po_fixed && !r.po_fixed.error) { await waitForTab(t.id, 800); continue; }   // PO fixed this step: look again
     if ((r.state === "stuck" || !r.actions?.length) && !stuckOnce) { stuckOnce = true; await waitForTab(t.id, 3000); continue; }   // one more look before giving up
+    // Tyler/fixer 12/17: "waiting for the page to finish loading" is not a dead end. Give a slow page up to 4 more looks (8s each) before stopping.
+    if ((r.state === "stuck" || !r.actions?.length) && /\b(wait|waiting|loading|spinner)\b/i.test(r.say || "") && ++slowWaits <= 4) {
+      history.push({ step, url: snap.url, note: "Page still loading. The add-on waited 8 seconds. Look again." });
+      await waitForTab(t.id, 8000); continue;
+    }
     if (r.state === "stuck" || !r.actions?.length) { coHeal("Claude got stuck: " + (r.say || "no next step"), history); coStop(r.say ? "Stopped. Finish by hand, or type to Claude and it carries on." : "Not sure what to do here. Finish by hand, or type to Claude and it carries on."); return; }
     stuckOnce = false;
     let done = [];

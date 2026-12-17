@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid Buy</title>
-<meta name="reid-buy-version" content="1.0.19">
+<meta name="reid-buy-version" content="1.0.20">
 <meta name="robots" content="noindex">
 <script>
   // Reid Buy screens (Tyler 12/15/2026). They only work inside the Reid Buy Chrome add-on.
@@ -99,6 +99,22 @@
       <span class="choice-ico">📞</span>
       <span class="choice-txt"><b>Phone or in-store order</b></span>
     </button>
+
+    <!-- Tyler 12/17 (Chris): pull a job's master takeoff off the M drive and fill the vendor carts from it. -->
+    <button id="goJob" class="choice quick-choice">
+      <span class="choice-ico">📋</span>
+      <span class="choice-txt"><b>Buy for a job</b><small>From the job's master takeoff</small></span>
+    </button>
+    <div id="jobBox" class="card pad job-box" hidden>
+      <div class="job-find"><input id="jobNum" placeholder="Job number, like 26-1170" autocomplete="off"><button id="jobFind" class="primary">Find</button></div>
+      <div id="jobStatus" class="sub" hidden></div>
+      <div id="jobTakeoffs" hidden>
+        <div class="lbl">Takeoffs to buy from</div>
+        <ul id="jobTkList" class="job-tk"></ul>
+        <button id="jobMake" class="primary wide">✦ Make the buy list</button>
+      </div>
+      <div id="jobList"></div>
+    </div>
 
     <!-- Tyler/Claude 12/17: home is just the two buttons. My POs and the "Have Claude do something" tool tuck under "More". -->
     <details id="homeMore" class="home-more"><summary>More</summary>

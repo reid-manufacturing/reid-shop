@@ -159,6 +159,101 @@ $("goQuick").onclick = () => {
   setMode("quick"); screen("build");
   openQuickWiz();
 };
+
+// ---------------- Buy for a job (Tyler 12/17, Chris's idea) ----------------
+// Pick the job -> the office server reads its MASTER TAKEOFF PDFs on the M drive -> hardware added up, rounded to
+// whole boxes, split by vendor, with anything already on a PO for this job -> "Fill cart" has Claude put the parts
+// in that vendor's cart by part number (quick order). Chris still checks the cart and gets the PO the normal way.
+let jobBuy = null;
+$("goJob").onclick = () => { show("jobBox", $("jobBox").hidden); if (!$("jobBox").hidden) $("jobNum").focus(); };
+const jobSay = (text, spin = false) => { show("jobStatus", !!text); $("jobStatus").replaceChildren(...(spin ? [el("span", { className: "spin" })] : []), text || ""); };
+$("jobNum").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("jobFind").click(); } };
+$("jobFind").onclick = async () => {
+  const job = $("jobNum").value.trim();
+  if (!job) { jobSay("Type the job number, like 26-1170."); return; }
+  show("jobTakeoffs", false); $("jobList").replaceChildren();
+  jobSay("Looking in the job's folder on the server…", true);
+  let r;
+  try { r = await service({ action: "job_takeoffs", job }); } catch (e) { jobSay(e.message); return; }
+  if (!r.takeoffs?.length) { jobSay(`No master takeoff found for ${r.job} on the M drive.`); return; }
+  jobBuy = { job: r.job };
+  jobSay("");
+  $("jobTkList").replaceChildren(...r.takeoffs.map((tk) => {
+    const cb = el("input", { type: "checkbox", checked: !tk.side_copy });
+    cb.dataset.path = tk.path;
+    const name = tk.file.replace(/\.pdf$/i, "").replace(/^MASTER TAKEOFF( ESTIMATING)?\s*-?\s*/i, "") || tk.file;
+    return el("li", { className: tk.side_copy ? "side" : "" }, cb,
+      el("label", {}, el("b", { textContent: name }), el("br"), el("small", { className: "sub", textContent: `${tk.folder}${tk.side_copy ? " (test/backup copy)" : ""} · ${String(tk.modified).slice(0, 10)}` })));
+  }));
+  show("jobTakeoffs");
+};
+$("jobMake").onclick = async () => {
+  const paths = [...$("jobTkList").querySelectorAll("input:checked")].map((c) => c.dataset.path);
+  if (!paths.length) { jobSay("Tick at least one takeoff."); return; }
+  $("jobMake").disabled = true; $("jobList").replaceChildren();
+  jobSay(`Reading ${paths.length} takeoff${paths.length === 1 ? "" : "s"}…`, true);
+  let r;
+  try { r = await service({ action: "job_buy_list", job: jobBuy.job, paths }); } catch (e) { jobSay(e.message); $("jobMake").disabled = false; return; }
+  $("jobMake").disabled = false;
+  jobBuy = { ...jobBuy, ...r };
+  const n = r.vendors.reduce((s, v) => s + v.lines.length, 0);
+  jobSay(`${n} hardware items from ${paths.length} takeoff${paths.length === 1 ? "" : "s"}${r.failed?.length ? ` (${r.failed.length} couldn't be read)` : ""}. Untick anything you don't want.`);
+  renderJobList();
+};
+function renderJobList() {
+  const r = jobBuy; const out = [];
+  r.vendors.forEach((v, vi) => {
+    const rows = v.lines.map((l) => {
+      const cb = el("input", { type: "checkbox", checked: !l.already_on_po });
+      l.skip = !cb.checked;
+      cb.onchange = () => { l.skip = !cb.checked; };
+      return el("div", { className: "job-line" }, cb,
+        el("div", {}, el("div", { textContent: l.description }), el("div", { className: "pn", textContent: [l.part || "no part #", l.pack].filter(Boolean).join(" · ") }),
+          l.already_on_po ? el("div", { className: "had", textContent: `Already on ${l.already_on_po.pos.join(", ")} (${l.already_on_po.qty})` }) : null),
+        el("div", { className: "q" }, el("b", { textContent: l.pack_size > 1 ? `${l.boxes} box${l.boxes === 1 ? "" : "es"}` : `${l.buy_qty}` }),
+          el("div", { className: "pn", textContent: l.pack_size > 1 ? `need ${l.qty}` : "" }), el("div", { className: "pn", textContent: money(l.est_cost) })));
+    });
+    const canFill = !!v.site?.domain && v.lines.some((l) => l.part);
+    const fill = canFill ? el("button", { className: "chip strong", textContent: `✦ Fill ${v.vendor_name || v.vendor} cart` }) : null;
+    if (fill) fill.onclick = () => fillJobCart(vi);
+    out.push(el("div", { className: "job-vendor" },
+      el("div", { className: "job-vhead" }, el("span", {}, v.vendor_name || v.vendor, " ", el("small", { textContent: `${v.lines.length} items · about ${money(v.est_total)}` })), fill),
+      !v.vendor_id ? el("div", { className: "sub", textContent: v.vendor === "No vendor on takeoff" ? "The takeoff doesn't say who to buy these from." : `"${v.vendor}" isn't a saved vendor yet.` }) : null,
+      ...rows));
+  });
+  const other = (title, items, line) => items?.length ? el("details", { className: "job-other" }, el("summary", { textContent: `${title} (${items.length})` }),
+    ...items.map((x) => el("div", { className: "job-line" }, el("span"), el("div", { textContent: line(x) }), el("div", { className: "q", textContent: money(x.ext) })))) : null;
+  out.push(other("Sheet goods", r.sheets, (s) => `${s.qty} × ${s.description}${s.width ? ` ${s.width}×${s.length}` : ""}${s.vendor ? ` · ${s.vendor}` : ""}${s.part ? ` · #${s.part}` : ""}  (${s.from})`));
+  out.push(other("Edgebanding", r.edgebanding, (e) => `${e.rolls ?? "?"} roll(s) ${e.description}${e.vendor ? ` · ${e.vendor}` : ""}${e.part ? ` · #${e.part}` : ""}  (${e.from})`));
+  $("jobList").replaceChildren(...out.filter(Boolean));
+}
+async function fillJobCart(vi) {
+  const v = jobBuy.vendors[vi];
+  const want = v.lines.filter((l) => !l.skip && l.part);
+  if (!want.length) { say("Nothing ticked with a part number for this vendor.", "warn"); return; }
+  const noPart = v.lines.filter((l) => !l.skip && !l.part);
+  const t = await activeTab();
+  if (!t?.id) { say("Open a browser tab first.", "warn"); return; }
+  const host = v.site.domain.includes(".") ? v.site.domain : `${v.site.domain}.com`;
+  if (domainOf(t.url || "") !== domainOf(`https://${host}`)) {
+    await chrome.tabs.update(t.id, { url: v.site.cart_url && /^https?:/.test(v.site.cart_url) ? v.site.cart_url : `https://www.${host}/` }).catch(() => {});
+    await waitForTab(t.id, 12000);
+  }
+  // Claude's task box is under More: open it so the steps show.
+  $("homeMore").open = true; show("taskBox");
+  const chunks = []; for (let i = 0; i < want.length; i += 8) chunks.push(want.slice(i, i + 8));
+  const next = (k) => {
+    if (k >= chunks.length) {
+      say(`${want.length} items sent to the ${v.vendor_name || v.vendor} cart. Check the cart, then ✦ Read cart for the PO (job ${jobBuy.job}).${noPart.length ? ` ${noPart.length} item${noPart.length === 1 ? " has" : "s have"} no part number: add by hand.` : ""}`);
+      return;
+    }
+    const items = chunks[k].map((l) => `${l.part} = ${l.buy_qty} pcs${l.pack_size > 1 ? ` (${l.boxes} × ${l.pack})` : ""}`).join("; ");
+    const task = `Add to the cart by part number (use Quick Order / order by item number if the site has it). Keep what's already in the cart. Quantity is pieces; if the site sells these by the box/pack, enter the number of boxes shown. Items: ${items}`;
+    $("taskText").value = task;
+    runTask(true, task.slice(0, 600), () => next(k + 1));
+  };
+  next(0);
+}
 $("back").onclick = () => screen("home");
 $("refreshRecent").onclick = () => loadRecent();
 

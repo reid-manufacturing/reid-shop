@@ -516,3 +516,19 @@ body.simple-cart #gathering[hidden] { display:none !important; }
 .job-finding { display:flex; align-items:center; gap:8px; font-size:13px; color:#555; }
 .warn-txt { color:#a15c00; }
 button .spin, .job-finding .spin { display:inline-block; vertical-align:middle; }
+
+/* Buy for a job (Tyler 12/17) */
+.job-box { margin-bottom:10px; }
+.job-find { display:flex; gap:6px; }
+.job-find input { flex:1; }
+.job-tk { list-style:none; padding:0; margin:6px 0 10px; max-height:220px; overflow:auto; }
+.job-tk li { display:flex; gap:6px; align-items:flex-start; padding:3px 0; font-size:13px; }
+.job-tk li.side { opacity:.6; }
+.job-vendor { border:1px solid var(--line, #e5e7eb); border-radius:10px; padding:8px; margin:10px 0; }
+.job-vhead { display:flex; justify-content:space-between; align-items:center; gap:6px; font-weight:600; }
+.job-vhead small { font-weight:400; color:var(--muted); }
+.job-line { display:grid; grid-template-columns:20px 1fr auto; gap:6px; padding:5px 0; border-top:1px solid var(--soft); font-size:12.5px; align-items:start; }
+.job-line .pn { color:var(--muted); font-size:11.5px; }
+.job-line .had { color:#b45309; font-size:11.5px; }
+.job-line .q { text-align:right; white-space:nowrap; }
+.job-other summary { cursor:pointer; font-size:13px; margin-top:8px; }

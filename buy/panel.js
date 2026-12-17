@@ -1138,8 +1138,15 @@ function coStop(msg) {
   coPlaceFor = null; cancelPlace().catch(() => {});
   if (msg === "") { show("coBox", false); $("coLog").replaceChildren(); show("coReady", false); $("coStart").disabled = false; return; }
   if (msg) $("coStatus").textContent = msg;
-  $("coStart").disabled = false; show("coAgain", false); show("coStop", false);   // Tyler/Claude 12/17: no Keep going button; typing to Claude carries on
+  $("coStart").disabled = false; show("coAgain", false); show("coDone", false); show("coStop", false);   // Tyler/Claude 12/17: no Keep going button; typing to Claude carries on
   $("coStop").textContent = "Pause";
+}
+// Tyler/fixer 12/17 (fix-it #32): when checkout stops and hands back, show real buttons so the buyer never has to know what to type:
+// Keep going (try the step again), I did it myself - continue (look at the page as it is now), Stop. Typing stays optional.
+function coHandBack(msg) {
+  coStop(msg);
+  show("coAgain"); show("coDone"); show("coStop");
+  $("coStop").textContent = "Stop";
 }
 async function waitForTab(tabId, ms = 8000) {
   const t0 = Date.now();
@@ -1160,13 +1167,16 @@ async function runCheckout(auto = false) {
   if (auto !== true) coAuto = 0;   // a tap from the buyer starts the count over
   const run = ++coRun;
   const t = await activeTab();
-  if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the vendor's cart or checkout page first.", "warn"); coInChat(); coLog("Claude: I can't see the vendor's page. Click the vendor's cart or checkout tab, then send your reply again.", true); return; }   // Tyler/Claude 12/17 (fix-it #33): was a silent stop
+  if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the vendor's cart or checkout page first.", "warn"); coInChat(); coLog("Claude: I can't see the vendor's page. Click the vendor's cart or checkout tab, then send your reply again.", true); coHandBack("I can't see the store page. Open it, then tap Keep going."); return; }   // Tyler/Claude 12/17 (fix-it #33): was a silent stop
   coInChat();
-  $("coStart").disabled = true; show("coAgain", false); show("coReady", false); show("coBox"); show("coStop"); $("coStop").textContent = "Pause";
+  $("coStart").disabled = true; show("coAgain", false); show("coDone", false); show("coReady", false); show("coBox"); show("coStop"); $("coStop").textContent = "Pause";
   const spin = el("span", { className: "spin" });
   $("coStatus").replaceChildren(spin, "Working through checkout…");
   coLive = run;
   const history = [];
+  // Tyler/fixer 12/17 (fix-it #31, PO-100097): picking a person (Chris Mathis, no Hafele address) turned checkout red and stuck.
+  // The person is only who asked for it / who gets alerted. Ship-to is always Reid's address unless the buyer says otherwise.
+  history.push({ step: 0, note: "RULES: The person chosen on the PO (" + (current?.requester || "nobody") + ") is only who asked for the order and who gets the confirmation email. NEVER use them to pick or change the ship-to address, and NEVER stop or fail because they have no saved address at this vendor. Ship to the Reid company address (212 N Ann Arbor Ave, Oklahoma City, OK) unless the buyer picked a different address. If an address form is required, type the Reid address in." });
   let stuckOnce = false, slowWaits = 0, robotChecked = false;
   let lastGood = null, backTries = 0, clickedLast = false;   // fix-it #25-27: last working page, and whether the last step clicked a button
   for (let step = 1; step <= 60; step++) {   // Tyler/Claude 12/17: 60 steps (was 30) so it keeps going without asking
@@ -1196,7 +1206,7 @@ async function runCheckout(auto = false) {
     }
     // Tyler/Claude 12/17 (fix-it #23, PO-100096): after the 3 tries the buyer tapped again and had "no way to continue". Put a visible
     // Keep going button up (not just "type to Claude") and say plainly they can also finish by hand on the page.
-    if (svcErr) { coHeal("Claude's service didn't answer: " + svcErr.message, history); coStop(`Claude couldn't answer (${svcErr.message}). Tap Keep going to try again, or finish checkout by hand on the page.`); show("coAgain"); return; }
+    if (svcErr) { coHeal("Claude's service didn't answer: " + svcErr.message, history); coHandBack(`Claude couldn't answer (${svcErr.message}). Tap Keep going to try again, or finish checkout by hand on the page.`); return; }
     if (run !== coRun) return;
     // Tyler 12/17: "know what I'm trying to do, help me do it, fix it." Claude fixes the PO itself, looks at other
     // pages of the site, and asks only real decisions (tap answers).
@@ -1277,7 +1287,7 @@ async function runCheckout(auto = false) {
       history.push({ step, url: snap.url, note: "Page still loading. The add-on waited 8 seconds. Look again." });
       await waitForTab(t.id, 8000); continue;
     }
-    if (r.state === "stuck" || !r.actions?.length) { coHeal("Claude got stuck: " + (r.say || "no next step"), history); coStop(r.say ? "Stopped. Finish by hand, or type to Claude and it carries on." : "Not sure what to do here. Finish by hand, or type to Claude and it carries on."); return; }
+    if (r.state === "stuck" || !r.actions?.length) { coHeal("Claude got stuck: " + (r.say || "no next step"), history); coHandBack(r.say ? "Stopped. Tap Keep going to try again, or do it yourself on the page and tap “I did it myself”." : "Not sure what to do here. Tap Keep going to try again, or do it yourself on the page and tap “I did it myself”."); return; }
     stuckOnce = false;
     let done = [];
     try { [{ result: done }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [r.actions] }); }
@@ -1292,7 +1302,7 @@ async function runCheckout(auto = false) {
     if (clicked) { let u2 = ""; try { u2 = (await chrome.tabs.get(t.id)).url || ""; } catch {} if (u2 && u2 === snap.url) { await sleep(3000); } }
   }
   coHeal("ran out of steps (60) without reaching the review page", history);
-  coStop("That took a lot of steps. Check the page and finish by hand, or type to Claude and it carries on.");
+  coHandBack("That took a lot of steps. Tap Keep going to continue, or finish by hand on the page and tap “I did it myself”.");
 }
 async function coReady(r, tabId) {
   coRun++;
@@ -2444,8 +2454,10 @@ $("taskApprove").onclick = async () => {
   runTask(false);
 };
 $("taskNo").onclick = () => { tkPending = null; tkLog("Not saved.", true); tkStop("Stopped. Nothing was saved."); };
-$("coAgain").onclick = runCheckout;
-$("coStop").onclick = () => coStop("Paused. Nothing is lost: type to Claude to carry on, or change the cart and tap ↻ Read cart.");
+$("coAgain").onclick = () => runCheckout();
+// fix-it #32: the buyer did the stuck step by hand; Claude looks at the page as it is now and carries on from there.
+$("coDone").onclick = () => { coLog("I did it myself - continue", true); coSaid.push("The buyer did the stuck step by hand on the page. Look at the page as it is now and carry on from here; do not redo it."); runCheckout(true); };
+$("coStop").onclick = () => { coLog("Stop", true); coStop("Stopped. Nothing is lost: tap Keep going to start again, or change the cart and tap ↻ Read cart."); show("coAgain"); };
 // Talk to Claude during checkout. While it's working, the message goes into its next step; while paused, it starts it again.
 async function coSend() {
   const text = $("coSay").value.trim();

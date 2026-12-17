@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid Buy</title>
-<meta name="reid-buy-version" content="1.0.7">
+<meta name="reid-buy-version" content="1.0.8">
 <meta name="robots" content="noindex">
 <script>
   // Reid Buy screens (Tyler 12/15/2026). They only work inside the Reid Buy Chrome add-on.
@@ -92,14 +92,16 @@
     <!-- Tyler 12/7: clean and simple. One button on top; the Claude chat sits at the bottom. -->
     <button id="goCart" class="choice main-choice">
       <span class="choice-ico">✦</span>
-      <span class="choice-txt"><b>Read cart</b><small>Open the vendor's cart, then tap here</small></span>
+      <span class="choice-txt"><b>Read cart</b></span>
     </button>
     <!-- Tyler 12/14: the phone order link was too small to find. A real button, right under Read cart. -->
     <button id="goQuick" class="choice quick-choice">
       <span class="choice-ico">📞</span>
-      <span class="choice-txt"><b>Phone or in-store order</b><small>Called it in, or buying at the counter</small></span>
+      <span class="choice-txt"><b>Phone or in-store order</b></span>
     </button>
 
+    <!-- Tyler/Claude 12/17: home is just the two buttons. My POs and the "Have Claude do something" tool tuck under "More". -->
+    <details id="homeMore" class="home-more"><summary>More</summary>
     <div class="sec-head"><h3>My POs</h3><button id="refreshRecent" class="chip" title="Refresh">↻</button></div>
     <ul id="recent" class="recent"></ul>
     <p id="recentEmpty" class="sub center" hidden>No POs yet.</p>
@@ -121,6 +123,7 @@
         <button id="taskAgain" class="ghost wide" hidden>Keep going</button>
       </div>
     </div>
+    </details>
   </div>
 
   <!-- BUILD: from cart / quick -->

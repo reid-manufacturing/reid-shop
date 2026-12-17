@@ -488,3 +488,7 @@ body.simple-cart #gathering[hidden] { display:none !important; }
 .updating-box { background:#fff; color:#222; border-radius:12px; padding:22px 20px; max-width:320px; text-align:center; font-size:15px; box-shadow:0 8px 30px rgba(0,0,0,.35); }
 .updating-box b { display:block; font-size:17px; margin:6px 0; }
 .updating-spin { font-size:30px; display:inline-block; animation:fixspin 1.2s ease-in-out infinite; }
+
+/* Tyler/Claude 12/17: minimalist home. Only the two buttons show; the rest is under "More". */
+.home-more > summary { cursor: pointer; color: #666; font-size: 13px; padding: 10px 2px; list-style: none; text-align: center; }
+.home-more > summary::-webkit-details-marker { display: none; }

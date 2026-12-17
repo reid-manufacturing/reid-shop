@@ -1199,6 +1199,7 @@ async function runCheckout(auto = false) {
       }
     }
     if (r.state === "ask") {
+      if (r.actions?.length) { try { await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [r.actions] }); } catch {} }
       coRun++;
       coLog(r.say || "Your call:", true);
       const box = el("li", { className: "you" });

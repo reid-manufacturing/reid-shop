@@ -3208,6 +3208,7 @@ async function fixSend(kind, said) {
   try {
     const r = await rpc("fix_request_add", { p: { kind, said, context: fixContext() } });
     _say(r?.again ? "Already sent. Claude's on it." : "Sent. Claude will fix it and you'll see \"Fixed\" here. Keep going with your order.", "ok");
+    fixCheckDone();   // Tyler/Claude 12/17: show the "working on it" signal right away
     return true;
   } catch (e) { _say(`Couldn't send it: ${e.message}`, "bad"); return false; }
 }
@@ -3245,10 +3246,15 @@ $("fixSend").onclick = async () => {
 };
 
 // "Fixed: ..." for anything done since this person last looked (checked when the panel opens and every 5 minutes).
-let fixNoteQ = [];
+let fixNoteQ = [], fixPending = 0;
 async function fixCheckDone() {
   if (!me?.person_id) return;
   const rows = await rpc("fix_requests_mine").catch(() => []);
+  // Tyler/Claude 12/17 (fix-it #19): show "Claude is working on it" while a request is waiting, then the Fixed note replaces it.
+  const pend = (rows || []).filter((r) => ["new", "working"].includes(r.status));
+  fixPending = pend.length;
+  if (pend.length) { $("fixWorkText").textContent = `Claude is working on: "${String(pend[0].said).slice(0, 80)}"${pend.length > 1 ? ` (+${pend.length - 1} more)` : ""}. Keep going, it will say when it's done.`; show("fixWork"); }
+  else show("fixWork", false);
   fixNoteQ = (rows || []).filter((r) => !r.seen_at && ["fixed", "wont_fix", "needs_tyler"].includes(r.status) && r.answer);
   fixNoteNext();
   if (fixNoteQ.some((r) => r.status === "fixed")) updateIfNewer("fix");   // a fix landed: load it now
@@ -3262,3 +3268,5 @@ function fixNoteNext() {
 }
 $("fixNoteOk").onclick = () => { const r = fixNoteQ.shift(); if (r) rpc("fix_request_seen", { p_id: r.id }).catch(() => {}); fixNoteNext(); };
 setInterval(fixCheckDone, 5 * 60000);
+// Tyler/Claude 12/17: while a request is pending, check every 20 seconds so "Fixed" shows as soon as it lands.
+setInterval(() => { if (fixPending) fixCheckDone(); }, 20000);

@@ -475,6 +475,10 @@ body.simple-cart #gathering[hidden] { display:none !important; }
 .fix-btn { margin-right:4px; }
 .fix-ask { position:sticky; top:0; z-index:7; display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:8px 10px; margin-bottom:8px; border-radius:8px; background:#eef4ff; border:1px solid #9db8ef; font-size:13px; }
 .fix-ask.fixed { background:#ecf8ef; border-color:#8cc79b; }
+/* Tyler/Claude 12/17: "Claude is working on it" signal */
+.fix-ask.working { background:#fff7e0; border-color:#e3c46b; }
+.fix-ask.working #fixWorkText::before { content:"⏳ "; display:inline-block; animation:fixspin 1.2s ease-in-out infinite; }
+@keyframes fixspin { 50% { opacity:.3; } }
 .fix-ask-btns { display:flex; gap:6px; }
 .fix-box textarea { width:100%; box-sizing:border-box; margin:6px 0; }
 .fix-kind { display:flex; gap:6px; margin:6px 0; }

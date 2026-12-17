@@ -49,7 +49,8 @@ function screen(name) {
 // after Read cart it asks the questions, one bubble at a time.
 function dock(on) {
   show("wiz", on); document.body.classList.toggle("chatting", on);
-  if (on && !chatLive() && !$("chatLog").children.length && screenNow !== "issued") chatHello();
+  // Tyler 12/17: the start screen carries no leftover instructions or old chat: back home with no order open = empty chat.
+  if (on && !chatLive() && !current && screenNow === "home") [...$("chatLog").children].forEach((b) => { if (!b.querySelector(".done-line")) b.remove(); });
   if (on && !chatLive()) { $("wizStep").textContent = "Ask me anything"; show("wizBack", false); }
 }
 // Chat boxes start one line tall and grow as you type (up to a few lines), like Claude's.
@@ -58,10 +59,7 @@ for (const id of ["chatText", "coSay"]) $(id).addEventListener("input", () => gr
 $("chatText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatForm").requestSubmit(); } });
 // The page leaves room for the chat at the bottom, however tall it is right now.
 new ResizeObserver(() => requestAnimationFrame(() => document.body.style.setProperty("--dockh", `${$("wiz").offsetHeight}px`))).observe($("wiz"));   // Tyler/Claude 12/17: next frame, avoids the harmless ResizeObserver loop error
-function chatHello() {
-  chatBubble("claude", el("div", { textContent: "Open the vendor's cart and tap ✦ Read cart. I'll read every checked item, then ask what I need, one question at a time." }),
-    el("div", { className: "sub", textContent: "You can ask me anything about an order here too." }));
-}
+function chatHello() {}   // Tyler 12/17: no how-to text on the start screen; the buttons say it
 
 // ---------------- sign in ----------------
 async function init() {
@@ -3012,7 +3010,8 @@ async function clearForNew(note = "", kind = "") {
   coHome(); $("chatLog").replaceChildren(); setMode("cart");
   const open = (await store.get("openPOs")) || {}; if (id && open[id]) { delete open[id]; await store.set("openPOs", open); }
   const spare = await store.get("sparePO"); if (id && spare?.po_id === id) await store.del("sparePO");
-  if (note) chatBubble("claude", el("div", { className: kind === "bought" ? "bought done-line" : "done-line", textContent: note }));
+  if (note) { const b = chatBubble("claude", el("div", { className: kind === "bought" ? "bought done-line" : "done-line", textContent: note }));
+    setTimeout(() => b.remove(), 12000); }   // Tyler 12/17: the "purchased" line goes away by itself
   await resetForm();
   if (note) chatHello();
   say("");

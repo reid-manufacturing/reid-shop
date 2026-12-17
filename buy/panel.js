@@ -343,7 +343,7 @@ document.querySelectorAll("input[name=purpose]").forEach((r) => r.onchange = () 
   if (purpose() === "job" && !pick.job && !pick.later) openPicker();
 });
 const shortWo = (n) => (n || "").replace(/^P-\d+-\d+/, "") || n || "";
-const forAnswered = () => !!purpose() && (stockish() || purpose() === "tech" || purpose() === "tools" || (purpose() === "repair" && (!!$("repairFor").value.trim() || mode === "quick")) || !!pick.job || (mode === "quick" && pick.later));
+const forAnswered = () => !!purpose() && (stockish() || purpose() === "tech" || purpose() === "tools" || (purpose() === "repair" && (!!$("repairFor").value.trim() || mode === "quick")) || !!pick.job || pick.later);   // Tyler 12/17: a job that can't be found never blocks
 
 // Who asked for this? (reid-purchase rule: always find out; they get a confirmation email once it's ordered)
 let requesters = [];            // [{name, email}] from app_settings purchasing.requesters
@@ -516,7 +516,7 @@ function renderSheet() {
   const open = () => jobsCache.length ? jobsCache.filter((j) => !j.overhead) : null;
   sheetPick = scrollPick({ items: open, placeholder: "Type or say job #, name, customer, address",
     nameOf: (j) => j.name || j.job_number, hayOf: jobHay, icoOf: (j) => j.in_shop ? "🏭" : isRehau(j) ? "📦" : "📁",
-    subOf: (j) => [j.job_number, j.customer_name, j.address, j.in_shop ? "In shop" : ""].filter(Boolean).join(" · "),
+    subOf: (j) => [j.job_number, j.closed ? "CLOSED" : "", j.customer_name, j.address, j.in_shop ? "In shop" : ""].filter(Boolean).join(" · "),
     tabs: [
       { k: "recent", label: "⭐ Recent", list: (a) => { const mine = a.filter((j) => j.my_last_po).sort((x, y) => y.my_last_po.localeCompare(x.my_last_po));
           return [...mine, ...a.filter((j) => !j.my_last_po && j.in_shop && !isRehau(j)).sort(jobNumDesc), ...a.filter((j) => !j.my_last_po && !j.in_shop && !isRehau(j)).sort(jobNumDesc)]; } },
@@ -524,10 +524,43 @@ function renderSheet() {
       { k: "az", label: "A–Z", letters: true, list: (a) => a.filter((j) => !isRehau(j)).sort((x, y) => String(x.name || x.job_number).localeCompare(String(y.name || y.job_number))) },
       { k: "rehau", label: "Rehau", list: (a) => a.filter(isRehau).sort(jobNumDesc) },
     ],
-    onPick: (j) => chooseJob(j) });
-  list.replaceChildren(sheetPick.node);
+    onPick: (j) => chooseJob(j), onDraw: jobFindFoot, empty: "Not in the open jobs list. Looking further…" });
+  list.replaceChildren(sheetPick.node, jobFoot);
   list.scrollTop = 0;
   setTimeout(() => sheetPick?.inp?.focus(), 50);
+}
+// Tyler 12/17: "we couldn't find a job and were stuck." Typing a job that isn't in the open list looks it up everywhere
+// (closed jobs too, then Innergy itself, right now). If it still isn't found, "Pick the job later" lets the order go on.
+const jobFoot = el("div", { className: "job-foot" });
+let jobFindQ = "", jobFindTm = null;
+function jobFindFoot(q) {
+  clearTimeout(jobFindTm);
+  const text = (q || "").trim();
+  const later = el("button", { type: "button", className: "ghost", textContent: "Can't find it? Pick the job later",
+    onclick: () => { const typed = sheetPick?.inp?.value.trim(); if (typed && !$("notes").value.includes(typed)) $("notes").value = `Job: ${typed}${$("notes").value ? " · " + $("notes").value : ""}`;
+      show("sheet", false); pickerJob = null; const cb = pickerDone; pickerDone = null; pick = { job: null, wo: null, later: true }; renderFor(); if (cb && wz) wzNext(); } });
+  if (!text || text.length < 2) { jobFoot.replaceChildren(later); return; }
+  const look = el("button", { type: "button", className: "primary", textContent: `🔎 Look everywhere for "${text}"`, onclick: () => jobFind(text) });
+  jobFoot.replaceChildren(look, later);
+  // nothing in the open list: look everywhere by itself after a short pause
+  const all = jobsCache.filter((j) => !j.overhead);
+  const words = text.toLowerCase().split(/\s+/);
+  const local = all.filter((j) => { const h = jobHay(j).toLowerCase(); return words.every((w) => h.includes(w)); });
+  if (!local.length && text !== jobFindQ) jobFindTm = setTimeout(() => jobFind(text), 700);
+}
+async function jobFind(text) {
+  jobFindQ = text;
+  jobFoot.replaceChildren(el("div", { className: "job-finding" }, el("span", { className: "spin" }), ` Looking for "${text}" in all jobs and Innergy…`));
+  let r = null;
+  try { r = await service({ action: "find_job", q: text }); } catch (e) { r = { jobs: [], error: e.message }; }
+  if ((sheetPick?.inp?.value || "").trim() !== text) return;   // they kept typing
+  const found = r?.jobs || [];
+  for (const j of found) { const i = jobsCache.findIndex((x) => x.job_number === j.job_number); if (i >= 0) jobsCache[i] = { ...jobsCache[i], ...j, closed: j.closed }; else jobsCache.push(j); }
+  sheetPick?.draw();
+  const later = jobFoot.querySelector("button.ghost");
+  if (found.length) jobFoot.prepend(el("p", { className: "sub", textContent: `Found ${found.length}${r.from_innergy ? " (just pulled from Innergy)" : ""}. Tap it above.${found.some((j) => j.closed) ? " Closed jobs are marked." : ""}` }));
+  else jobFoot.prepend(el("p", { className: "sub warn-txt", textContent: r?.error ? `Couldn't look it up (${r.error}).` : `No job matches "${text}", even in Innergy. Check the spelling, or pick the job later and keep going.` }));
+  if (!later) jobFindFoot(text);
 }
 function chooseJob(j) {
   if (!(j.work_orders || []).length) { finishPick(j, null); return; }
@@ -910,7 +943,7 @@ async function issuePo() {
       reuse_po_id: spare?.po_id || null,
       quick: mode === "quick",
       vendor_id: site.vendor_id, site_domain: site.domain || "", cart_url: mode === "cart" ? lastCart?.url : null,
-      purpose: purpose(), job_number: pick.job?.job_number || "", work_order: pick.wo?.wo_number || "", work_order_id: pick.wo?.id || null, notes: $("notes").value.trim(),
+      purpose: purpose(), job_later: !pick.job && !!pick.later, job_number: pick.job?.job_number || "", work_order: pick.wo?.wo_number || "", work_order_id: pick.wo?.id || null, notes: $("notes").value.trim(),
       requester_name: reqName, requester_email: reqEmail, repair_for: purpose() === "repair" ? $("repairFor").value.trim() : "",
       tax: Number($("tax").value || 0), shipping: Number($("shipping").value || 0),
       lines: mode === "cart" ? good : [], cart_capture: mode === "cart" ? lastCart : null,
@@ -1184,7 +1217,7 @@ async function runCheckout(auto = false) {
     while (coSaid.length) history.push({ buyer_says: coSaid.shift() });
     let snap;
     try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); }
-    catch { coStop("Can't work on this page. Fill it in by hand."); return; }
+    catch { coHandBack("Can't read this page. Open the store's cart or checkout tab, then tap Keep going."); return; }
     // Tyler/Claude 12/17 (fix-it #26/#27): a "not found" page: go back to the last working page on its own (max 2 times), never a dead end.
     if (looksNotFound(snap.title, snap.url)) {
       if (lastGood && lastGood !== snap.url && backTries < 2) {
@@ -1254,7 +1287,7 @@ async function runCheckout(auto = false) {
     // Older answer shape: the cart and PO differ. Read the cart into the PO and keep going.
     if (r.state === "your_turn" && r.need === "cart") {
       coLog((r.say || "The cart doesn't match the PO.").replace(/\s*Fix the cart.*$/i, ""));
-      if (coAuto >= 2) { coStop("The cart and PO still don't match after two reads. Check the cart, then tap ↻ Read cart."); return; }
+      if (coAuto >= 2) { coHandBack("The cart and PO still don't match after two reads. Check the cart, then tap Keep going."); return; }
       coAuto++;
       coLog("Reading the whole cart into the PO…");
       await rereadCart();
@@ -1276,6 +1309,7 @@ async function runCheckout(auto = false) {
     }
     if (r.state === "your_turn") {
       coStop((NEED_SAY[r.need] || "Your turn: do that on the page.").replace(/,? then press Keep going\.?/i, ".") + " Claude carries on by itself when you're done.");
+      show("coDone"); $("coDone").textContent = "Done - keep going";   // Tyler 12/17: a button to unstick it, never type to go on
       coWatch(t.id);
       return;
     }
@@ -1624,9 +1658,13 @@ $("chatForm").onsubmit = async (e) => {
   if (!text) return;
   $("chatText").value = ""; grow($("chatText"));
   const live = chatLive();
-  if (!live && screenNow === "issued" && current?.mode === "cart" && current.status !== "ordered") {
-    coInChat(); $("coSay").value = text; coSend(); return;
-  }
+  // Tyler 12/17: "you type to Claude, hit Enter, it doesn't do anything." During checkout (the wizard's last step too)
+  // the reply goes to the checkout helper, never to a question card that drops it.
+  const inCheckout = current?.po_id && current.mode === "cart" && current.status !== "ordered" && (WZ_ORDER[wz?.i] === "buy" || (!live && screenNow === "issued"));
+  if (inCheckout) { coInChat(); $("coSay").value = text; coSend(); return; }
+  try { await chatReply(text, live); } catch (err) { chatBubble("you", el("span", { textContent: text })); chatBubble("claude", el("span", { textContent: `That didn't go through (${err.message}). Tap Send again.` })); }
+};
+async function chatReply(text, live) {
   if (live && wz) {
     const t = text.toLowerCase();
     const opts = [...live.querySelectorAll(".big-opt:not(:disabled)")];
@@ -1644,11 +1682,11 @@ $("chatForm").onsubmit = async (e) => {
       requester = { name: text, other: true }; $("reqOther").value = text; renderReq(); wzNext(); return;
     }
     const inp = live.querySelector("input:not([hidden])");
-    if (inp && !/\?$/.test(text)) { wz.picked = text; inp.value = text; inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); return; }
+    if (inp && !/\?$/.test(text)) { wz.picked = text; inp.value = text; inp.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); if (chatLive() === live && inp.isConnected) { inp.focus(); $("wizHelp").textContent = `Put "${text}" in the box. Tap ✓ or Next to go on.`; show("wizHelp"); } return; }
   }
   chatBubble("you", el("span", { textContent: text }));
   await chatAsk(text, live?.querySelector(".wiz-q")?.textContent || "");
-};
+}
 // "When is it getting here?": Claude reads the vendors' order pages itself first (Tyler 12/7: don't send the buyer to look).
 const DELIVERY_Q = /\b(when|where)\b.*\b(here|arriv\w*|deliver\w*|come|coming|ship\w*|show up)\b|\b(tracking|eta|shipped|delivered|status of)\b/i;
 async function freshOrders(q, setText) {
@@ -2076,7 +2114,7 @@ function wzRender() {
     const tot = good.reduce((a, l) => a + (Number(l.qty) || 0) * (Number(l.unit_cost) || 0), 0) + Number($("tax").value || 0) + Number($("shipping").value || 0);
     const p = purpose();
     const cat = CATS[wz.cat];
-    const forTxt = (p === "job" ? `Job ${pick.job?.job_number || "?"}${pick.wo ? " · WO " + shortWo(pick.wo.wo_number) : ""}`
+    const forTxt = (p === "job" ? `Job ${pick.job?.job_number || (pick.later ? "(pick later)" : "?")}${pick.wo ? " · WO " + shortWo(pick.wo.wo_number) : ""}`
       : p === "repair" ? (wz.machineKind === "install" ? $("repairFor").value : `Repair: ${$("repairFor").value}`)
       : cat && wz.cat !== "supplies" ? cat.title
       : p === "stock" ? `Shop supplies · ${wz.stockUse === "inventory" ? "on the shelf" : "used up"}` : "Office")
@@ -2456,7 +2494,7 @@ $("taskApprove").onclick = async () => {
 $("taskNo").onclick = () => { tkPending = null; tkLog("Not saved.", true); tkStop("Stopped. Nothing was saved."); };
 $("coAgain").onclick = () => runCheckout();
 // fix-it #32: the buyer did the stuck step by hand; Claude looks at the page as it is now and carries on from there.
-$("coDone").onclick = () => { coLog("I did it myself - continue", true); coSaid.push("The buyer did the stuck step by hand on the page. Look at the page as it is now and carry on from here; do not redo it."); runCheckout(true); };
+$("coDone").onclick = () => { coLog("Keep going", true); $("coDone").textContent = "I did it myself - continue"; coSaid.push("The buyer did the stuck step by hand on the page. Look at the page as it is now and carry on from here; do not redo it."); runCheckout(true); };
 $("coStop").onclick = () => { coLog("Stop", true); coStop("Stopped. Nothing is lost: tap Keep going to start again, or change the cart and tap ↻ Read cart."); show("coAgain"); };
 // Talk to Claude during checkout. While it's working, the message goes into its next step; while paused, it starts it again.
 async function coSend() {
@@ -2469,14 +2507,15 @@ async function coSend() {
   coInChat(); coLog(`You: ${text}`, true);
   // Tyler 12/7: asking "do you have all the part numbers and photos?" made Claude start filling out the page.
   // Questions get an answer here and nothing on the page changes; only instructions go to the checkout.
-  if (isQuestion(text)) { coAnswer(text); return; }
+  if (isQuestion(text)) { await coAnswer(text); if (!coWorking()) show("coAgain"); return; }
   coSaid.push(text.slice(0, 400));
   if (coWorking()) { coLog("Claude: Got it. I'll use that on my very next step."); return; }
   coLog("Claude: Got it. Picking up where it stopped…");
   coAuto = 0;
   runCheckout(true).catch((e) => { coLog(`Claude: couldn't carry on (${e.message}). Tap Keep going, or finish by hand on the page.`, true); show("coAgain"); });
 }
-const isQuestion = (t) => /\?\s*$/.test(t) || /^(do|does|did|is|are|was|were|what|what's|whats|how|can|could|which|where|who|why|when|will|would|should|have|has)\b/i.test(t.trim());
+// Tyler 12/17: "can you click checkout?" / "please keep going" are things to do, not questions.
+const isQuestion = (t) => !/^(can|could|will|would) (you|u)\b|\bplease\b|^(go|keep|continue|click|use|try|pick|change|remove|add|fix|check ?out)\b/i.test(t.trim()) && (/\?\s*$/.test(t) || /^(do|does|did|is|are|was|were|what|what's|whats|how|can|could|which|where|who|why|when|will|would|should|have|has)\b/i.test(t.trim()));
 async function coAnswer(q) {
   const li = el("li", { textContent: "Claude: thinking…" }); $("coLog").append(li); li.scrollIntoView({ block: "nearest" });
   const all = Object.values(gathered).filter((d) => !d.error);
@@ -3170,7 +3209,7 @@ async function resumeIfSaved() {
   return true;
 }
 let updating = false;
-async function updateIfNewer(why = "") {
+async function updateIfNewer(why = "", force = false) {
   if (updating) return;
   let v = "";
   try { v = (await (await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" })).json()).v || ""; } catch { return; }
@@ -3178,7 +3217,8 @@ async function updateIfNewer(why = "") {
   if (coWorking() || tkPending) { setTimeout(() => updateIfNewer(why), 5000); return; }   // Claude is mid-step on the store page
   // Never loop: if the last try for this version came back with the old copy (GitHub can take a minute), wait.
   const tried = await store.get("updateTry").catch(() => null);
-  if (tried?.v === v && Date.now() - tried.at < 3 * 60000) return;
+  if (!force && tried?.v === v && Date.now() - tried.at < 3 * 60000) return;
+  if (force && tried?.v === v && Date.now() - tried.at < 20000) return;
   updating = true;
   await store.set("updateTry", { v, at: Date.now() }).catch(() => {});
   await saveResume(why || `update to ${v}`);
@@ -3319,8 +3359,10 @@ $("fixAskYes").onclick = async () => {
 async function fixSend(kind, said) {
   try {
     const r = await rpc("fix_request_add", { p: { kind, said, context: fixContext() } });
-    _say(r?.again ? "Already sent. Claude's on it." : "Sent. Claude will fix it and you'll see \"Fixed\" here. Keep going with your order.", "ok");
-    fixCheckDone();   // Tyler/Claude 12/17: show the "working on it" signal right away
+    // Tyler 12/17: show the big "Claude is fixing it" card right away (not a small line that blends in)
+    fixWorkShow([{ said, created_at: new Date().toISOString() }]);
+    fixPending = Math.max(fixPending, 1);
+    fixCheckDone();
     return true;
   } catch (e) { _say(`Couldn't send it: ${e.message}`, "bad"); return false; }
 }
@@ -3352,9 +3394,9 @@ $("fixText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.sh
 $("fixSend").onclick = async () => {
   const t = $("fixText").value.trim();
   if (!t) { $("fixText").focus(); return; }
-  $("fixSend").disabled = true;
+  const b = $("fixSend"); b.disabled = true; b.replaceChildren(el("span", { className: "spin" }), " Sending…");
   if (await fixSend(fixKind, t)) show("fixBox", false);
-  $("fixSend").disabled = false;
+  b.disabled = false; b.textContent = "Send";
 };
 
 // "Fixed: ..." for anything done since this person last looked (checked when the panel opens and every 5 minutes).
@@ -3365,11 +3407,45 @@ async function fixCheckDone() {
   // Tyler/Claude 12/17 (fix-it #19): show "Claude is working on it" while a request is waiting, then the Fixed note replaces it.
   const pend = (rows || []).filter((r) => ["new", "working"].includes(r.status));
   fixPending = pend.length;
-  if (pend.length) { $("fixWorkText").textContent = `Claude is working on: "${String(pend[0].said).slice(0, 80)}"${pend.length > 1 ? ` (+${pend.length - 1} more)` : ""}. Keep going, it will say when it's done.`; show("fixWork"); }
-  else show("fixWork", false);
-  fixNoteQ = (rows || []).filter((r) => !r.seen_at && ["fixed", "wont_fix", "needs_tyler"].includes(r.status) && r.answer);
+  // Tyler 12/17: no green "Fixed" notes to click OK on. A landed fix is marked seen and the panel shows
+  // "Fix is in, loading it" until it reloads with it.
+  const landed = (rows || []).filter((r) => !r.seen_at && r.status === "fixed");
+  landed.forEach((r) => rpc("fix_request_seen", { p_id: r.id }).catch(() => {}));
+  if (landed.length) fixLanding(landed[0]);
+  else if (pend.length) fixWorkShow(pend);
+  else if (!fixLandingOn) show("fixWork", false);
+  fixNoteQ = (rows || []).filter((r) => !r.seen_at && ["wont_fix", "needs_tyler"].includes(r.status) && r.answer);
   fixNoteNext();
-  if (fixNoteQ.some((r) => r.status === "fixed")) updateIfNewer("fix");   // a fix landed: load it now
+}
+function fixWorkShow(pend) {
+  if (fixLandingOn) return;
+  const first = pend[0], mins = Math.max(0, Math.round((Date.now() - new Date(first.created_at || Date.now()).getTime()) / 60000));
+  $("fixWork").className = "fix-ask working";
+  $("fixWorkText").replaceChildren(
+    el("div", { className: "fw-head" }, el("span", { className: "fw-spin" }), el("b", { textContent: "Claude is fixing it" }), el("small", { textContent: mins ? `${mins} min` : "just now" })),
+    el("div", { className: "fw-what", textContent: `"${String(first.said).slice(0, 120)}"${pend.length > 1 ? `  (+${pend.length - 1} more)` : ""}` }),
+    el("div", { className: "fw-sub", textContent: "Keep going with your order. Reid Buy refreshes by itself when the fix is in." }));
+  show("fixWork");
+}
+// The fix is done: say so right away and keep saying it until the new copy loads (GitHub can take a minute).
+let fixLandingOn = false;
+async function fixLanding(r) {
+  if (fixLandingOn) return;
+  fixLandingOn = true;
+  const sub = el("div", { className: "fw-sub", textContent: "Loading it now. Reid Buy refreshes by itself in a moment and picks up where you are." });
+  $("fixWork").className = "fix-ask landing";
+  $("fixWorkText").replaceChildren(
+    el("div", { className: "fw-head" }, el("span", { className: "fw-spin" }), el("b", { textContent: "Fix is in. Updating Reid Buy…" })),
+    el("div", { className: "fw-what", textContent: `"${String(r.said).slice(0, 120)}"` }), sub);
+  show("fixWork");
+  const t0 = Date.now();
+  while (Date.now() - t0 < 4 * 60000) {
+    if (coWorking()) sub.textContent = "Claude finishes this checkout step first, then Reid Buy refreshes with the fix.";
+    await updateIfNewer("fix", true);
+    if (updating) return;
+    await sleep(4000);
+  }
+  fixLandingOn = false; show("fixWork", false);   // a fix on the server side only: nothing to reload
 }
 function fixNoteNext() {
   const r = fixNoteQ[0];
@@ -3381,4 +3457,4 @@ function fixNoteNext() {
 $("fixNoteOk").onclick = () => { const r = fixNoteQ.shift(); if (r) rpc("fix_request_seen", { p_id: r.id }).catch(() => {}); fixNoteNext(); };
 setInterval(fixCheckDone, 5 * 60000);
 // Tyler/Claude 12/17: while a request is pending, check every 20 seconds so "Fixed" shows as soon as it lands.
-setInterval(() => { if (fixPending) fixCheckDone(); }, 20000);
+setInterval(() => { if (fixPending && !fixLandingOn) fixCheckDone(); }, 10000);   // Tyler 12/17: was 20s

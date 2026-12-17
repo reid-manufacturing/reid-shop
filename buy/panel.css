@@ -493,3 +493,26 @@ body.simple-cart #gathering[hidden] { display:none !important; }
 .home-more > summary { cursor: pointer; color: #666; font-size: 13px; padding: 10px 2px; list-style: none; text-align: center; }
 .home-more > summary::-webkit-details-marker { display: none; }
 .co-box .two { flex-wrap:wrap; } .co-box .two > * { flex:1 1 40%; }
+
+/* Tyler 12/17: a real Send button (Enter works too), not a tiny arrow */
+.chat-input .send.send-big { width:auto; height:36px; padding:0 16px; border-radius:18px; font-size:14px; }
+/* Tyler 12/17: the reply box lives at the bottom in chat; one place to type */
+.bub .co-chat { display:none; }
+/* Tyler 12/17: Fix it status is a card of its own: big spinner, bold title, the request in its own box */
+.fix-ask.working, .fix-ask.landing { display:block; padding:10px 12px; border-width:2px; font-size:13px; }
+.fix-ask.landing { background:#e8f1ff; border-color:#4f7fd9; }
+.fw-head { display:flex; align-items:center; gap:10px; font-size:15px; }
+.fw-head small { margin-left:auto; color:#6b6b6b; font-size:12px; }
+.fw-spin { flex:none; width:22px; height:22px; border-radius:50%; border:3px solid rgba(0,0,0,.12); border-top-color:#c58a00; animation:fwspin .8s linear infinite; }
+.fix-ask.landing .fw-spin { border-top-color:#2f62c9; }
+@keyframes fwspin { to { transform:rotate(360deg); } }
+.fw-what { margin:8px 0 6px; padding:6px 8px; background:rgba(255,255,255,.75); border-left:3px solid #c58a00; border-radius:4px; font-style:italic; color:#333; }
+.fix-ask.landing .fw-what { border-left-color:#2f62c9; }
+.fw-sub { color:#555; font-size:12px; }
+.fix-ask.working #fixWorkText::before { content:none; }
+/* job picker: look everywhere / pick later */
+.job-foot { display:flex; flex-direction:column; gap:6px; padding:10px 0 4px; }
+.job-foot button { width:100%; }
+.job-finding { display:flex; align-items:center; gap:8px; font-size:13px; color:#555; }
+.warn-txt { color:#a15c00; }
+button .spin, .job-finding .spin { display:inline-block; vertical-align:middle; }

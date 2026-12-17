@@ -3075,6 +3075,11 @@ async function updateIfNewer(why = "") {
   updating = true;
   await store.set("updateTry", { v, at: Date.now() }).catch(() => {});
   await saveResume(why || `update to ${v}`);
+  // Tyler/Claude 12/17 (fix-it #20): tell people it's updating, instead of the panel just blinking. The "just updated" note shows after the reload.
+  const ov = document.createElement("div"); ov.className = "updating-ov";
+  ov.innerHTML = '<div class="updating-box"><div class="updating-spin">⏳</div><b>Hang tight, we\'re updating Reid Buy</b><div>A fix just landed. This takes a few seconds, and you\'ll pick up right where you were.</div></div>';
+  document.body.append(ov);
+  await sleep(1800);
   const u = new URL(location.href); u.searchParams.set("t", Date.now()); location.replace(u.href);   // a fresh copy, not the cached one
 }
 // Checked when a fix lands (fixCheckDone), when the panel comes back into view, and once a minute (a tiny file, free).

@@ -1219,6 +1219,14 @@ async function coReady(r, tabId) {
   if (current && r.review) { current.seenShip = ship; current.seenTax = taxSeen; }   // saved with the order if the confirmation leaves them out
   const itemsSeen = Number(r.review?.items_subtotal) > 0 ? Number(r.review.items_subtotal) : seen > 0 ? seen - ship - taxSeen : 0;
   const off = want > 0 && itemsSeen > 0 && itemsSeen - want > Math.max(1, want * 0.02);
+  // Tyler/Claude 12/17 (fix-it #16, PO-100094): an item added to the cart midway showed a red mismatch. The cart is the
+  // buyer's, so read it into the PO on its own (max 2 tries per tap), then run checkout again, instead of a red dead end.
+  if (off && coAuto < 2 && current?.status !== "ordered") {
+    coAuto++;
+    coLog("The page has more items than the PO. Reading the whole cart into the PO…");
+    if (await rereadCart() && current?.status !== "ordered" && !coWorking()) runCheckout(true);
+    return;
+  }
   // Things Claude lists that are fine: a coupon / discount that lowers the price, or an optional box the page doesn't have.
   const isFine = (t) => (/coupon|discount|promo|saving|you save|lower(s|ed)? (the|it|price)/i.test(t) && !/higher|more than|extra charge|added fee/i.test(t))
     || (/shipping|delivery (fee|charge)|freight|sales tax|\btax\b/i.test(t) && !/item|quantit|qty|backorder|address|wrong|missing|exempt/i.test(t))
@@ -2409,7 +2417,8 @@ async function rereadCart() {
     coStop(wasWorking ? "PO updated. Picking checkout back up…" : `PO updated: it matches the cart. Check out when you're ready (PO box: ${current.po_number}).`);
     if (!wasWorking) show("coAgain", false);
     if (wasWorking) runCheckout(true);
-  } catch (e) { coLog(e.message, true); coStop("Cart not re-read. Nothing changed on the PO."); }
+    return true;
+  } catch (e) { coLog(e.message, true); coStop("Cart not re-read. Nothing changed on the PO."); return false; }
   finally { b.disabled = false; b.textContent = "↻ Read cart"; }
 }
 

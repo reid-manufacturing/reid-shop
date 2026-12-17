@@ -1160,7 +1160,7 @@ async function runCheckout(auto = false) {
   if (auto !== true) coAuto = 0;   // a tap from the buyer starts the count over
   const run = ++coRun;
   const t = await activeTab();
-  if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the vendor's cart or checkout page first.", "warn"); return; }
+  if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the vendor's cart or checkout page first.", "warn"); coInChat(); coLog("Claude: I can't see the vendor's page. Click the vendor's cart or checkout tab, then send your reply again.", true); return; }   // Tyler/Claude 12/17 (fix-it #33): was a silent stop
   coInChat();
   $("coStart").disabled = true; show("coAgain", false); show("coReady", false); show("coBox"); show("coStop"); $("coStop").textContent = "Pause";
   const spin = el("span", { className: "spin" });
@@ -2449,14 +2449,20 @@ $("coStop").onclick = () => coStop("Paused. Nothing is lost: type to Claude to c
 // Talk to Claude during checkout. While it's working, the message goes into its next step; while paused, it starts it again.
 async function coSend() {
   const text = $("coSay").value.trim();
-  if (!text || !current?.po_id) return;
+  if (!text) return;
+  // Tyler/Claude 12/17 (fix-it #33): the reply used to vanish with no answer (no open PO = silent return; while working = no sign it landed).
+  // Now every reply shows a "Claude: ..." line saying what happened, and a paused/stuck checkout always starts again.
+  if (!current?.po_id) { coInChat(); coLog("Claude: I don't have a PO open to work on. Open the PO first, then tell me again.", true); return; }
   $("coSay").value = ""; grow($("coSay"));
   coInChat(); coLog(`You: ${text}`, true);
   // Tyler 12/7: asking "do you have all the part numbers and photos?" made Claude start filling out the page.
   // Questions get an answer here and nothing on the page changes; only instructions go to the checkout.
   if (isQuestion(text)) { coAnswer(text); return; }
   coSaid.push(text.slice(0, 400));
-  if (!coWorking()) runCheckout(true);
+  if (coWorking()) { coLog("Claude: Got it. I'll use that on my very next step."); return; }
+  coLog("Claude: Got it. Picking up where it stopped…");
+  coAuto = 0;
+  runCheckout(true).catch((e) => { coLog(`Claude: couldn't carry on (${e.message}). Tap Keep going, or finish by hand on the page.`, true); show("coAgain"); });
 }
 const isQuestion = (t) => /\?\s*$/.test(t) || /^(do|does|did|is|are|was|were|what|what's|whats|how|can|could|which|where|who|why|when|will|would|should|have|has)\b/i.test(t.trim());
 async function coAnswer(q) {

@@ -2699,6 +2699,8 @@ new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes)
 // The chat box mic: outside the questions, what was heard stays in the box to check before sending.
 attachMic($("chatMic"), $("chatText"), (t) => { grow($("chatText")); if (chatLive()) voiceAnswer(t); }, { fresh: true });
 attachMic($("mic"), $("said"), () => understand(), { quietMs: 3000, maxMs: 60000, onLive: micLive });
+// Tyler/Claude 12/17: Enter in the tap-to-talk box sends it (same as "Turn into items"); Shift+Enter still makes a new line.
+$("said").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("understand").disabled) understand(); } });
 
 let rawSaid = null;
 async function understand() {

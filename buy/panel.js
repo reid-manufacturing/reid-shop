@@ -38,8 +38,8 @@ function screen(name) {
   // Leaving a phone order: half-answered questions go away, and the vendor goes back to the website in front.
   if (name === "home" && wz?.quick) { chatLive()?.remove(); closeWiz(); wz = null; }
   if (name === "home" && site?.quick) { site = null; setTimeout(() => refreshSite(), 0); }
-  show("home", name === "home"); show("build", name === "build"); show("issued", name === "issued");
-  show("vendorBox", name !== "issued");
+  show("home", name === "home"); show("build", name === "build"); show("issued", name === "issued"); show("jobScreen", name === "job");
+  show("vendorBox", name !== "issued" && name !== "job");
   show("startOver", name !== "home");
   window.scrollTo(0, 0);
   dock(true);   // Tyler 12/7: one flow. The chat stays at the bottom on every screen, the PO screen too.
@@ -161,45 +161,97 @@ $("goQuick").onclick = () => {
 };
 
 // ---------------- Buy for a job (Tyler 12/17, Chris's idea) ----------------
-// Pick the job -> the office server reads its MASTER TAKEOFF PDFs on the M drive -> hardware added up, rounded to
-// whole boxes, split by vendor, with anything already on a PO for this job -> "Fill cart" has Claude put the parts
-// in that vendor's cart by part number (quick order). Chris still checks the cart and gets the PO the normal way.
-let jobBuy = null;
-$("goJob").onclick = () => { show("jobBox", $("jobBox").hidden); if (!$("jobBox").hidden) $("jobNum").focus(); };
+// Type -> matching jobs pop up -> tap one -> the office server finds its MASTER TAKEOFF PDFs on the M drive and the
+// buy list builds by itself from the real ones (test/backup copies left out). Takeoffs show as chips: tap to leave one
+// out or put it back. Hardware is added up, rounded to whole boxes, split by vendor, with anything already on a PO
+// for the job unticked. "Fill cart" has Claude add the parts to that vendor's cart by part number.
+let jobBuy = null, jobTimer = null, jobSeq = 0, jobBSeq = 0;
+const jobMoney = (n) => n == null ? "" : money(n);
+$("goJob").onclick = () => { screen("job"); if (!jobBuy) $("jobNum").focus(); };
+$("jobBack").onclick = () => screen("home");
 const jobSay = (text, spin = false) => { show("jobStatus", !!text); $("jobStatus").replaceChildren(...(spin ? [el("span", { className: "spin" })] : []), text || ""); };
-$("jobNum").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("jobFind").click(); } };
-$("jobFind").onclick = async () => {
-  const job = $("jobNum").value.trim();
-  if (!job) { jobSay("Type the job number, like 26-1170."); return; }
-  show("jobTakeoffs", false); $("jobList").replaceChildren();
-  jobSay("Looking in the job's folder on the server…", true);
-  let r;
-  try { r = await service({ action: "job_takeoffs", job }); } catch (e) { jobSay(e.message); return; }
-  if (!r.takeoffs?.length) { jobSay(`No master takeoff found for ${r.job} on the M drive.`); return; }
-  jobBuy = { job: r.job };
-  jobSay("");
-  $("jobTkList").replaceChildren(...r.takeoffs.map((tk) => {
-    const cb = el("input", { type: "checkbox", checked: !tk.side_copy });
-    cb.dataset.path = tk.path;
-    const name = tk.file.replace(/\.pdf$/i, "").replace(/^MASTER TAKEOFF( ESTIMATING)?\s*-?\s*/i, "") || tk.file;
-    return el("li", { className: tk.side_copy ? "side" : "" }, cb,
-      el("label", {}, el("b", { textContent: name }), el("br"), el("small", { className: "sub", textContent: `${tk.folder}${tk.side_copy ? " (test/backup copy)" : ""} · ${String(tk.modified).slice(0, 10)}` })));
-  }));
-  show("jobTakeoffs");
+$("jobNum").oninput = () => {
+  clearTimeout(jobTimer);
+  const q = $("jobNum").value.trim();
+  if (q.length < 2) { show("jobSugg", false); return; }
+  jobTimer = setTimeout(() => jobSuggest(q), 300);
 };
-$("jobMake").onclick = async () => {
-  const paths = [...$("jobTkList").querySelectorAll("input:checked")].map((c) => c.dataset.path);
-  if (!paths.length) { jobSay("Tick at least one takeoff."); return; }
-  $("jobMake").disabled = true; $("jobList").replaceChildren();
+$("jobNum").onkeydown = (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  const first = $("jobSugg").querySelector("li");
+  if (first && !$("jobSugg").hidden) first.click(); else jobSuggest($("jobNum").value.trim());
+};
+async function jobSuggest(q) {
+  const seq = ++jobSeq;
+  let r;
+  try { r = await service({ action: "find_job", q }); } catch (e) { r = { jobs: [] }; }
+  if (seq !== jobSeq) return;
+  const jobs = (r.jobs || []).slice(0, 8);
+  const items = jobs.map((j) => {
+    const li = el("li", {}, el("b", { textContent: `${j.job_number} ${j.name || ""}`.trim() }),
+      el("small", { textContent: [j.customer_name, j.closed ? "closed" : ""].filter(Boolean).join(" · ") }));
+    li.onclick = () => jobPick(j);
+    return li;
+  });
+  // A job number typed in full still works even if the job list doesn't have it yet.
+  if (!jobs.length && /\d{2}-?\d{4}/.test(q)) {
+    const li = el("li", {}, el("b", { textContent: `Look for ${q} on the M drive` }), el("small", { textContent: "Not in the job list yet" }));
+    li.onclick = () => jobPick({ job_number: q, name: "" });
+    items.push(li);
+  }
+  if (!items.length) items.push(el("li", { className: "sub", textContent: "No job matches that." }));
+  $("jobSugg").replaceChildren(...items);
+  show("jobSugg");
+}
+async function jobPick(j) {
+  show("jobSugg", false);
+  $("jobNum").value = "";
+  jobBuy = { job: j.job_number, title: `${j.job_number} ${j.name || ""}`.trim(), takeoffs: [], on: new Set() };
+  $("jobPicked").textContent = jobBuy.title; show("jobPicked");
+  show("jobChips", false); $("jobList").replaceChildren();
+  jobSay("Finding the master takeoffs on the server…", true);
+  let r;
+  try { r = await service({ action: "job_takeoffs", job: j.job_number }); } catch (e) { jobSay(e.message); return; }
+  if (!r.takeoffs?.length) { jobSay(`No master takeoff in this job's Microvellum folder yet.`); return; }
+  jobBuy.job = r.job;
+  jobBuy.takeoffs = r.takeoffs;
+  const real = r.takeoffs.filter((t) => !t.side_copy);
+  jobBuy.on = new Set((real.length ? real : r.takeoffs).map((t) => t.path));
+  renderJobChips();
+  jobBuild();
+}
+const tkName = (tk) => tk.file.replace(/\.pdf$/i, "").replace(/^MASTER TAKEOFF( ESTIMATING)?\s*-?\s*/i, "").trim() || tk.file;
+function renderJobChips() {
+  const real = jobBuy.takeoffs.filter((t) => !t.side_copy), side = jobBuy.takeoffs.filter((t) => t.side_copy);
+  const chip = (tk) => {
+    const b = el("button", { className: `chip${jobBuy.on.has(tk.path) ? " on" : " off"}`, textContent: tkName(tk), title: `${tk.folder}\\${tk.file} · ${String(tk.modified).slice(0, 10)}` });
+    b.onclick = () => { jobBuy.on.has(tk.path) ? jobBuy.on.delete(tk.path) : jobBuy.on.add(tk.path); renderJobChips(); jobBuild(); };
+    return b;
+  };
+  const kids = (real.length ? real : side).map(chip);
+  if (real.length && side.length) {
+    const more = el("button", { className: "chip", textContent: jobBuy.showSide ? "Hide test copies" : `+ ${side.length} test/backup copies` });
+    more.onclick = () => { jobBuy.showSide = !jobBuy.showSide; renderJobChips(); };
+    kids.push(more);
+    if (jobBuy.showSide) kids.push(...side.map((tk) => { const c = chip(tk); c.textContent = `${tkName(tk)} (${tk.folder.replace(/^.*?Residence\s*-?\s*/i, "") || "copy"})`; return c; }));
+  }
+  $("jobChips").replaceChildren(el("span", { className: "sub", textContent: "Takeoffs (tap to leave one out):" }), ...kids);
+  show("jobChips");
+}
+async function jobBuild() {
+  const paths = [...jobBuy.on];
+  const seq = ++jobBSeq;
+  if (!paths.length) { $("jobList").replaceChildren(); jobSay("Tap a takeoff to include it."); return; }
   jobSay(`Reading ${paths.length} takeoff${paths.length === 1 ? "" : "s"}…`, true);
   let r;
-  try { r = await service({ action: "job_buy_list", job: jobBuy.job, paths }); } catch (e) { jobSay(e.message); $("jobMake").disabled = false; return; }
-  $("jobMake").disabled = false;
-  jobBuy = { ...jobBuy, ...r };
+  try { r = await service({ action: "job_buy_list", job: jobBuy.job, paths }); } catch (e) { if (seq === jobBSeq) jobSay(e.message); return; }
+  if (seq !== jobBSeq) return;
+  Object.assign(jobBuy, { vendors: r.vendors, sheets: r.sheets, edgebanding: r.edgebanding });
   const n = r.vendors.reduce((s, v) => s + v.lines.length, 0);
-  jobSay(`${n} hardware items from ${paths.length} takeoff${paths.length === 1 ? "" : "s"}${r.failed?.length ? ` (${r.failed.length} couldn't be read)` : ""}. Untick anything you don't want.`);
+  jobSay(n ? `${n} hardware items. Untick anything you don't want, then fill each vendor's cart.${r.failed?.length ? ` (${r.failed.length} takeoff couldn't be read.)` : ""}` : "No hardware on these takeoffs.");
   renderJobList();
-};
+}
 function renderJobList() {
   const r = jobBuy; const out = [];
   r.vendors.forEach((v, vi) => {
@@ -207,14 +259,14 @@ function renderJobList() {
       const cb = el("input", { type: "checkbox", checked: !l.already_on_po });
       l.skip = !cb.checked;
       cb.onchange = () => { l.skip = !cb.checked; };
-      return el("div", { className: "job-line" }, cb,
+      return el("label", { className: "job-line" }, cb,
         el("div", {}, el("div", { textContent: l.description }), el("div", { className: "pn", textContent: [l.part || "no part #", l.pack].filter(Boolean).join(" · ") }),
           l.already_on_po ? el("div", { className: "had", textContent: `Already on ${l.already_on_po.pos.join(", ")} (${l.already_on_po.qty})` }) : null),
         el("div", { className: "q" }, el("b", { textContent: l.pack_size > 1 ? `${l.boxes} box${l.boxes === 1 ? "" : "es"}` : `${l.buy_qty}` }),
-          el("div", { className: "pn", textContent: l.pack_size > 1 ? `need ${l.qty}` : "" }), el("div", { className: "pn", textContent: money(l.est_cost) })));
+          el("div", { className: "pn", textContent: l.pack_size > 1 ? `need ${l.qty}` : "" }), el("div", { className: "pn", textContent: jobMoney(l.est_cost) })));
     });
     const canFill = !!v.site?.domain && v.lines.some((l) => l.part);
-    const fill = canFill ? el("button", { className: "chip strong", textContent: `✦ Fill ${v.vendor_name || v.vendor} cart` }) : null;
+    const fill = canFill ? el("button", { className: "chip strong", textContent: `✦ Fill cart` }) : null;
     if (fill) fill.onclick = () => fillJobCart(vi);
     out.push(el("div", { className: "job-vendor" },
       el("div", { className: "job-vhead" }, el("span", {}, v.vendor_name || v.vendor, " ", el("small", { textContent: `${v.lines.length} items · about ${money(v.est_total)}` })), fill),
@@ -222,7 +274,7 @@ function renderJobList() {
       ...rows));
   });
   const other = (title, items, line) => items?.length ? el("details", { className: "job-other" }, el("summary", { textContent: `${title} (${items.length})` }),
-    ...items.map((x) => el("div", { className: "job-line" }, el("span"), el("div", { textContent: line(x) }), el("div", { className: "q", textContent: money(x.ext) })))) : null;
+    ...items.map((x) => el("div", { className: "job-line" }, el("span"), el("div", { textContent: line(x) }), el("div", { className: "q", textContent: jobMoney(x.ext) })))) : null;
   out.push(other("Sheet goods", r.sheets, (s) => `${s.qty} × ${s.description}${s.width ? ` ${s.width}×${s.length}` : ""}${s.vendor ? ` · ${s.vendor}` : ""}${s.part ? ` · #${s.part}` : ""}  (${s.from})`));
   out.push(other("Edgebanding", r.edgebanding, (e) => `${e.rolls ?? "?"} roll(s) ${e.description}${e.vendor ? ` · ${e.vendor}` : ""}${e.part ? ` · #${e.part}` : ""}  (${e.from})`));
   $("jobList").replaceChildren(...out.filter(Boolean));
@@ -239,8 +291,8 @@ async function fillJobCart(vi) {
     await chrome.tabs.update(t.id, { url: v.site.cart_url && /^https?:/.test(v.site.cart_url) ? v.site.cart_url : `https://www.${host}/` }).catch(() => {});
     await waitForTab(t.id, 12000);
   }
-  // Claude's task box is under More: open it so the steps show.
-  $("homeMore").open = true; show("taskBox");
+  // Claude's steps show in the task box under More on the home screen.
+  screen("home"); $("homeMore").open = true; show("taskBox");
   const chunks = []; for (let i = 0; i < want.length; i += 8) chunks.push(want.slice(i, i + 8));
   const next = (k) => {
     if (k >= chunks.length) {

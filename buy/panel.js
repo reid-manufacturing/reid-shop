@@ -1168,7 +1168,9 @@ async function runCheckout(auto = false) {
       try { r = await service({ action: "checkout_step", po_id: current.po_id, page: snap, history }); svcErr = null; break; }
       catch (e) { svcErr = e; if (run !== coRun) return; await sleep(2500); if (run !== coRun) return; }
     }
-    if (svcErr) { coStop(`Claude stopped: ${svcErr.message}. Type anything to Claude below and it picks checkout back up.`); return; }
+    // Tyler/Claude 12/17 (fix-it #23, PO-100096): after the 3 tries the buyer tapped again and had "no way to continue". Put a visible
+    // Keep going button up (not just "type to Claude") and say plainly they can also finish by hand on the page.
+    if (svcErr) { coStop(`Claude couldn't answer (${svcErr.message}). Tap Keep going to try again, or finish checkout by hand on the page.`); show("coAgain"); return; }
     if (run !== coRun) return;
     // The cart is the buyer's: if it doesn't match the PO, read the cart into the PO and keep going (no tap).
     if (r.state === "your_turn" && r.need === "cart") {

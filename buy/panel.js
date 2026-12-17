@@ -1127,7 +1127,7 @@ function coStop(msg) {
   coPlaceFor = null; cancelPlace().catch(() => {});
   if (msg === "") { show("coBox", false); $("coLog").replaceChildren(); show("coReady", false); $("coStart").disabled = false; return; }
   if (msg) $("coStatus").textContent = msg;
-  $("coStart").disabled = false; show("coAgain", true); show("coStop", false);
+  $("coStart").disabled = false; show("coAgain", false); show("coStop", false);   // Tyler/Claude 12/17: no Keep going button; typing to Claude carries on
   $("coStop").textContent = "Pause";
 }
 async function waitForTab(tabId, ms = 8000) {
@@ -1152,7 +1152,7 @@ async function runCheckout(auto = false) {
   coLive = run;
   const history = [];
   let stuckOnce = false, robotChecked = false;
-  for (let step = 1; step <= 30; step++) {
+  for (let step = 1; step <= 60; step++) {   // Tyler/Claude 12/17: 60 steps (was 30) so it keeps going without asking
     if (run !== coRun) return;
     while (coSaid.length) history.push({ buyer_says: coSaid.shift() });
     let snap;
@@ -1194,7 +1194,7 @@ async function runCheckout(auto = false) {
     }
     if (r.state === "stuck" && /confirmation|order (was |has been )?placed|thank you for your order/i.test(r.say || "") && await captureOrder(t.id, { fromCheckout: true })) return;
     if ((r.state === "stuck" || !r.actions?.length) && !stuckOnce) { stuckOnce = true; await waitForTab(t.id, 3000); continue; }   // one more look before giving up
-    if (r.state === "stuck" || !r.actions?.length) { coStop(r.say ? "Stopped. Finish by hand, or press Keep going." : "Not sure what to do here. Finish by hand, or press Keep going."); return; }
+    if (r.state === "stuck" || !r.actions?.length) { coStop(r.say ? "Stopped. Finish by hand, or type to Claude and it carries on." : "Not sure what to do here. Finish by hand, or type to Claude and it carries on."); return; }
     stuckOnce = false;
     let done = [];
     try { [{ result: done }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [r.actions] }); }
@@ -1203,12 +1203,12 @@ async function runCheckout(auto = false) {
     if (done?.some((d) => d.why?.startsWith("final"))) { coReady(r, t.id); return; }
     await waitForTab(t.id, r.actions.some((a) => a.do === "click") ? 9000 : 1500);
   }
-  coStop("That took a lot of steps. Check the page and finish by hand, or press Keep going.");
+  coStop("That took a lot of steps. Check the page and finish by hand, or type to Claude and it carries on.");
 }
 async function coReady(r, tabId) {
   coRun++;
   show("coStop", false);   // nothing to pause on the review: the next tap is Place order
-  $("coStart").disabled = false; show("coAgain", true);
+  $("coStart").disabled = false; show("coAgain", false);
   $("coStatus").textContent = "Ready for you.";
   const want = Number(current.total) || 0;
   const seen = Number(r.review?.total);
@@ -2355,7 +2355,7 @@ $("taskApprove").onclick = async () => {
 };
 $("taskNo").onclick = () => { tkPending = null; tkLog("Not saved.", true); tkStop("Stopped. Nothing was saved."); };
 $("coAgain").onclick = runCheckout;
-$("coStop").onclick = () => coStop("Paused. Nothing is lost: press Keep going, type to Claude, or change the cart and tap ↻ Read cart.");
+$("coStop").onclick = () => coStop("Paused. Nothing is lost: type to Claude to carry on, or change the cart and tap ↻ Read cart.");
 // Talk to Claude during checkout. While it's working, the message goes into its next step; while paused, it starts it again.
 async function coSend() {
   const text = $("coSay").value.trim();
@@ -3233,6 +3233,8 @@ $("fixBtn").onclick = () => {
   show("fixAsk", false); show("fixBox"); window.scrollTo(0, 0); $("fixText").focus();
 };
 $("fixCancel").onclick = () => show("fixBox", false);
+// Tyler/Claude 12/17: Enter sends the Fix it / Add it box (Shift+Enter = new line).
+$("fixText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); $("fixSend").click(); } });
 $("fixSend").onclick = async () => {
   const t = $("fixText").value.trim();
   if (!t) { $("fixText").focus(); return; }

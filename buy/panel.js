@@ -1151,6 +1151,11 @@ async function waitForTab(tabId, ms = 8000) {
   }
   await sleep(500);
 }
+// Tyler/Claude 12/17 (fix-it #25, #26, #27, PO-100098): Richelieu's cart "Proceed to checkout" looked like a failed click on a slow load, then
+// Reid Buy opened a guessed /us/en/checkout (page-not-found). Rules: never open a guessed /checkout address when the page's own proceed
+// button was just clicked (or for Richelieu); wait for the button's own navigation; if a page says "not found", go back to the last good page.
+const GUESSED_CHECKOUT = /\/checkout\/?(\?.*)?$/i;
+const looksNotFound = (title, url) => /page not found|404|not found|can.?t be found|doesn.?t exist/i.test(title || "") || /\/(404|not-?found)\b/i.test(url || "");
 async function runCheckout(auto = false) {
   if (auto !== true) coAuto = 0;   // a tap from the buyer starts the count over
   const run = ++coRun;
@@ -1163,12 +1168,22 @@ async function runCheckout(auto = false) {
   coLive = run;
   const history = [];
   let stuckOnce = false, robotChecked = false;
+  let lastGood = null, backTries = 0, clickedLast = false;   // fix-it #25-27: last working page, and whether the last step clicked a button
   for (let step = 1; step <= 60; step++) {   // Tyler/Claude 12/17: 60 steps (was 30) so it keeps going without asking
     if (run !== coRun) return;
     while (coSaid.length) history.push({ buyer_says: coSaid.shift() });
     let snap;
     try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); }
     catch { coStop("Can't work on this page. Fill it in by hand."); return; }
+    // Tyler/Claude 12/17 (fix-it #26/#27): a "not found" page: go back to the last working page on its own (max 2 times), never a dead end.
+    if (looksNotFound(snap.title, snap.url)) {
+      if (lastGood && lastGood !== snap.url && backTries < 2) {
+        backTries++; coLog("That page wasn't found. Going back to the last page that worked.");
+        history.push({ step, url: snap.url, note: "That page was NOT FOUND (404). The add-on went back to " + lastGood + ". Do not open that address again; use the page's own buttons." });
+        try { await chrome.tabs.update(t.id, { url: lastGood }); } catch {}
+        await waitForTab(t.id, 9000); clickedLast = false; continue;
+      }
+    } else if (snap.url) lastGood = snap.url;
     // Already on the order confirmation (the order went through, maybe on another site than the PO's): catch it.
     if (looksLikeConfirmation(snap.url || t.url || "", snap.title || "") && await captureOrder(t.id, { fromCheckout: true })) return;
     let r;
@@ -1212,6 +1227,12 @@ async function runCheckout(auto = false) {
       $("coStatus").textContent = "Your call: tap an answer, or type to Claude.";
       $("coStart").disabled = false; show("coStop", false);
       return;
+    }
+    // fix-it #26/#27: ignore a guessed /checkout address after the proceed button was clicked (or on Richelieu); wait for its own navigation.
+    if (r.go_url && GUESSED_CHECKOUT.test(r.go_url) && (clickedLast || /richelieu\./i.test(r.go_url) || /richelieu\./i.test(snap.url || ""))) {
+      history.push({ step, url: snap.url, note: "The add-on did NOT open " + r.go_url + " (a guessed checkout address). Use the page's own Proceed to checkout button and wait for it." });
+      r = { ...r, go_url: null };
+      if (!r.actions?.length) { clickedLast = false; await waitForTab(t.id, 4000); continue; }
     }
     if (r.go_url && r.state === "working" && !r.actions?.length) {
       if (r.say) coLog(r.say);
@@ -1259,7 +1280,11 @@ async function runCheckout(auto = false) {
     history.push({ step, url: snap.url, did: r.actions.map((a, i) => ({ ...a, ok: done?.[i]?.ok, why: done?.[i]?.why })) });
     if (r.go_url) { await waitForTab(t.id, 1500); try { await chrome.tabs.update(t.id, { url: r.go_url }); } catch {} history.push({ step, note: "Opened " + r.go_url }); await waitForTab(t.id, 9000); continue; }
     if (done?.some((d) => d.why?.startsWith("final"))) { coReady(r, t.id); return; }
-    await waitForTab(t.id, r.actions.some((a) => a.do === "click") ? 9000 : 1500);
+    const clicked = r.actions.some((a) => a.do === "click");
+    await waitForTab(t.id, clicked ? 9000 : 1500);
+    clickedLast = clicked;
+    // fix-it #25: a click that returns the SAME page may just be a slow load. Wait and look again once before Claude sees it.
+    if (clicked) { let u2 = ""; try { u2 = (await chrome.tabs.get(t.id)).url || ""; } catch {} if (u2 && u2 === snap.url) { await sleep(3000); } }
   }
   coHeal("ran out of steps (60) without reaching the review page", history);
   coStop("That took a lot of steps. Check the page and finish by hand, or type to Claude and it carries on.");

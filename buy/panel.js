@@ -1161,8 +1161,14 @@ async function runCheckout(auto = false) {
     // Already on the order confirmation (the order went through, maybe on another site than the PO's): catch it.
     if (looksLikeConfirmation(snap.url || t.url || "", snap.title || "") && await captureOrder(t.id, { fromCheckout: true })) return;
     let r;
-    try { r = await service({ action: "checkout_step", po_id: current.po_id, page: snap, history }); }
-    catch (e) { coStop(`Claude stopped: ${e.message}`); return; }
+    // Tyler/Claude 12/17 (fix-it #22, PO-100096): "Why did Claude stop? I did not get to check out." A hiccup in Claude's service
+    // ended checkout on the first try. Try the step up to 3 times before stopping, and say what to do when it does.
+    let svcErr = null;
+    for (let tryN = 0; tryN < 3; tryN++) {
+      try { r = await service({ action: "checkout_step", po_id: current.po_id, page: snap, history }); svcErr = null; break; }
+      catch (e) { svcErr = e; if (run !== coRun) return; await sleep(2500); if (run !== coRun) return; }
+    }
+    if (svcErr) { coStop(`Claude stopped: ${svcErr.message}. Type anything to Claude below and it picks checkout back up.`); return; }
     if (run !== coRun) return;
     // The cart is the buyer's: if it doesn't match the PO, read the cart into the PO and keep going (no tap).
     if (r.state === "your_turn" && r.need === "cart") {

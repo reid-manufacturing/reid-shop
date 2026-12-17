@@ -1172,7 +1172,44 @@ async function runCheckout(auto = false) {
     // Keep going button up (not just "type to Claude") and say plainly they can also finish by hand on the page.
     if (svcErr) { coStop(`Claude couldn't answer (${svcErr.message}). Tap Keep going to try again, or finish checkout by hand on the page.`); show("coAgain"); return; }
     if (run !== coRun) return;
-    // The cart is the buyer's: if it doesn't match the PO, read the cart into the PO and keep going (no tap).
+    // Tyler 12/17: "know what I'm trying to do, help me do it, fix it." Claude fixes the PO itself, looks at other
+    // pages of the site, and asks only real decisions (tap answers).
+    if (r.po_fixed) {
+      if (r.po_fixed.error) { coLog("Couldn't update the PO: " + r.po_fixed.error, true); history.push({ step, note: "PO update failed: " + r.po_fixed.error }); }
+      else {
+        const fresh = r.po_fixed.lines.map((l) => ({ ...l, unit: l.unit || "each" }));
+        lines = fresh; renderPoLines(fresh);
+        current = { ...current, total: Number(r.po_fixed.subtotal || 0) + Number(r.po_fixed.tax || 0) + Number(r.po_fixed.shipping || 0) };
+        await store.set("currentPO", current);
+        const open = (await store.get("openPOs")) || {}; if (open[current.po_id]) { open[current.po_id] = current; await store.set("openPOs", open); }
+        renderIssued();
+        coLog(`✓ PO updated: ${r.po_fixed.why || "now matches the order"} (${money(r.po_fixed.subtotal)})`);
+        history.push({ step, note: `You updated the PO: ${r.po_fixed.why}. It now has ${fresh.length} lines, items ${r.po_fixed.subtotal}.` });
+      }
+    }
+    if (r.improve) coLog("💡 Sent an idea to Fix it: " + r.improve.slice(0, 140));
+    if (r.state === "ask") {
+      coRun++;
+      coLog(r.say || "Your call:", true);
+      const box = el("li", { className: "you" });
+      for (const c of (r.choices?.length ? r.choices : ["Keep going"])) {
+        const b = el("button", { textContent: c, className: "chip" });
+        b.onclick = () => { box.querySelectorAll("button").forEach((x) => (x.disabled = true)); coLog(c, true); coSaid.push(c); runCheckout(true); };
+        box.append(b, " ");
+      }
+      $("coLog").append(box); box.scrollIntoView({ block: "nearest" });
+      $("coStatus").textContent = "Your call: tap an answer, or type to Claude.";
+      $("coStart").disabled = false; show("coStop", false);
+      return;
+    }
+    if (r.go_url && r.state === "working" && !r.actions?.length) {
+      if (r.say) coLog(r.say);
+      history.push({ step, url: snap.url, note: "Opened " + r.go_url });
+      try { await chrome.tabs.update(t.id, { url: r.go_url }); } catch {}
+      await waitForTab(t.id, 9000);
+      continue;
+    }
+    // Older answer shape: the cart and PO differ. Read the cart into the PO and keep going.
     if (r.state === "your_turn" && r.need === "cart") {
       coLog((r.say || "The cart doesn't match the PO.").replace(/\s*Fix the cart.*$/i, ""));
       if (coAuto >= 2) { coStop("The cart and PO still don't match after two reads. Check the cart, then tap ↻ Read cart."); return; }
@@ -1201,6 +1238,7 @@ async function runCheckout(auto = false) {
       return;
     }
     if (r.state === "stuck" && /confirmation|order (was |has been )?placed|thank you for your order/i.test(r.say || "") && await captureOrder(t.id, { fromCheckout: true })) return;
+    if (r.state === "working" && !r.actions?.length && r.po_fixed && !r.po_fixed.error) { await waitForTab(t.id, 800); continue; }   // PO fixed this step: look again
     if ((r.state === "stuck" || !r.actions?.length) && !stuckOnce) { stuckOnce = true; await waitForTab(t.id, 3000); continue; }   // one more look before giving up
     if (r.state === "stuck" || !r.actions?.length) { coStop(r.say ? "Stopped. Finish by hand, or type to Claude and it carries on." : "Not sure what to do here. Finish by hand, or type to Claude and it carries on."); return; }
     stuckOnce = false;
@@ -1208,6 +1246,7 @@ async function runCheckout(auto = false) {
     try { [{ result: done }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [r.actions] }); }
     catch { done = []; }
     history.push({ step, url: snap.url, did: r.actions.map((a, i) => ({ ...a, ok: done?.[i]?.ok, why: done?.[i]?.why })) });
+    if (r.go_url) { await waitForTab(t.id, 1500); try { await chrome.tabs.update(t.id, { url: r.go_url }); } catch {} history.push({ step, note: "Opened " + r.go_url }); await waitForTab(t.id, 9000); continue; }
     if (done?.some((d) => d.why?.startsWith("final"))) { coReady(r, t.id); return; }
     await waitForTab(t.id, r.actions.some((a) => a.do === "click") ? 9000 : 1500);
   }

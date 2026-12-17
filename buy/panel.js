@@ -165,92 +165,84 @@ $("goQuick").onclick = () => {
 // buy list builds by itself from the real ones (test/backup copies left out). Takeoffs show as chips: tap to leave one
 // out or put it back. Hardware is added up, rounded to whole boxes, split by vendor, with anything already on a PO
 // for the job unticked. "Fill cart" has Claude add the parts to that vendor's cart by part number.
-let jobBuy = null, jobTimer = null, jobSeq = 0, jobBSeq = 0;
+let jobBuy = null, jobAll = null, jobBSeq = 0;
 const jobMoney = (n) => n == null ? "" : money(n);
-$("goJob").onclick = () => { screen("job"); if (!jobBuy) $("jobNum").focus(); };
+$("goJob").onclick = () => { screen("job"); if (!jobBuy) { show("jobSugg"); loadJobList(); $("jobNum").focus(); } };
 $("jobBack").onclick = () => screen("home");
-const jobSay = (text, spin = false) => { show("jobStatus", !!text); $("jobStatus").replaceChildren(...(spin ? [el("span", { className: "spin" })] : []), text || ""); };
-$("jobNum").oninput = () => {
-  clearTimeout(jobTimer);
-  const q = $("jobNum").value.trim();
-  if (q.length < 2) { show("jobSugg", false); return; }
-  jobTimer = setTimeout(() => jobSuggest(q), 300);
-};
-$("jobNum").onkeydown = (e) => {
-  if (e.key !== "Enter") return;
-  e.preventDefault();
-  const first = $("jobSugg").querySelector("li");
-  if (first && !$("jobSugg").hidden) first.click(); else jobSuggest($("jobNum").value.trim());
-};
-async function jobSuggest(q) {
-  const seq = ++jobSeq;
-  let r;
-  try { r = await service({ action: "find_job", q }); } catch (e) { r = { jobs: [] }; }
-  if (seq !== jobSeq) return;
-  const jobs = (r.jobs || []).slice(0, 8);
-  const items = jobs.map((j) => {
-    const li = el("li", {}, el("b", { textContent: `${j.job_number} ${j.name || ""}`.trim() }),
-      el("small", { textContent: [j.customer_name, j.closed ? "closed" : ""].filter(Boolean).join(" · ") }));
+// Tyler 12/17: while it works, it must be plain that it is working: a big spinning circle in a highlighted box.
+const jobSay = (text, spin = false) => { show("jobStatus", !!text); $("jobStatus").classList.toggle("busy", !!spin); $("jobStatus").replaceChildren(...(spin ? [el("span", { className: "job-spin" })] : []), el("span", { textContent: text || "" })); };
+// Tyler 12/17: "something I can scroll through to see which jobs are available ... as well as just typing it in."
+async function loadJobList() {
+  if (!jobAll) {
+    $("jobSugg").replaceChildren(el("li", { className: "job-status busy" }, el("span", { className: "job-spin" }), "Loading jobs…"));
+    try { jobAll = (await service({ action: "job_list" })).jobs || []; } catch (e) { jobAll = null; $("jobSugg").replaceChildren(el("li", { className: "sub", textContent: e.message })); return; }
+  }
+  renderJobSugg();
+}
+function renderJobSugg() {
+  const q = $("jobNum").value.trim().toLowerCase();
+  const words = q.split(/\s+/).filter(Boolean);
+  const list = (jobAll || []).filter((j) => { const hay = `${j.job_number} ${j.name || ""} ${j.customer_name || ""}`.toLowerCase(); return words.every((w) => hay.includes(w)); });
+  const items = list.slice(0, 200).map((j) => {
+    const li = el("li", { className: j.takeoffs ? "has" : "" },
+      j.takeoffs ? el("span", { className: "tk", textContent: `${j.takeoffs} takeoff${j.takeoffs === 1 ? "" : "s"}` }) : null,
+      el("b", { textContent: `${j.job_number} ${j.name || ""}`.trim() }),
+      el("small", { textContent: j.customer_name || (j.folder_only ? "Microvellum folder" : "") }));
     li.onclick = () => jobPick(j);
     return li;
   });
-  // A job number typed in full still works even if the job list doesn't have it yet.
-  if (!jobs.length && /\d{2}-?\d{4}/.test(q)) {
-    const li = el("li", {}, el("b", { textContent: `Look for ${q} on the M drive` }), el("small", { textContent: "Not in the job list yet" }));
+  if (!items.length && /\d{2}-?\d{4}/.test(q)) {
+    const li = el("li", {}, el("b", { textContent: `Look for ${q} on the M drive` }), el("small", { textContent: "Not in the list" }));
     li.onclick = () => jobPick({ job_number: q, name: "" });
     items.push(li);
   }
   if (!items.length) items.push(el("li", { className: "sub", textContent: "No job matches that." }));
   $("jobSugg").replaceChildren(...items);
-  show("jobSugg");
 }
+$("jobNum").oninput = () => { show("jobSugg"); if (jobAll) renderJobSugg(); else loadJobList(); };
+$("jobNum").onfocus = () => { show("jobSugg"); if (jobAll) renderJobSugg(); else loadJobList(); };
+$("jobNum").onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("jobSugg").querySelector("li[class], li")?.click(); } };
+const tkName = (tk) => tk.file.replace(/\.pdf$/i, "").replace(/^MASTER TAKEOFF( ESTIMATING)?\s*-?\s*/i, "").trim() || tk.file;
 async function jobPick(j) {
   show("jobSugg", false);
   $("jobNum").value = "";
-  jobBuy = { job: j.job_number, title: `${j.job_number} ${j.name || ""}`.trim(), takeoffs: [], on: new Set() };
+  jobBuy = { job: j.job_number, title: `${j.job_number} ${j.name || ""}`.trim(), takeoffs: [] };
   $("jobPicked").textContent = jobBuy.title; show("jobPicked");
   show("jobChips", false); $("jobList").replaceChildren();
   jobSay("Finding the master takeoffs on the server…", true);
   let r;
   try { r = await service({ action: "job_takeoffs", job: j.job_number }); } catch (e) { jobSay(e.message); return; }
-  if (!r.takeoffs?.length) { jobSay(`No master takeoff in this job's Microvellum folder yet.`); return; }
-  jobBuy.job = r.job;
-  jobBuy.takeoffs = r.takeoffs;
-  const real = r.takeoffs.filter((t) => !t.side_copy);
-  jobBuy.on = new Set((real.length ? real : r.takeoffs).map((t) => t.path));
-  renderJobChips();
-  jobBuild();
-}
-const tkName = (tk) => tk.file.replace(/\.pdf$/i, "").replace(/^MASTER TAKEOFF( ESTIMATING)?\s*-?\s*/i, "").trim() || tk.file;
-function renderJobChips() {
-  const real = jobBuy.takeoffs.filter((t) => !t.side_copy), side = jobBuy.takeoffs.filter((t) => t.side_copy);
-  const chip = (tk) => {
-    const b = el("button", { className: `chip${jobBuy.on.has(tk.path) ? " on" : " off"}`, textContent: tkName(tk), title: `${tk.folder}\\${tk.file} · ${String(tk.modified).slice(0, 10)}` });
-    b.onclick = () => { jobBuy.on.has(tk.path) ? jobBuy.on.delete(tk.path) : jobBuy.on.add(tk.path); renderJobChips(); jobBuild(); };
-    return b;
-  };
-  const kids = (real.length ? real : side).map(chip);
-  if (real.length && side.length) {
-    const more = el("button", { className: "chip", textContent: jobBuy.showSide ? "Hide test copies" : `+ ${side.length} test/backup copies` });
-    more.onclick = () => { jobBuy.showSide = !jobBuy.showSide; renderJobChips(); };
-    kids.push(more);
-    if (jobBuy.showSide) kids.push(...side.map((tk) => { const c = chip(tk); c.textContent = `${tkName(tk)} (${tk.folder.replace(/^.*?Residence\s*-?\s*/i, "") || "copy"})`; return c; }));
-  }
-  $("jobChips").replaceChildren(el("span", { className: "sub", textContent: "Takeoffs (tap to leave one out):" }), ...kids);
+  if (!r.takeoffs?.length) { jobSay("No master takeoff in this job's Microvellum folder yet. Pick another job above."); show("jobSugg"); return; }
+  jobBuy.job = r.job; jobBuy.takeoffs = r.takeoffs;
+  jobSay("");
+  // Nothing is pre-ticked (Tyler 12/17): the buyer ticks the takeoffs they want.
+  $("jobTkList").replaceChildren(...r.takeoffs.map((tk) => {
+    const cb = el("input", { type: "checkbox" });
+    cb.dataset.path = tk.path;
+    cb.onchange = () => { const n = $("jobTkList").querySelectorAll("input:checked").length; $("jobMake").disabled = !n; $("jobMake").textContent = n ? `✦ Make the buy list (${n})` : "✦ Make the buy list"; };
+    return el("li", {}, el("label", {}, cb, el("span", {}, el("b", { textContent: tkName(tk) }),
+      el("small", { textContent: `${tk.folder}${tk.side_copy ? " · test/backup copy" : ""} · ${String(tk.modified).slice(0, 10)}` }))));
+  }));
+  $("jobMake").disabled = true; $("jobMake").textContent = "✦ Make the buy list";
   show("jobChips");
 }
+$("jobPicked").onclick = () => { show("jobSugg"); loadJobList(); };
+$("jobMake").onclick = () => jobBuild();
 async function jobBuild() {
-  const paths = [...jobBuy.on];
+  const paths = [...$("jobTkList").querySelectorAll("input:checked")].map((c) => c.dataset.path);
+  if (!paths.length) { jobSay("Tick at least one takeoff."); return; }
   const seq = ++jobBSeq;
-  if (!paths.length) { $("jobList").replaceChildren(); jobSay("Tap a takeoff to include it."); return; }
+  $("jobMake").disabled = true; $("jobList").replaceChildren();
   jobSay(`Reading ${paths.length} takeoff${paths.length === 1 ? "" : "s"}…`, true);
   let r;
-  try { r = await service({ action: "job_buy_list", job: jobBuy.job, paths }); } catch (e) { if (seq === jobBSeq) jobSay(e.message); return; }
+  try { r = await service({ action: "job_buy_list", job: jobBuy.job, paths }); } catch (e) { if (seq === jobBSeq) { jobSay(e.message); $("jobMake").disabled = false; } return; }
   if (seq !== jobBSeq) return;
+  $("jobMake").disabled = false;
   Object.assign(jobBuy, { vendors: r.vendors, sheets: r.sheets, edgebanding: r.edgebanding });
   const n = r.vendors.reduce((s, v) => s + v.lines.length, 0);
   jobSay(n ? `${n} hardware items. Untick anything you don't want, then fill each vendor's cart.${r.failed?.length ? ` (${r.failed.length} takeoff couldn't be read.)` : ""}` : "No hardware on these takeoffs.");
   renderJobList();
+  $("jobList").scrollIntoView({ behavior: "smooth", block: "start" });
 }
 function renderJobList() {
   const r = jobBuy; const out = [];

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid Buy</title>
-<meta name="reid-buy-version" content="1.0.21">
+<meta name="reid-buy-version" content="1.0.22">
 <meta name="robots" content="noindex">
 <script>
   // Reid Buy screens (Tyler 12/15/2026). They only work inside the Reid Buy Chrome add-on.
@@ -137,10 +137,10 @@
   <div id="jobScreen" hidden>
     <div class="bar"><button id="jobBack" class="icon" title="Back">←</button><span>Buy for a job</span></div>
     <div class="card pad">
-      <input id="jobNum" placeholder="Type a job number or name, like 26-1170 or Snipes" autocomplete="off">
-      <ul id="jobSugg" class="job-sugg" hidden></ul>
+      <input id="jobNum" placeholder="Type to filter, or scroll and tap a job" autocomplete="off">
+      <ul id="jobSugg" class="job-sugg"></ul>
       <div id="jobPicked" class="job-picked" hidden></div>
-      <div id="jobChips" class="job-chips" hidden></div>
+      <div id="jobChips" hidden><div class="sub">Tick the takeoffs to buy from:</div><ul id="jobTkList" class="job-tk"></ul><button id="jobMake" class="primary wide" disabled>✦ Make the buy list</button></div>
       <div id="jobStatus" class="sub job-status" hidden></div>
     </div>
     <div id="jobList"></div>

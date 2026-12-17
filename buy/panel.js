@@ -1121,6 +1121,17 @@ async function coWatch(tabId) {
   }
 }
 const coWorking = () => coLive > 0 && coLive === coRun;
+// Tyler 12/17: self-healing. When checkout stops on its own (Claude stuck, out of steps, service down), send it to
+// Fix it with what happened, no ask. Once per stop reason per PO.
+const coHealed = new Set();
+function coHeal(why, history = []) {
+  const key = `${current?.po_id}|${why}`;
+  if (coHealed.has(key) || !me?.person_id) return;
+  coHealed.add(key);
+  const last = history.slice(-6).map((h) => h.note || h.buyer_says || (h.did ? `${h.url || ""} did ${h.did.length} actions${h.did.some((d) => d.ok === false) ? " (some refused: " + h.did.filter((d) => d.ok === false).map((d) => d.why).join(", ") + ")" : ""}` : "")).filter(Boolean).join(" / ");
+  fixSend("auto", `Checkout stopped on ${current?.po_number || "a PO"}: ${why}. Last steps: ${last}`.slice(0, 900)).catch(() => {});
+  coLog("🔧 Sent to Fix it.");
+}
 function coLog(text, you = false) { const li = el("li", { textContent: text }); if (you) li.className = "you"; $("coLog").append(li); li.scrollIntoView({ block: "nearest" }); }
 function coStop(msg) {
   coRun++;
@@ -1170,7 +1181,7 @@ async function runCheckout(auto = false) {
     }
     // Tyler/Claude 12/17 (fix-it #23, PO-100096): after the 3 tries the buyer tapped again and had "no way to continue". Put a visible
     // Keep going button up (not just "type to Claude") and say plainly they can also finish by hand on the page.
-    if (svcErr) { coStop(`Claude couldn't answer (${svcErr.message}). Tap Keep going to try again, or finish checkout by hand on the page.`); show("coAgain"); return; }
+    if (svcErr) { coHeal("Claude's service didn't answer: " + svcErr.message, history); coStop(`Claude couldn't answer (${svcErr.message}). Tap Keep going to try again, or finish checkout by hand on the page.`); show("coAgain"); return; }
     if (run !== coRun) return;
     // Tyler 12/17: "know what I'm trying to do, help me do it, fix it." Claude fixes the PO itself, looks at other
     // pages of the site, and asks only real decisions (tap answers).
@@ -1187,7 +1198,6 @@ async function runCheckout(auto = false) {
         history.push({ step, note: `You updated the PO: ${r.po_fixed.why}. It now has ${fresh.length} lines, items ${r.po_fixed.subtotal}.` });
       }
     }
-    if (r.improve) coLog("💡 Sent an idea to Fix it: " + r.improve.slice(0, 140));
     if (r.state === "ask") {
       coRun++;
       coLog(r.say || "Your call:", true);
@@ -1240,7 +1250,7 @@ async function runCheckout(auto = false) {
     if (r.state === "stuck" && /confirmation|order (was |has been )?placed|thank you for your order/i.test(r.say || "") && await captureOrder(t.id, { fromCheckout: true })) return;
     if (r.state === "working" && !r.actions?.length && r.po_fixed && !r.po_fixed.error) { await waitForTab(t.id, 800); continue; }   // PO fixed this step: look again
     if ((r.state === "stuck" || !r.actions?.length) && !stuckOnce) { stuckOnce = true; await waitForTab(t.id, 3000); continue; }   // one more look before giving up
-    if (r.state === "stuck" || !r.actions?.length) { coStop(r.say ? "Stopped. Finish by hand, or type to Claude and it carries on." : "Not sure what to do here. Finish by hand, or type to Claude and it carries on."); return; }
+    if (r.state === "stuck" || !r.actions?.length) { coHeal("Claude got stuck: " + (r.say || "no next step"), history); coStop(r.say ? "Stopped. Finish by hand, or type to Claude and it carries on." : "Not sure what to do here. Finish by hand, or type to Claude and it carries on."); return; }
     stuckOnce = false;
     let done = [];
     try { [{ result: done }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [r.actions] }); }
@@ -1250,6 +1260,7 @@ async function runCheckout(auto = false) {
     if (done?.some((d) => d.why?.startsWith("final"))) { coReady(r, t.id); return; }
     await waitForTab(t.id, r.actions.some((a) => a.do === "click") ? 9000 : 1500);
   }
+  coHeal("ran out of steps (60) without reaching the review page", history);
   coStop("That took a lot of steps. Check the page and finish by hand, or type to Claude and it carries on.");
 }
 async function coReady(r, tabId) {

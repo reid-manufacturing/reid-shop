@@ -576,3 +576,42 @@ button.big { font-size:15px; padding:12px 14px; font-weight:700; }
 .job-nextstep { background:var(--surface); box-shadow:var(--shadow); border-radius:var(--radius); padding:12px; margin:10px 0; border:2px solid #2563eb; }
 .job-nextstep .lbl { font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#2563eb; }
 .job-nextstep small { color:var(--muted); }
+/* ---- Job buy list: full page board (Tyler 12/18) ---- */
+.job-sum .link { align-self:flex-start; padding:0; }
+.job-line .cheap, .brow .cheap { color:#b45309; font-size:11.5px; font-weight:600; }
+.job-resume { display:flex; flex-direction:column; gap:4px; margin:6px 0 10px; }
+.job-report { border-radius:var(--radius); padding:12px; margin:10px 0; display:flex; flex-direction:column; gap:4px; font-size:13px; }
+.job-report.ok { background:#f0fdf4; color:#14532d; } .job-report.warn { background:#fffbeb; color:#78350f; }
+.job-report small { opacity:.8; }
+body.board { max-width:none; padding:0 20px 30px; }
+body.board #jobNum, body.board #jobSugg, body.board #jobChips, body.board #jobPicked { display:none !important; }
+.board-head { display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; margin:10px 0 4px; }
+.board-head h2 { margin:0; font-size:20px; }
+.board-head small { color:var(--muted); }
+.board-tiles { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
+.board-tiles .bt { display:flex; flex-direction:column; align-items:flex-start; min-width:96px; padding:8px 12px; border-radius:10px; border:2px solid transparent; background:var(--surface); box-shadow:var(--shadow); cursor:pointer; color:var(--fg); font:inherit; }
+.board-tiles .bt b { font-size:20px; } .board-tiles .bt span { font-size:12px; color:var(--muted); }
+.board-tiles .bt.on { border-color:#2563eb; }
+.board-tiles .bt.todo b { color:#1d4ed8; } .board-tiles .bt.cart b { color:#15803d; } .board-tiles .bt.miss b { color:#b91c1c; } .board-tiles .bt.bought b { color:#7e22ce; } .board-tiles .bt.off b { color:var(--muted); }
+.board-tiles .bt.money { cursor:default; margin-left:auto; }
+.board-tools { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:6px 0 10px; }
+.board-tools input[type=text], .board-tools > input { flex:1; min-width:200px; margin:0; }
+.board-chk { display:flex; align-items:center; gap:4px; font-size:13px; white-space:nowrap; }
+.board-chk input { width:auto; margin:0; }
+button.danger { color:#b91c1c; }
+#boardRows { overflow-x:auto; background:var(--surface); box-shadow:var(--shadow); border-radius:var(--radius); }
+.brow { display:grid; grid-template-columns:26px minmax(200px,2.4fr) 64px minmax(90px,.9fr) minmax(120px,1.1fr) minmax(150px,1.4fr) minmax(120px,1fr) 70px; gap:10px; padding:7px 10px; border-top:1px solid var(--soft); font-size:13px; align-items:start; min-width:900px; }
+.brow.bhead { position:sticky; top:0; background:var(--surface); font-size:11.5px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; border-top:0; z-index:1; }
+.brow .pn { color:var(--muted); font-size:11.5px; } .brow .had { color:#b45309; font-size:11.5px; }
+.brow .num { text-align:right; } .brow .bdesc { font-weight:500; }
+.brow input { width:auto; margin:2px 0 0; }
+.brow.off { opacity:.5; } .brow.cart { background:#f0fdf4; } .brow.bought { background:#faf5ff; } .brow.miss { background:#fef2f2; }
+.brow .best { color:#15803d; font-weight:600; } .brow .best::before { content:"★ "; }
+.bst { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; font-weight:600; }
+.bst.todo { background:#dbeafe; color:#1e40af; } .bst.cart { background:#dcfce7; color:#166534; } .bst.miss { background:#fee2e2; color:#991b1b; } .bst.bought { background:#f3e8ff; color:#6b21a8; } .bst.off { background:var(--soft); color:var(--muted); }
+.bgroup { padding:10px 10px 4px; border-top:2px solid var(--line); min-width:900px; } .bgroup small { color:var(--muted); }
+@media (prefers-color-scheme: dark) {
+  .brow.cart { background:#052e16; } .brow.bought { background:#2e1065; } .brow.miss { background:#450a0a; }
+  .job-report.ok { background:#052e16; color:#bbf7d0; } .job-report.warn { background:#451a03; color:#fde68a; }
+}
+.bar #jobFull { margin-left:auto; }

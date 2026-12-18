@@ -60,6 +60,7 @@ export const store = { get: (k) => call("store.get", k), set: (k, v) => call("st
 export const placeOrder = (o) => call("placeOrder", o);
 export const cancelPlace = () => call("placeCancel");
 export const openMic = () => call("openMic");
+export const openBoard = () => call("openBoard");   // add-on 1.0.2+: the job buy list full page in a tab
 
 export const domainOf = (u) => {
   try { return new URL(u).hostname.toLowerCase().replace(/^www\./, "").split(".").slice(-2).join("."); }

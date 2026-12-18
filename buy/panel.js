@@ -821,7 +821,7 @@ function fitView(r, names, o = {}) {
   det.open = !!fitOpen[o.key || "list"]; det.ontoggle = () => { fitOpen[o.key || "list"] = det.open; };
   const counts = [np ? `${np} warning${np === 1 ? "" : "s"}` : "", ns ? `${ns} suggestion${ns === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
   det.append(el("summary", { className: "fit-head" }, el("b", { textContent: np ? "⚠ Goes together?" : "✓ Goes together" }),
-    el("span", { textContent: counts || (r.summary || "Nothing found that doesn't go together.") }), el("span", { className: "fit-more", textContent: "Details ▾" })));
+    el("span", { textContent: counts || (r.summary || "Nothing found that doesn't go together.") }), el("span", { className: "fit-more fit-tog" })));   // Tyler/Claude 12/18 (fix-it #43): Show/Hide button, see css
   const box0 = box; box = el("div", { className: "fit-body" }); det.append(box); box0.append(det);
   if (r.summary && counts) box.append(el("div", { textContent: r.summary }));
   for (const p of r.problems || []) {
@@ -849,8 +849,10 @@ const fitBusyBox = (t) => el("div", { className: "fit-card busy" }, el("span", {
 // tap it to open the details. Items with nothing to flag get nothing.
 function fitTags(r, n, names, o = {}) {
   if (!r || !n) return null;
-  const ps = (r.problems || []).filter((p) => (p.items || []).includes(n));
-  const ss = (r.suggestions || []).filter((s) => (s.for_items || []).includes(n));
+  // Tyler/Claude 12/18 (fix-it #43): only real warnings (level "stop") get a tag under the item; "check it" notes and suggestions
+  // stay in the one collapsed "Goes together?" line, so a tag on an item means something. Otherwise nobody reads them.
+  const ps = (r.problems || []).filter((p) => p.level === "stop" && (p.items || []).includes(n));
+  const ss = [];
   if (!ps.length && !ss.length) return null;
   const nm = (ns) => (ns || []).map((i) => names[i - 1]).filter(Boolean).map((d) => `“${String(d).slice(0, 40)}”`).join(" + ");
   const cut = (t, m = 70) => { t = String(t || ""); return t.length > m ? t.slice(0, m - 1) + "…" : t; };
@@ -859,7 +861,7 @@ function fitTags(r, n, names, o = {}) {
   for (const p of ps) {
     const det = el("details", { className: `fit-tag ${p.level === "stop" ? "stop" : "check"}` });
     det.onclick = stop;
-    det.append(el("summary", {}, el("b", { textContent: p.level === "stop" ? "⚠ Warning: " : "⚠ Check: " }), el("span", { textContent: cut(p.what) }), el("i", { textContent: " ▾" })));
+    det.append(el("summary", {}, el("b", { textContent: p.level === "stop" ? "⚠ Warning: " : "⚠ Check: " }), el("span", { textContent: cut(p.what) }), el("i", { className: "fit-tog" })));   // Tyler/Claude 12/18 (fix-it #43): clear Show/Hide button
     det.append(el("div", { className: "fit-tag-body" }, el("div", { textContent: p.what }),
       (p.items || []).length > 1 ? el("div", { className: "pn", textContent: `Goes with ${nm((p.items || []).filter((i) => i !== n))}` }) : null,
       p.fix ? el("div", { className: "fit-fix", textContent: `→ ${p.fix}` }) : null));
@@ -1162,8 +1164,8 @@ function renderFound() {
   if (cartHist === null) add("⏳", "Checking what Reid bought before…");
   else if (Array.isArray(cartHist)) {
     const c = (s) => cartHist.filter((h) => h.status === s).length;
-    if (c("new")) add("🆕", `${c("new")} new to Reid (never bought before). Make sure it's the right thing.`, "warn");
-    if (c("similar")) add("≈", `${c("similar")} not bought before, but Reid bought something similar. Tap the item to compare.`, "warn");
+    if (c("new")) add("🆕", `${c("new")} new to Reid (never bought before). Make sure it's the right thing.`);
+    if (c("similar")) add("≈", `${c("similar")} not bought before, but Reid bought something similar. Tap the item to compare.`);
     if (c("same")) add("✓", `${c("same")} bought before. Price compared on each item.`, "ok");
   }
   if (taxOn && site?.vendor_id) {

@@ -4258,14 +4258,35 @@ async function fixCheckDone() {
   fixNoteQ = (rows || []).filter((r) => !r.seen_at && ["wont_fix", "needs_tyler"].includes(r.status) && r.answer);
   fixNoteNext();
 }
-function fixWorkShow(pend) {
+// Tyler 12/18: show the estimated wait while Claude is fixing it. The estimate comes from how long the last 20 fixes
+// took (fix_eta), times the requests ahead in line, plus about a minute for the new copy to publish. It counts down
+// every second; past the estimate it says so plainly instead of showing a negative number.
+let fixEta = null, fixEtaAt = 0, fixEtaTimer = null;
+const fmtWait = (sec) => sec < 60 ? "under a minute" : `about ${Math.round(sec / 60)} min`;
+async function fixWorkShow(pend) {
   if (fixLandingOn) return;
-  const first = pend[0], mins = Math.max(0, Math.round((Date.now() - new Date(first.created_at || Date.now()).getTime()) / 60000));
+  const first = pend[0];
+  if (!fixEta || Date.now() - fixEtaAt > 30000) { fixEta = await rpc("fix_eta", { p_id: first.id }).catch(() => fixEta); fixEtaAt = Date.now(); }
+  if (fixLandingOn) return;
+  const per = Math.max(30, Number(fixEta?.median_sec) || 75), slow = Math.max(per, Number(fixEta?.p80_sec) || 120);
+  const ahead = Number(fixEta?.ahead) || 0, PUBLISH = 60;
+  const total = (ahead + pend.length) * per + PUBLISH, started = new Date(first.created_at || Date.now()).getTime();
+  const left = el("small", { className: "fw-left" }), bar = el("div", { className: "fw-bar" }, el("div")), note = el("div", { className: "fw-sub" });
+  const tick = () => {
+    const gone = (Date.now() - started) / 1000, rem = total - gone;
+    bar.firstChild.style.width = `${Math.min(97, Math.round(100 * gone / total))}%`;
+    if (rem > 0) { left.textContent = `${fmtWait(rem)} left`; note.textContent = `${ahead ? `${ahead} other request${ahead === 1 ? "" : "s"} ahead of yours. ` : ""}Keep going with your order. Reid Buy refreshes by itself when the fix is in.`; }
+    else if (gone < (ahead + pend.length) * slow + PUBLISH + 300) { left.textContent = "almost done"; note.textContent = `Taking a little longer than most (they usually take ${fmtWait(per + PUBLISH)}). Keep going; it refreshes by itself.`; }
+    else { left.textContent = `${Math.round(gone / 60)} min so far`; note.textContent = "Taking longer than usual. It may be waiting on the fixer or on Tyler. Keep going; you'll see a note when it's done."; }
+  };
+  clearInterval(fixEtaTimer); fixEtaTimer = setInterval(() => { if ($("fixWork").hidden || fixLandingOn) { clearInterval(fixEtaTimer); return; } tick(); }, 1000);
+  tick();
   $("fixWork").className = "fix-ask working";
   $("fixWorkText").replaceChildren(
-    el("div", { className: "fw-head" }, el("span", { className: "fw-spin" }), el("b", { textContent: "Claude is fixing it" }), el("small", { textContent: mins ? `${mins} min` : "just now" })),
+    el("div", { className: "fw-head" }, el("span", { className: "fw-spin" }), el("b", { textContent: "Claude is fixing it" }), left),
+    bar,
     el("div", { className: "fw-what", textContent: `"${String(first.said).slice(0, 120)}"${pend.length > 1 ? `  (+${pend.length - 1} more)` : ""}` }),
-    el("div", { className: "fw-sub", textContent: "Keep going with your order. Reid Buy refreshes by itself when the fix is in." }));
+    note);
   show("fixWork");
 }
 // The fix is done: say so right away and keep saying it until the new copy loads (GitHub can take a minute).
@@ -4273,7 +4294,8 @@ let fixLandingOn = false;
 async function fixLanding(r) {
   if (fixLandingOn) return;
   fixLandingOn = true;
-  const sub = el("div", { className: "fw-sub", textContent: "Loading it now. Reid Buy refreshes by itself in a moment and picks up where you are." });
+  clearInterval(fixEtaTimer);
+  const sub = el("div", { className: "fw-sub", textContent: "Loading it now (usually about a minute). Reid Buy refreshes by itself and picks up where you are." });
   $("fixWork").className = "fix-ask landing";
   $("fixWorkText").replaceChildren(
     el("div", { className: "fw-head" }, el("span", { className: "fw-spin" }), el("b", { textContent: "Fix is in. Updating Reid Buy…" })),
@@ -4300,6 +4322,7 @@ setInterval(fixCheckDone, 5 * 60000);
 // Tyler/Claude 12/17: while a request is pending, check every 20 seconds so "Fixed" shows as soon as it lands.
 setInterval(() => { if (fixPending && !fixLandingOn) fixCheckDone(); }, 10000);   // Tyler 12/17: was 20s
 // Local preview only (never on reidshop.com): lets the job checklist be looked at with sample data.
+if (location.hostname === "127.0.0.1") window.__fixShow = (pend, eta) => { fixEta = eta; fixEtaAt = Date.now(); return fixWorkShow(pend); };
 if (location.hostname === "127.0.0.1") window.__lists = (x) => showLists(x);
 if (location.hostname === "127.0.0.1") window.__signGate = (v) => signGate(v);
 if (location.hostname === "127.0.0.1") window.__jobPlan = () => { const n = planUsualStores(); renderJobList(); return n; };

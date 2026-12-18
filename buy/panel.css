@@ -649,3 +649,7 @@ button.danger { color:#b91c1c; }
 .fit-src { font-size:11.5px; color:var(--muted); } .fit-src a { color:inherit; }
 .fit-card > .link, .fit-go { align-self:flex-start; padding:0; margin:4px 0; }
 @media (prefers-color-scheme: dark) { .fit-prob { background:#451a03; color:#fde68a; } .fit-prob.stop { background:#450a0a; color:#fecaca; } }
+/* Fix-it wait estimate (Tyler 12/18) */
+.fw-head .fw-left { margin-left:auto; font-weight:600; }
+.fw-bar { height:6px; border-radius:99px; background:rgba(0,0,0,.08); overflow:hidden; margin:6px 0 2px; }
+.fw-bar > div { height:100%; width:0; background:#2563eb; transition:width 1s linear; }

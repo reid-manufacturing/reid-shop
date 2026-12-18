@@ -305,21 +305,27 @@ async function fillJobCart(lines, mode) {
   if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the store's website first.", "warn"); return; }
   const noPart = mode === "part" ? lines.filter((l) => !l.skip && !l.part) : [];
   screen("home"); $("homeMore").open = true; show("taskBox");
-  const chunks = []; const per = mode === "part" ? 8 : 4; for (let i = 0; i < want.length; i += per) chunks.push(want.slice(i, i + per));
+  const chunks = []; const per = mode === "part" ? 8 : 1; for (let i = 0; i < want.length; i += per) chunks.push(want.slice(i, i + per));
   const notFound = [];
+  $("taskLog").replaceChildren();
   const next = (k) => {
     if (k >= chunks.length) {
-      say(`Done on ${site?.vendor || site?.domain || "this site"}. Check the cart, then ✦ Read cart for the PO (job ${jobBuy.job}).${noPart.length ? ` ${noPart.length} item${noPart.length === 1 ? " has" : "s have"} no part number: add by hand.` : ""}${notFound.length ? " Anything not found here: see Claude's list, and the store under each item on the job list." : ""}`);
+      say(`Done on ${site?.vendor || site?.domain || "this site"}. Check the cart, then ✦ Read cart for the PO (job ${jobBuy.job}).${noPart.length ? ` ${noPart.length} item${noPart.length === 1 ? " has" : "s have"} no part number: add by hand.` : ""}${notFound.length ? ` Not added here (${notFound.length}): ${notFound.join(" · ")}. Try the store shown under each on the job list.` : ""}`, notFound.length ? "warn" : undefined);
       return;
     }
     const items = chunks[k].map((l) => mode === "part"
       ? `${l.part} = ${l.buy_qty} pcs${l.pack_size > 1 ? ` (${l.boxes} × ${l.pack})` : ""}`
       : `"${l.description}"${l.part ? ` (maker # ${l.part})` : ""} = ${l.buy_qty} pcs`).join("; ");
     const task = mode === "part"
-      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Quantity is pieces; if the site sells these by the box/pack, enter the number of boxes shown. Items: ${items}`
-      : `Search this site for each item and add it to the cart ONLY if it is clearly the same product (same maker part number, or exact same item). Keep what's already in the cart. In your answer list which ones you added and which this site doesn't have. Items: ${items}`;
+      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Quantity is pieces; if the site sells these by the box/pack, enter the number of boxes shown. If a part number isn't found, skip it and keep going; finish with done and list what you added and what wasn't found. Items: ${items}`
+      : `Find this item on this site and add it to the cart ONLY if it is clearly the same product (same maker part number, or exact same item). Try the maker # in the site search, then the name. If it's not here after that, don't keep looking: finish with done and say "not found here". Keep what's already in the cart. Item: ${items}`;
     $("taskText").value = task;
-    runTask(true, task.slice(0, 600), (r) => { if (mode === "search" && r?.answer) notFound.push(r.answer); next(k + 1); });
+    tkLog(`Item ${mode === "search" ? `${k + 1} of ${chunks.length}: ${chunks[k][0].description}` : `group ${k + 1} of ${chunks.length}`}`, true);
+    runTask(true, task.slice(0, 600), (r) => {
+      if (r?.stuck) notFound.push(mode === "search" ? `${chunks[k][0].description}: not found` : `group ${k + 1}: ${r.say || "stopped"}`);
+      else if (r?.answer && (mode === "search" ? /not found|doesn.t have|couldn.t find|no match/i.test(r.answer) : /not found|couldn.t/i.test(r.answer))) notFound.push(r.answer);
+      next(k + 1);
+    }, true);
   };
   next(0);
 }
@@ -2575,14 +2581,14 @@ async function bgScout(task, startUrl, run) {
   return null;
 }
 
-async function runTask(fresh, taskText, onDone) {
+async function runTask(fresh, taskText, onDone, keepLog = false) {
   const run = ++tkRun;
   if (taskText) { tkTask = taskText; tkOnDone = onDone || null; } else if (fresh) { tkTask = $("taskText").value.trim(); tkOnDone = null; }
   const task = tkTask;
   if (!task) { say("Type what you want Claude to do on this site.", "warn"); return; }
   const t = await activeTab();
   if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the vendor's website first.", "warn"); return; }
-  if (fresh) { tkHistory = []; $("taskLog").replaceChildren(); }
+  if (fresh) { tkHistory = []; if (!keepLog) $("taskLog").replaceChildren(); }
   tkTab = t.id; tkPending = null;
   $("taskGo").disabled = true; show("taskStop"); show("taskAgain", false); show("taskAsk", false); show("taskOut");
   // New task: try reading the site in the background first; the screen is only used if it has to be.
@@ -2621,7 +2627,12 @@ async function runTask(fresh, taskText, onDone) {
       tkRun++; $("taskStatus").textContent = "Waiting for your OK.";
       show("taskStop", false); show("taskAsk"); return;
     }
-    if (r.state === "stuck" || !r.actions?.length) { tkStop(r.say ? "Stopped." : "Not sure what to do here."); return; }
+    if (r.state === "stuck" || !r.actions?.length) {
+      // In a chain (filling a job's cart), one item it can't do doesn't stop the rest.
+      const cb = tkOnDone; tkOnDone = null;
+      tkStop(cb ? "Skipped that one, going on…" : r.say ? "Stopped." : "Not sure what to do here.", !cb);
+      cb?.({ stuck: true, say: r.say }); return;
+    }
     // A click on a save / submit / send button always waits for Approve, whatever state Claude gave.
     const byN = new Map((snap.items || []).map((i) => [i.n, i]));
     const risky = r.actions.findIndex((a) => a.do === "click" && SAVE_WORDS.test(byN.get(a.n)?.label || ""));
@@ -2637,7 +2648,9 @@ async function runTask(fresh, taskText, onDone) {
     tkHistory.push({ step, url: snap.url, did: r.actions.map((a, i) => ({ ...a, ok: done[i]?.ok, why: done[i]?.why })) });
     await waitForTab(tkTab, r.actions.some((a) => a.do === "click") ? 9000 : 1500);
   }
-  tkStop("That took a lot of steps. Press Keep going, or finish by hand.");
+  const cb = tkOnDone; tkOnDone = null;
+  tkStop(cb ? "That one took too many steps, going on…" : "That took a lot of steps. Press Keep going, or finish by hand.", !cb);
+  cb?.({ stuck: true, say: "too many steps" });
 }
 $("taskGo").onclick = () => runTask(true);
 $("taskAgain").onclick = () => runTask(false);

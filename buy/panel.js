@@ -3202,7 +3202,13 @@ async function wzBuy(checkout) {
 // Same page locks as checkout: no final buy button, no card / password boxes; codes and robot checks go to the buyer.
 const SAVE_WORDS = /\b(save|submit|update|apply|send|confirm|register|upload|create account|sign up|request|enroll|add (card|payment))\b/i;
 let tkRun = 0, tkHistory = [], tkPending = null, tkTab = null, tkTask = "", tkOnDone = null;
-function tkLog(text, you = false) { const li = el("li", { textContent: text }); if (you) li.className = "you"; $("taskLog").append(li); li.scrollIntoView({ block: "nearest" }); }
+function tkLog(text, you = false) {
+  const li = el("li", { textContent: text }); if (you) li.className = "you";
+  // Tyler/Claude 12/18: if the Claude log box was dropped from the page, taskLog is null and append threw. Put the box back first.
+  if (!$("taskLog") && taskOutNode && $("taskBox")) $("taskBox").append(taskOutNode);
+  const lg = $("taskLog"); if (!lg) return;
+  lg.append(li); li.scrollIntoView({ block: "nearest" });
+}
 function tkStop(msg, again = true) {
   tkRun++;
   if (msg) $("taskStatus").textContent = msg;

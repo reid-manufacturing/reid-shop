@@ -410,7 +410,10 @@ async function goFill(v) {
   return true;
 }
 async function openStore(v, cart) {
-  const url = (cart && v.site.cart_url) || `https://www.${v.site.domain.replace(/^www\./, "")}/`;
+  // Tyler/fixer 12/18 (fix-it #38): Hafele's home page is a worldwide page that makes the buyer hunt for the US sign-in; open the US store.
+  const START = { "hafele.com": "https://www.hafele.com/us/en/" };
+  const dom = v.site.domain.replace(/^www\./, "");
+  const url = (cart && v.site.cart_url) || START[dom] || `https://www.${dom}/`;
   const t = await activeTab();
   if (t?.id && /^https?:/.test(t.url || "")) await chrome.tabs.update(t.id, { url }); else await chrome.tabs.create({ url, active: true });
   const t2 = await activeTab(); if (t2?.id) await waitForTab(t2.id, 15000);

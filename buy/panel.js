@@ -343,7 +343,7 @@ function jobLineRow(l, v, showWhere) {
       el("div", { className: "pn" }, [l.part || "no part #", l.pack].filter(Boolean).join(" · "), " ", stockTag(l)),
       l.already_on_po ? el("div", { className: "had", textContent: `Already on ${l.already_on_po.pos.join(", ")} (${l.already_on_po.qty})` }) : null,
       l.history ? el("div", { className: "pn", textContent: `Usually ${l.history.usual || l.history.last?.vendor}${l.history.last?.unit_cost ? ` · ${money(l.history.last.unit_cost)}` : ""}${l.history.last?.at ? ` on ${dShort(l.history.last.at)}` : ""}${l.moved_from ? ` (takeoff says ${l.moved_from})` : ""}` }) : null,
-      where, stat, cheaperHint(l) ? el("div", { className: "cheap", textContent: cheaperHint(l) }) : null),
+      where, stat, cheaperHint(l) ? el("div", { className: "cheap", textContent: cheaperHint(l) }) : null, listFitTag(l)),
     el("div", { className: "q" }, el("b", { textContent: l.pack_size > 1 ? `${l.boxes} box${l.boxes === 1 ? "" : "es"}` : `${l.buy_qty}` }),
       el("div", { className: "pn", textContent: l.pack_size > 1 ? `need ${l.qty}` : "" }), el("div", { className: "pn", textContent: jobMoney(l.est_cost) })));
 }
@@ -696,7 +696,7 @@ function renderBoardRows() {
       el("div", {}, cb),
       el("div", {}, el("div", { className: "bdesc", textContent: l.description }),
         el("div", { className: "pn", textContent: [l.part ? `#${l.part}` : "no part #", l.pack, l.moved_from ? `takeoff says ${l.moved_from}` : ""].filter(Boolean).join(" · ") }),
-        l.already_on_po ? el("div", { className: "had", textContent: `Already on ${l.already_on_po.pos.join(", ")} (${l.already_on_po.qty})` }) : null),
+        l.already_on_po ? el("div", { className: "had", textContent: `Already on ${l.already_on_po.pos.join(", ")} (${l.already_on_po.qty})` }) : null, listFitTag(l)),
       el("div", { className: "num" }, el("b", { textContent: l.pack_size > 1 ? `${l.boxes} bx` : `${l.buy_qty}` }), l.pack_size > 1 ? el("div", { className: "pn", textContent: `${l.qty} pcs` }) : null),
       el("div", {}, stockTag(l) || el("span", { className: "pn", textContent: "—" })),
       el("div", {}, h ? el("div", {}, el("div", { textContent: h.usual || h.last?.vendor || "" }),
@@ -844,8 +844,47 @@ function fitView(r, names, o = {}) {
   return box0;
 }
 const fitBusyBox = (t) => el("div", { className: "fit-card busy" }, el("span", { className: "job-spin" }), el("span", { textContent: t }));
+// Tyler/Claude 12/18 (fix-it #42): the same warnings/suggestions, but shown small, right under the item they are about,
+// so you can see which item has the problem. Red = warning (stop), amber = check it, blue = suggestion. One headline line;
+// tap it to open the details. Items with nothing to flag get nothing.
+function fitTags(r, n, names, o = {}) {
+  if (!r || !n) return null;
+  const ps = (r.problems || []).filter((p) => (p.items || []).includes(n));
+  const ss = (r.suggestions || []).filter((s) => (s.for_items || []).includes(n));
+  if (!ps.length && !ss.length) return null;
+  const nm = (ns) => (ns || []).map((i) => names[i - 1]).filter(Boolean).map((d) => `“${String(d).slice(0, 40)}”`).join(" + ");
+  const cut = (t, m = 70) => { t = String(t || ""); return t.length > m ? t.slice(0, m - 1) + "…" : t; };
+  const out = [];
+  const stop = (e) => e.stopPropagation();
+  for (const p of ps) {
+    const det = el("details", { className: `fit-tag ${p.level === "stop" ? "stop" : "check"}` });
+    det.onclick = stop;
+    det.append(el("summary", {}, el("b", { textContent: p.level === "stop" ? "⚠ Warning: " : "⚠ Check: " }), el("span", { textContent: cut(p.what) }), el("i", { textContent: " ▾" })));
+    det.append(el("div", { className: "fit-tag-body" }, el("div", { textContent: p.what }),
+      (p.items || []).length > 1 ? el("div", { className: "pn", textContent: `Goes with ${nm((p.items || []).filter((i) => i !== n))}` }) : null,
+      p.fix ? el("div", { className: "fit-fix", textContent: `→ ${p.fix}` }) : null));
+    out.push(det);
+  }
+  for (const sg of ss) {
+    const det = el("details", { className: "fit-tag sugg" });
+    det.onclick = stop;
+    det.append(el("summary", {}, el("b", { textContent: "💡 Suggested: " }), el("span", { textContent: cut(sg.item) }), el("i", { textContent: " ▾" })));
+    const b = o.onAdd ? el("button", { className: "ghost", textContent: sg.added ? "✓ Added" : o.addLabel || "+ Add" }) : null;
+    if (b) { b.disabled = !!sg.added; b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); o.onAdd(sg, b); }; }
+    det.append(el("div", { className: "fit-tag-body" }, el("div", {}, el("b", { textContent: sg.item }), sg.part ? el("span", { className: "pn", textContent: ` #${sg.part}` }) : null),
+      el("div", { className: "pn", textContent: `${sg.qty ? `${sg.qty} · ` : ""}${sg.why || ""}` }), b));
+    out.push(det);
+  }
+  return el("div", { className: "fit-tags" }, ...out);
+}
 // shopping list
 let listFitBusy = false;
+// which number the fit check gave this line (the check is run on the ticked items, in order)
+const listFitTag = (l) => {
+  const f = jobBuy?.fit; if (!f || listFitBusy) return null;
+  const i = listFitLines().findIndex((x) => x.l === l);
+  return i < 0 ? null : fitTags(f, i + 1, f.names || [], listFitOpts());
+};
 const listFitLines = () => allLines().filter(({ l }) => !l.skip);
 async function runListFit() {
   if (!jobBuy?.vendors || listFitBusy) return;
@@ -861,13 +900,16 @@ async function runListFit() {
 function listFitCard() {
   if (listFitBusy) return fitBusyBox("Claude is checking which items go together (looking up the makers' specs)…");
   const f = jobBuy?.fit; if (!f) return null;
-  return fitView(f, f.names || [], { onRerun: runListFit, addLabel: "+ Add to list", onAdd: (s, b) => {
+  return fitView(f, f.names || [], { onRerun: runListFit, ...listFitOpts() });
+}
+function listFitOpts() {
+  return { addLabel: "+ Add to list", onAdd: (s, b) => {
     const firstLine = listFitLines()[(s.for_items?.[0] || 1) - 1];
     const v = firstLine?.v || jobBuy.vendors.find((x) => x.site?.domain) || jobBuy.vendors[0];
     const q = Math.max(1, Math.round(s.qty || 1));
     v.lines.push({ description: s.item, part: s.part || "", pack: "", pack_size: 1, boxes: q, buy_qty: q, qty: q, est_cost: null, added: "suggested" });
     s.added = true; b.textContent = "✓ Added"; b.disabled = true; jobSave(); renderJobList();
-  } });
+  } };
 }
 // cart
 let cartFitSeq = 0;
@@ -878,12 +920,22 @@ async function cartFit() {
   let r; try { r = await service({ action: "fit_check", vendor: site?.vendor || "", lines: cl.map((l) => ({ description: l.description, vendor_part_number: l.vendor_part_number || "", qty: l.qty, product_url: l.product_url || "" })) }); } catch (_) { r = null; }
   if (seq !== cartFitSeq) return;
   if (!r || r.warning) { show("fitCart", false); return; }
-  $("fitCart").replaceChildren(fitView(r, cl.map((l) => l.description), { key: "cart", onRerun: cartFit, addLabel: "Find it here", onAdd: (s, b) => {
+  cartFitRes = { r, names: cl.map((l) => l.description) }; renderLines();   // Tyler/Claude 12/18 (fix-it #42): tags under each item
+  $("fitCart").replaceChildren(fitView(r, cl.map((l) => l.description), { key: "cart", onRerun: cartFit, ...cartFitOpts() }));
+}
+let cartFitRes = null;
+function cartFitOpts() {
+  return { addLabel: "Find it here", onAdd: (s, b) => {
     b.disabled = true; b.textContent = "Looking…";
     const task = `Find "${s.item}"${s.part ? ` (maker # ${s.part})` : ""} on this site and add ${Math.max(1, Math.round(s.qty || 1))} to the cart ONLY if it's clearly that product. Keep what's already in the cart. If it's not here, finish with done and say "not found here".`;
     runTask(true, task, (res) => { const miss = /not found|couldn.t find|doesn.t have/i.test(res?.answer || ""); b.textContent = miss ? "Not found here" : "✓ Added: tap ↻ Read cart"; }, true);
-  } }));
+  } };
 }
+const cartFitTag = (l) => {
+  if (!cartFitRes) return null;
+  const i = lines.filter((x) => String(x.description).trim() && Number(x.qty) > 0).indexOf(l);
+  return i < 0 ? null : fitTags(cartFitRes.r, i + 1, cartFitRes.names, cartFitOpts());
+};
 
 // ---- Shopping lists (Tyler 12/18) ----
 // "A thing called shopping list": made from a job's takeoffs, it's what Claude fills the carts with. It holds on to
@@ -1449,6 +1501,7 @@ function lineList(box, arr, onChange) {
           el("div", { className: "line-desc", textContent: l.description || "(no description)" }),
           detailLine(l.product_url),
           box.id === "lines" ? histBadge(l) : null,
+          box.id === "lines" ? cartFitTag(l) : null,
           l.vendor_part_number ? el("div", { className: "line-part", textContent: `#${l.vendor_part_number} · ${money(l.unit_cost)} ${l.unit && l.unit !== "each" ? "/" + l.unit : "each"}` }) : el("div", { className: "line-part", textContent: `${money(l.unit_cost)} each` })),
         el("div", { className: "line-right" }, el("span", { className: "line-amt", textContent: money((+l.qty || 0) * (+l.unit_cost || 0)) }), kb),
         el("button", { type: "button", className: "line-exp", title: "Open: change the quantity, remove it, or see its details", "aria-label": "Open item", textContent: "⌄" }));

@@ -430,6 +430,7 @@ function renderJobList() {
   out.push(el("div", { id: "jobTaskSlot" }));
   const keep = $("taskOut").parentElement?.id === "jobTaskSlot" && !$("taskOut").hidden ? $("taskOut") : null;
   $("jobList").replaceChildren(...out.filter(Boolean));
+  if (signGateEl) $("jobList").prepend(signGateEl);
   if (keep) placeTaskOut(hi >= 0 ? r.vendors[hi].vendor : null);
   jobSave();
 }
@@ -495,6 +496,54 @@ async function readCartLines() {
   const r = await readCartService(page);
   return r.cart?.is_cart ? r.cart.lines || [] : null;
 }
+// ---- Sign in first (Tyler 12/18): "something that recognizes if you haven't signed into a website yet, tells you you
+// need to sign in before it can continue, and a button to continue after you've signed in."
+// Before filling a store, the add-on reads the page: "Sign out" / "Hi Tyler" = signed in; only "Sign in" / "Log in" =
+// signed out. Signed out: a big 🔒 card, the fill waits; "I'm signed in, keep going" carries on. Once the buyer says
+// they're signed in to a store, it doesn't ask again for 10 hours.
+const SIGNED_OK = "reidbuy.signedok";
+let signGateEl = null;
+function signOkRecent(dom) { try { const m = JSON.parse(localStorage.getItem(SIGNED_OK) || "{}"); return !!m[dom] && Date.now() - m[dom] < 10 * 3600e3; } catch (_) { return false; } }
+function signOkMark(dom) { try { const m = JSON.parse(localStorage.getItem(SIGNED_OK) || "{}"); m[dom] = Date.now(); localStorage.setItem(SIGNED_OK, JSON.stringify(m)); } catch (_) {} }
+async function signedInState() {
+  const t = await activeTab().catch(() => null); if (!t?.id || !/^https?:/.test(t.url || "")) return "unknown";
+  let page = null; try { [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: readPageInTab }); } catch (_) { return "unknown"; }
+  const txt = `${page?.title || ""}\n${page?.text || ""}`.slice(0, 80000);
+  const outWord = /\b(sign|log)\s?-?in\b|\blogin\b|\bcreate (an )?account\b|\bregister\b/i.test(txt);
+  if (/\b(sign|log)\s?-?out\b/i.test(txt) || /\b(hi|hello|welcome)(,\s*|\s+)(?!to\b|back\b|guest\b)[A-Z][a-z]+/.test(txt)) return "in";
+  if (/\b(my orders|order history|my lists|quick ?order)\b/i.test(txt) && !outWord) return "in";
+  return outWord ? "out" : "unknown";
+}
+function signGate(v) {
+  return new Promise((res) => {
+    const name = vName(v), dom = jDom(site?.domain || v.site?.domain);
+    const go = el("button", { className: "primary big", textContent: "✓ I'm signed in, keep going" });
+    const skip = el("button", { className: "link", textContent: `Skip ${name} for now` });
+    const done = (ok) => { signGateEl?.remove(); signGateEl = null; jobBusy = false; res(ok); };
+    signGateEl = el("div", { className: "sign-gate" },
+      el("div", { className: "sg-top" }, el("span", { className: "sg-lock", textContent: "🔒" }), el("b", { textContent: `Sign in to ${name} first` })),
+      el("div", { textContent: `Claude can't add to your cart until you're signed in. Click Sign in (or Log in) at the top of the ${name} page; 1Password can fill it. Then come back here and tap:` }),
+      go, skip);
+    jobBusy = true; jobSay("");
+    renderJobList();   // hides the other buttons while it waits; the card stays on top
+    if (!signGateEl.isConnected) $("jobList").prepend(signGateEl); signGateEl.scrollIntoView({ behavior: "smooth", block: "start" });
+    go.onclick = async () => {
+      go.disabled = true; go.textContent = "Checking…";
+      const s = await signedInState();
+      if (s === "out" && !go.dataset.warned) { go.dataset.warned = "1"; go.disabled = false; go.textContent = "Still looks signed out. Tap again to keep going anyway"; return; }
+      signOkMark(dom); done(true);
+    };
+    skip.onclick = () => done(false);
+  });
+}
+async function ensureSignedIn(v) {
+  const dom = jDom(site?.domain); if (!dom || signOkRecent(dom)) return true;
+  jobSay(`Checking you're signed in to ${vName(v)}…`, true);
+  const s = await signedInState(); jobSay("");
+  if (s === "in") { signOkMark(dom); return true; }
+  if (s === "unknown") return true;   // can't tell: go ahead (Claude still stops for a sign-in page)
+  return signGate(v);
+}
 // mode "part": this store's own part numbers (Quick Order). mode "search": another store's items, exact matches only.
 function fillStore(v, mode) { return new Promise((res) => fillStore0(v, mode, res)); }
 async function fillStore0(v, mode, res) {
@@ -504,6 +553,7 @@ async function fillStore0(v, mode, res) {
   const t = await activeTab();
   if (!t?.id || !/^https?:/.test(t.url || "")) { jobSay("Open the store's website first."); res(); return; }
   const here = siteName(), hereDom = jDom(site?.domain);
+  if (!(await ensureSignedIn(v))) { jobSay(`Skipped ${here}. Sign in and tap its Fill button when you're ready.`); renderJobList(); res(); return; }
   jobBusy = true; v.result = null;
   $("taskLog").replaceChildren(); placeTaskOut(v.vendor); show("taskOut");
   $("taskOut").scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -4089,5 +4139,6 @@ setInterval(fixCheckDone, 5 * 60000);
 // Tyler/Claude 12/17: while a request is pending, check every 20 seconds so "Fixed" shows as soon as it lands.
 setInterval(() => { if (fixPending && !fixLandingOn) fixCheckDone(); }, 10000);   // Tyler 12/17: was 20s
 // Local preview only (never on reidshop.com): lets the job checklist be looked at with sample data.
+if (location.hostname === "127.0.0.1") window.__signGate = (v) => signGate(v);
 if (location.hostname === "127.0.0.1") window.__jobPlan = () => { const n = planUsualStores(); renderJobList(); return n; };
 if (location.hostname === "127.0.0.1") window.__jobPreview = (data, dom) => { site = dom ? { domain: dom, vendor: dom } : {}; jobBuy = data; screen("job"); show("jobSugg", false); renderJobList(); };

@@ -615,3 +615,9 @@ button.danger { color:#b91c1c; }
   .job-report.ok { background:#052e16; color:#bbf7d0; } .job-report.warn { background:#451a03; color:#fde68a; }
 }
 .bar #jobFull { margin-left:auto; }
+/* Sign in first (Tyler 12/18) */
+.sign-gate { background:#fffbeb; border:2px solid #f59e0b; border-radius:var(--radius); padding:14px; margin:10px 0; display:flex; flex-direction:column; gap:8px; font-size:13.5px; color:#78350f; }
+.sign-gate .sg-top { display:flex; align-items:center; gap:8px; font-size:16px; }
+.sign-gate .sg-lock { font-size:22px; }
+.sign-gate .link { color:#92400e; align-self:center; }
+@media (prefers-color-scheme: dark) { .sign-gate { background:#451a03; color:#fde68a; } .sign-gate .link { color:#fde68a; } }

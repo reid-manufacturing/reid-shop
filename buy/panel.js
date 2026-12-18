@@ -811,11 +811,19 @@ function reportBox() {
 // meant to work together are the same system, and suggests companion parts that aren't on the list, using what we've
 // bought together before. Runs by itself when a shopping list is made and after Read cart; "Check again" re-runs it.
 // A warning can be saved as a shop rule ("Remember this"), so Claude knows it next time.
+const fitOpen = {};
 function fitView(r, names, o = {}) {
-  const box = el("div", { className: `fit-card ${r.problems?.some((p) => p.level === "stop") ? "stop" : r.problems?.length ? "check" : "ok"}` });
+  let box = el("div", { className: `fit-card ${r.problems?.some((p) => p.level === "stop") ? "stop" : r.problems?.length ? "check" : "ok"}` });
   const nm = (ns) => (ns || []).map((n) => names[n - 1]).filter(Boolean).map((d) => `“${String(d).slice(0, 60)}”`).join(" + ");
-  box.append(el("div", { className: "fit-head" }, el("b", { textContent: r.problems?.length ? "⚠ Goes together?" : "✓ Goes together" }),
-    el("span", { textContent: r.summary || (r.problems?.length ? "" : "Nothing found that doesn't go together.") })));
+  // Tyler/Claude 12/18 (fix-it #41): one headline line you can tap open, not a long yellow list on top.
+  const np = r.problems?.length || 0, ns = r.suggestions?.length || 0;
+  const det = el("details", { className: "fit-det" });
+  det.open = !!fitOpen[o.key || "list"]; det.ontoggle = () => { fitOpen[o.key || "list"] = det.open; };
+  const counts = [np ? `${np} warning${np === 1 ? "" : "s"}` : "", ns ? `${ns} suggestion${ns === 1 ? "" : "s"}` : ""].filter(Boolean).join(" · ");
+  det.append(el("summary", { className: "fit-head" }, el("b", { textContent: np ? "⚠ Goes together?" : "✓ Goes together" }),
+    el("span", { textContent: counts || (r.summary || "Nothing found that doesn't go together.") }), el("span", { className: "fit-more", textContent: "Details ▾" })));
+  const box0 = box; box = el("div", { className: "fit-body" }); det.append(box); box0.append(det);
+  if (r.summary && counts) box.append(el("div", { textContent: r.summary }));
   for (const p of r.problems || []) {
     const rem = el("button", { className: "link", textContent: "Remember this" });
     rem.onclick = async () => { rem.disabled = true; try { await rpc("reid_buy_add_knowledge", { p_kind: "rule", p_text: `${p.what} ${p.fix}`.slice(0, 400) }); rem.textContent = "✓ Saved as a shop rule"; } catch (e) { rem.disabled = false; rem.textContent = e.message; } };
@@ -833,7 +841,7 @@ function fitView(r, names, o = {}) {
   }
   if (r.sources?.length) box.append(el("div", { className: "fit-src" }, "Looked at: ", ...r.sources.slice(0, 3).flatMap((x, i) => [i ? ", " : "", el("a", { href: x.url, target: "_blank", rel: "noopener", textContent: x.title || x.url })])));
   if (o.onRerun) { const a = el("button", { className: "link", textContent: "Check again" }); a.onclick = o.onRerun; box.append(a); }
-  return box;
+  return box0;
 }
 const fitBusyBox = (t) => el("div", { className: "fit-card busy" }, el("span", { className: "job-spin" }), el("span", { textContent: t }));
 // shopping list
@@ -870,7 +878,7 @@ async function cartFit() {
   let r; try { r = await service({ action: "fit_check", vendor: site?.vendor || "", lines: cl.map((l) => ({ description: l.description, vendor_part_number: l.vendor_part_number || "", qty: l.qty, product_url: l.product_url || "" })) }); } catch (_) { r = null; }
   if (seq !== cartFitSeq) return;
   if (!r || r.warning) { show("fitCart", false); return; }
-  $("fitCart").replaceChildren(fitView(r, cl.map((l) => l.description), { onRerun: cartFit, addLabel: "Find it here", onAdd: (s, b) => {
+  $("fitCart").replaceChildren(fitView(r, cl.map((l) => l.description), { key: "cart", onRerun: cartFit, addLabel: "Find it here", onAdd: (s, b) => {
     b.disabled = true; b.textContent = "Looking…";
     const task = `Find "${s.item}"${s.part ? ` (maker # ${s.part})` : ""} on this site and add ${Math.max(1, Math.round(s.qty || 1))} to the cart ONLY if it's clearly that product. Keep what's already in the cart. If it's not here, finish with done and say "not found here".`;
     runTask(true, task, (res) => { const miss = /not found|couldn.t find|doesn.t have/i.test(res?.answer || ""); b.textContent = miss ? "Not found here" : "✓ Added: tap ↻ Read cart"; }, true);

@@ -551,3 +551,28 @@ button .spin, .job-finding .spin { display:inline-block; vertical-align:middle; 
 .job-vendor.here > .primary { margin-top:10px; }
 .job-line .where { color:#2563eb; font-size:11.5px; }
 .job-hint { margin:10px 2px; }
+/* Fill cart from takeoff: checklist (Tyler 12/18) */
+.job-sum { background:var(--surface); box-shadow:var(--shadow); border-radius:var(--radius); padding:12px; margin:10px 0; display:flex; flex-direction:column; gap:6px; }
+.job-sum b { font-size:15px; }
+.job-sum small { color:var(--muted); }
+.job-progress { height:8px; border-radius:99px; background:var(--soft); overflow:hidden; }
+.job-progress > div { height:100%; background:#16a34a; transition:width .4s; }
+button.big { font-size:15px; padding:12px 14px; font-weight:700; }
+.job-line .stk { display:inline-block; margin-left:4px; padding:0 6px; border-radius:99px; font-size:11px; white-space:nowrap; }
+.job-line .stk.ok { background:#dcfce7; color:#166534; }
+.job-line .stk.some { background:#fef3c7; color:#92400e; }
+.job-line .stk.none { background:var(--soft); color:var(--muted); }
+.job-line .st { font-size:12px; font-weight:600; margin-top:2px; }
+.job-line .st.ok { color:#166534; }
+.job-line .st.no { color:#b91c1c; }
+.job-line.got { background:#f0fdf4; }
+.job-line.off > div { opacity:.5; }
+.job-result { border-radius:8px; padding:8px 10px; margin:4px 0 6px; font-size:13px; font-weight:600; }
+.job-result.ok { background:#dcfce7; color:#166534; }
+.job-result.warn { background:#fef3c7; color:#92400e; }
+.job-next { margin:10px 0; display:flex; flex-direction:column; gap:8px; }
+.job-foot .link { background:none; border:none; color:#2563eb; text-decoration:underline; cursor:pointer; font-size:12.5px; padding:2px; }
+@media (prefers-color-scheme: dark) { .job-line.got { background:#052e16; } .job-line .stk.ok, .job-result.ok { background:#14532d; color:#dcfce7; } .job-line .stk.some, .job-result.warn { background:#451a03; color:#fef3c7; } }
+.job-nextstep { background:var(--surface); box-shadow:var(--shadow); border-radius:var(--radius); padding:12px; margin:10px 0; border:2px solid #2563eb; }
+.job-nextstep .lbl { font-size:11.5px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:#2563eb; }
+.job-nextstep small { color:var(--muted); }

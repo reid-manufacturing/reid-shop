@@ -167,7 +167,11 @@ $("goQuick").onclick = () => {
 // for the job unticked. "Fill cart" has Claude add the parts to that vendor's cart by part number.
 let jobBuy = null, jobAll = null, jobBSeq = 0;
 const jobMoney = (n) => n == null ? "" : money(n);
-$("goJob").onclick = () => { screen("job"); if (!jobBuy) { show("jobSugg"); loadJobList(); $("jobNum").focus(); } };
+$("goJob").onclick = () => {
+  screen("job");
+  if (!jobBuy) { show("jobSugg"); loadJobList(); $("jobNum").focus(); return; }
+  if (jobBuy.vendors) { $("jobPicked").textContent = jobBuy.title; show("jobPicked"); renderJobList(); }
+};
 $("jobBack").onclick = () => screen("home");
 // Tyler 12/17: while it works, it must be plain that it is working: a big spinning circle in a highlighted box.
 const jobSay = (text, spin = false) => { show("jobStatus", !!text); $("jobStatus").classList.toggle("busy", !!spin); $("jobStatus").replaceChildren(...(spin ? [el("span", { className: "job-spin" })] : []), el("span", { textContent: text || "" })); };
@@ -244,86 +248,254 @@ async function jobBuild() {
   renderJobList();
   $("jobList").scrollIntoView({ behavior: "smooth", block: "start" });
 }
-// Tyler 12/17: "if you're on Richelieu ... populate what Richelieu sells. Don't take me to another site. Show which
-// ones it has, and if it doesn't have it, recommend another site underneath the product."
-// The vendor whose website is open goes on top with "Fill this cart". Everyone else's items show with where they
-// usually come from, and "Try these here" has Claude look for them on this site (exact matches only).
-const jobHere = () => {
-  const d = site?.domain ? domainOf(`https://${site.domain}`) : "";
-  return jobBuy?.vendors?.findIndex((v) => v.site?.domain && domainOf(`https://${v.site.domain}`) === d) ?? -1;
-};
-function jobLineRow(l, v, here) {
-  const cb = el("input", { type: "checkbox", checked: !l.already_on_po });
-  l.skip = !cb.checked;
-  cb.onchange = () => { l.skip = !cb.checked; };
-  const where = !here && v ? (v.site?.domain ? `Usually from ${v.vendor_name || v.vendor} (${v.site.domain})` : `Usually from ${v.vendor_name || v.vendor}`) : "";
-  return el("label", { className: "job-line" }, cb,
-    el("div", {}, el("div", { textContent: l.description }), el("div", { className: "pn", textContent: [l.part || "no part #", l.pack].filter(Boolean).join(" · ") }),
+// After a PO for one of the job's stores is ordered: mark that store bought and offer the next store.
+function jobAfterPo(ordered) {
+  $("jobNext")?.remove();
+  if (!jobBuy?.vendors || !current) return;
+  const dom = jDom(current.domain || current.site_domain || "");
+  const v = jobBuy.vendors.find((x) => (dom && jDom(x.site?.domain) === dom) || (x.vendor_name && x.vendor_name === current.vendor));
+  if (!v || !v.lines.some((l) => l.got)) return;
+  if (ordered && !v.po) { v.po = current.po_number; jobBuy.buying = null; jobSave(); }
+  if (!ordered) return;
+  const nxt = toBuy();
+  const box = el("div", { id: "jobNext", className: "card job-next" },
+    el("div", { className: "lbl", textContent: `Job ${jobBuy.title}` }),
+    el("div", { textContent: nxt.length ? `${vName(v)} is bought ✓. ${nxt.length} more store${nxt.length === 1 ? "" : "s"} to check out.` : `${vName(v)} is bought ✓.` }));
+  if (nxt.length) { const b = el("button", { className: "primary big", textContent: `Next store: ${vName(nxt[0])} →` }); b.onclick = () => goCheckout(nxt[0]); box.append(b); }
+  const back = el("button", { className: "ghost wide", textContent: "See the job's list" }); back.onclick = () => { screen("job"); renderJobList(); }; box.append(back);
+  document.querySelector(".po-card").after(box);
+}
+// ---- Filling carts from the buy list (Tyler 12/18) ----
+// One screen, like a checklist. Every item says where it usually comes from and how many we have on the shelf.
+// Stores are "stops": the store you're on is on top with Fill this cart; every other store has its own
+// "Go to <store> & fill" button that opens its site in this tab and fills it (sign in if it asks, then Keep going).
+// After a fill, the cart is read back so each item shows ✓ in the cart or ✗ not found, and the store gets a
+// "Check out" button that goes into the normal Read cart -> PO flow. Come back here for the next store.
+const jNorm = (s) => String(s ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+const jDom = (d) => d ? domainOf(`https://${d}`) : "";
+const vName = (v) => v.vendor_name || v.vendor;
+const siteName = () => site?.vendor || site?.domain || "";
+const jobHere = () => { const d = jDom(site?.domain); return d ? (jobBuy?.vendors?.findIndex((v) => jDom(v.site?.domain) === d) ?? -1) : -1; };
+const lineLeft = (l) => !l.skip && !l.got;
+// Still to try at store v: not already found missing on v's own site (pressing Fill again won't help those).
+const lineTry = (l, v) => lineLeft(l) && !(l.miss_dom && l.miss_dom === jDom(v.site?.domain));
+function jobSave() {
+  try { localStorage.setItem("reidbuy.job", JSON.stringify({ at: Date.now(), job: jobBuy })); } catch (_) {}
+  const left = jobBuy?.vendors ? jobBuy.vendors.reduce((s, v) => s + v.lines.filter(lineLeft).length, 0) : 0;
+  const sub = $("goJob").querySelector("small");
+  if (sub) sub.textContent = jobBuy?.vendors ? (left ? `${jobBuy.title} · ${left} item${left === 1 ? "" : "s"} still to get` : `${jobBuy.title} · all in carts ✓`) : "Pick a job, tick its master takeoffs";
+}
+(() => { try { const s = JSON.parse(localStorage.getItem("reidbuy.job") || "null"); if (s?.job?.vendors && Date.now() - s.at < 3 * 86400000) { jobBuy = s.job; setTimeout(jobSave, 0); } } catch (_) {} })();
+function stockTag(l) {
+  const s = l.in_stock; if (!s) return null;
+  const need = l.qty || l.buy_qty || 0;
+  const txt = s.qty > 0 ? `${s.qty} on the shelf${s.where?.length ? ` (${s.where.join(", ")})` : ""}` : "none on the shelf";
+  return el("span", { className: `stk ${s.qty >= need && s.qty > 0 ? "ok" : s.qty > 0 ? "some" : "none"}`, textContent: txt });
+}
+function jobLineRow(l, v, showWhere) {
+  const cb = el("input", { type: "checkbox", checked: !l.skip });
+  cb.disabled = !!l.got;
+  cb.onchange = () => { l.skip = !cb.checked; jobSave(); renderJobList(); };
+  const stat = l.got ? el("div", { className: "st ok", textContent: `✓ In your ${l.got} cart${l.got_qty && l.got_qty < l.buy_qty ? ` (only ${l.got_qty}: fix the qty)` : ""}` })
+    : l.miss ? el("div", { className: "st no", textContent: `✗ Not found on ${l.miss}` }) : null;
+  const where = showWhere && v ? el("div", { className: "where", textContent: `Usually from ${vName(v)}` }) : null;
+  return el("label", { className: `job-line${l.got ? " got" : ""}${l.skip ? " off" : ""}` }, cb,
+    el("div", {}, el("div", { textContent: l.description }),
+      el("div", { className: "pn" }, [l.part || "no part #", l.pack].filter(Boolean).join(" · "), " ", stockTag(l)),
       l.already_on_po ? el("div", { className: "had", textContent: `Already on ${l.already_on_po.pos.join(", ")} (${l.already_on_po.qty})` }) : null,
-      where ? el("div", { className: "where", textContent: where }) : null),
+      where, stat),
     el("div", { className: "q" }, el("b", { textContent: l.pack_size > 1 ? `${l.boxes} box${l.boxes === 1 ? "" : "es"}` : `${l.buy_qty}` }),
       el("div", { className: "pn", textContent: l.pack_size > 1 ? `need ${l.qty}` : "" }), el("div", { className: "pn", textContent: jobMoney(l.est_cost) })));
 }
+function storeCard(v, here) {
+  const left = v.lines.filter(lineLeft), got = v.lines.filter((l) => l.got), name = vName(v);
+  const tryN = v.lines.filter((l) => lineTry(l, v)).length;
+  const head = el("div", { className: "job-vhead" }, el("span", {}, here ? `You're on ${name}` : name, " ",
+    el("small", { textContent: `${v.lines.length} item${v.lines.length === 1 ? "" : "s"}${got.length ? ` · ${got.length} in cart` : ""}${left.length && got.length ? ` · ${left.length} left` : ""}` })));
+  const kids = [head];
+  if (v.result) kids.push(el("div", { className: `job-result ${v.result.miss ? "warn" : "ok"}`, textContent: v.result.text }));
+  kids.push(...v.lines.map((l) => jobLineRow(l, v, false)));
+  const btns = el("div", { className: "job-foot" });
+  if (left.length && !tryN && v.site?.domain) btns.append(el("div", { className: "sub", textContent: `${left.length === 1 ? "That one isn't" : "Those aren't"} on ${name} by part number: find ${left.length === 1 ? "it" : "them"} on the site by hand, or untick.` }));
+  if (tryN) {
+    if (here) {
+      // the big Next step button at the top fills this store
+    } else if (v.site?.domain) {
+      const b = el("button", { className: "ghost wide", textContent: `Go to ${name} & fill (${tryN}) →` });
+      b.onclick = () => goFill(v);
+      btns.append(b);
+      if (site?.domain) { const t = el("button", { className: "link", textContent: `or look for these on ${siteName()} instead` }); t.onclick = () => fillStore(v, "search"); btns.append(t); }
+    } else {
+      btns.append(el("div", { className: "sub", textContent: "No website saved for this store: order by phone or in store (📞 on the first screen)." }));
+      if (site?.domain) { const t = el("button", { className: "link", textContent: `Look for these on ${siteName()}` }); t.onclick = () => fillStore(v, "search"); btns.append(t); }
+    }
+  }
+  if (v.po) kids.splice(1, 0, el("div", { className: "job-result ok", textContent: `✓ Bought on ${v.po}` }));
+  else if (got.length && (here || v.site?.domain)) {
+    const c = el("button", { className: "ghost wide", textContent: here ? `Check out on ${name} →` : `Go check out on ${name} →` });
+    c.onclick = () => goCheckout(v);
+    btns.append(c);
+  }
+  if (btns.childNodes.length) kids.push(btns);
+  const card = el("div", { className: `job-vendor${here ? " here" : ""}` }, ...kids);
+  card.dataset.v = v.vendor;
+  return card;
+}
 function renderJobList() {
-  const r = jobBuy; const out = [];
-  const hi = jobHere();
-  const siteName = site?.vendor || site?.domain || "";
-  if (hi >= 0) {
-    const v = r.vendors[hi];
-    const fill = el("button", { className: "primary wide", textContent: `✦ Fill this cart (${v.lines.length} ${v.vendor_name || v.vendor} items)` });
-    fill.onclick = () => fillJobCart(v.lines, "part");
-    out.push(el("div", { className: "job-vendor here" },
-      el("div", { className: "job-vhead" }, el("span", {}, `You're on ${v.vendor_name || v.vendor}`, " ", el("small", { textContent: `${v.lines.length} items · about ${money(v.est_total)}` }))),
-      ...v.lines.map((l) => jobLineRow(l, v, true)), fill));
-  } else {
-    out.push(el("div", { className: "sub job-hint", textContent: site?.domain ? `${siteName} isn't the usual store for any of these. You can still have Claude look for them here.` : "Open a vendor's website (Richelieu, Häfele…) and its items come to the top with a Fill this cart button." }));
+  const r = jobBuy; if (!r?.vendors) return;
+  const hi = jobHere(); const out = [];
+  const all = r.vendors.flatMap((v) => v.lines), want = all.filter((l) => !l.skip), got = want.filter((l) => l.got);
+  const bar = el("div", { className: "job-progress" }, el("div", { style: `width:${want.length ? Math.round(100 * got.length / want.length) : 0}%` }));
+  out.push(el("div", { className: "job-sum" },
+    el("b", { textContent: r.vendors.every((v) => v.po || !v.lines.some((l) => !l.skip)) ? "This job is all bought ✓" : got.length === want.length && want.length ? "Everything is in a cart ✓" : `${got.length} of ${want.length} items in carts` }), bar,
+    el("small", { textContent: got.length === want.length && want.length ? "Now check out each store; after each PO it takes you to the next one." : "Fill all the carts first, or do one store at a time: fill, check out, next." })));
+  const fillable = r.vendors.filter((v) => v.site?.domain && v.lines.some((l) => lineTry(l, v) && l.part));
+  const buyNext = toBuy();
+  // One big "next step" button (Tyler 12/18: simple enough for a 10-year-old). Other choices are small.
+  const acts = el("div", { className: "job-foot job-nextstep" });
+  const hv = hi >= 0 ? r.vendors[hi] : null, hTry = hv ? hv.lines.filter((l) => lineTry(l, hv) && l.part).length : 0;
+  const big = (t, fn, sub) => { const b = el("button", { className: "primary big", textContent: t }); b.onclick = fn; acts.append(el("div", { className: "lbl", textContent: "Next step" }), b); if (sub) acts.append(el("small", { className: "sub", textContent: sub })); };
+  const small = (t, fn) => { const b = el("button", { className: "link", textContent: t }); b.onclick = fn; acts.append(b); };
+  if (!jobBusy) {
+    if (hTry) {
+      big(`✦ Fill this ${vName(hv)} cart (${hTry})`, () => fillStore(hv, "part"), "Claude adds them to the cart. Nothing is bought.");
+      if (fillable.length > 1) small(`or fill all ${fillable.length} stores' carts`, fillAll);
+    } else if (fillable.length > 1) {
+      big(`✦ Fill all the carts (${fillable.length} stores)`, fillAll, `${fillable.map(vName).join(" → ")}. Sign in if a store asks, then tap Keep going. Nothing is bought.`);
+      if (buyNext.length) small(`or check out ${vName(buyNext[0])} now`, () => goCheckout(buyNext[0]));
+    } else if (fillable.length === 1) {
+      big(`Go to ${vName(fillable[0])} & fill (${fillable[0].lines.filter((l) => lineTry(l, fillable[0])).length}) →`, () => goFill(fillable[0]), "Opens their website and fills the cart. Nothing is bought.");
+      if (buyNext.length) small(`or check out ${vName(buyNext[0])} now`, () => goCheckout(buyNext[0]));
+    } else if (buyNext.length) {
+      big(`Check out ${vName(buyNext[0])} →`, () => goCheckout(buyNext[0]), buyNext.length > 1 ? `Then ${buyNext.slice(1).map(vName).join(", ")}. After each PO it takes you to the next store.` : "Read the cart, get the PO, check out.");
+    }
   }
-  const others = r.vendors.filter((_, i) => i !== hi);
-  if (others.length) {
-    const rows = others.flatMap((v) => v.lines.map((l) => ({ l, v })));
-    const tryHere = site?.domain ? el("button", { className: "chip strong", textContent: `✦ Try these on ${siteName}` }) : null;
-    if (tryHere) tryHere.onclick = () => fillJobCart(rows.map((x) => x.l), "search");
-    out.push(el("div", { className: "job-vendor" },
-      el("div", { className: "job-vhead" }, el("span", {}, hi >= 0 ? "Other stores" : "Items", " ", el("small", { textContent: `${rows.length} items` })), tryHere),
-      ...rows.map(({ l, v }) => jobLineRow(l, v, false))));
+  if (acts.childNodes.length) out.push(acts);
+  if (hi < 0 && !acts.childNodes.length) out.push(el("div", { className: "sub job-hint", textContent: site?.domain ? `${siteName()} isn't where we usually buy these. Use a store's Go button below.` : "Tap a store's Go button below to open its website and fill the cart." }));
+  // order: the store you're on, then stores with the most still to get, done stores last
+  const order = r.vendors.map((v, i) => ({ v, i, left: v.lines.filter(lineLeft).length })).sort((a, b) => (a.i === hi ? -1 : b.i === hi ? 1 : 0) || (b.left > 0) - (a.left > 0) || (b.v.site ? 1 : 0) - (a.v.site ? 1 : 0) || b.left - a.left);
+  const done = [];
+  for (const o of order) {
+    if (!o.left && o.i !== hi && (o.v.po || !o.v.lines.some((l) => l.got))) done.push(o.v); else out.push(storeCard(o.v, o.i === hi));
   }
-  const other = (title, items, line) => items?.length ? el("details", { className: "job-other" }, el("summary", { textContent: `${title} (${items.length})` }),
+  if (done.length) out.push(el("details", { className: "job-other" }, el("summary", { textContent: `Done ✓ (${done.map(vName).join(", ")})` }), ...done.map((v) => storeCard(v, false))));
+  const other = (title, items, line) => items?.length ? el("details", { className: "job-other" }, el("summary", { textContent: `${title} (${items.length}) · not filled by this` }),
     ...items.map((x) => el("div", { className: "job-line" }, el("span"), el("div", { textContent: line(x) }), el("div", { className: "q", textContent: jobMoney(x.ext) })))) : null;
   out.push(other("Sheet goods", r.sheets, (s) => `${s.qty} × ${s.description}${s.width ? ` ${s.width}×${s.length}` : ""}${s.vendor ? ` · ${s.vendor}` : ""}${s.part ? ` · #${s.part}` : ""}  (${s.from})`));
   out.push(other("Edgebanding", r.edgebanding, (e) => `${e.rolls ?? "?"} roll(s) ${e.description}${e.vendor ? ` · ${e.vendor}` : ""}${e.part ? ` · #${e.part}` : ""}  (${e.from})`));
+  out.push(el("div", { id: "jobTaskSlot" }));
+  const keep = $("taskOut").parentElement?.id === "jobTaskSlot" && !$("taskOut").hidden ? $("taskOut") : null;
   $("jobList").replaceChildren(...out.filter(Boolean));
+  if (keep) placeTaskOut(hi >= 0 ? r.vendors[hi].vendor : null);
+  jobSave();
+}
+// Claude's live log sits right under the store card it's working on.
+function placeTaskOut(vendorKey) {
+  const card = vendorKey ? [...$("jobList").querySelectorAll(".job-vendor")].find((c) => c.dataset.v === vendorKey) : null;
+  const slot = el("div", { id: "jobTaskSlot" }); $("jobTaskSlot")?.remove();
+  (card || $("jobList")).append(slot); slot.append($("taskOut"));
 }
 // Re-sort when the buyer switches to another store's tab.
-let jobLastSite = "";
-setInterval(() => { if (jobBuy?.vendors && !$("jobScreen").hidden && (site?.domain || "") !== jobLastSite) { jobLastSite = site?.domain || ""; renderJobList(); } }, 1500);
-// Works only on the site that's open: never opens another site.
-// mode "part": these are this store's own part numbers. mode "search": other stores' items - find exact matches here.
-async function fillJobCart(lines, mode) {
-  const want = lines.filter((l) => !l.skip && (mode === "search" || l.part));
-  if (!want.length) { say("Nothing ticked to add.", "warn"); return; }
+let jobLastSite = "", jobBusy = false;
+setInterval(() => { if (!jobBusy && jobBuy?.vendors && !$("jobScreen").hidden && (site?.domain || "") !== jobLastSite) { jobLastSite = site?.domain || ""; renderJobList(); } }, 1500);
+// "Go to Häfele & fill": open the store in this tab, then fill. If it wants a sign-in, Claude hands back and the
+// buyer signs in and taps Keep going; the fill carries on from there.
+async function goFill(v) {
+  jobSay(`Opening ${vName(v)}…`, true);
+  await openStore(v, false);
+  jobSay("");
+  renderJobList();
+  if (jobHere() < 0) { jobSay(`That didn't open ${vName(v)}. Open its website yourself, then tap Fill this cart.`); return false; }
+  await fillStore(v, "part");
+  return true;
+}
+async function openStore(v, cart) {
+  const url = (cart && v.site.cart_url) || `https://www.${v.site.domain.replace(/^www\./, "")}/`;
   const t = await activeTab();
-  if (!t?.id || !/^https?:/.test(t.url || "")) { say("Open the store's website first.", "warn"); return; }
-  const noPart = mode === "part" ? lines.filter((l) => !l.skip && !l.part) : [];
-  screen("home"); $("homeMore").open = true; show("taskBox");
-  const chunks = []; const per = mode === "part" ? 8 : 1; for (let i = 0; i < want.length; i += per) chunks.push(want.slice(i, i + per));
-  const notFound = [];
-  $("taskLog").replaceChildren();
-  const next = (k) => {
-    if (k >= chunks.length) {
-      say(`Done on ${site?.vendor || site?.domain || "this site"}. Check the cart, then ✦ Read cart for the PO (job ${jobBuy.job}).${noPart.length ? ` ${noPart.length} item${noPart.length === 1 ? " has" : "s have"} no part number: add by hand.` : ""}${notFound.length ? ` Not added here (${notFound.length}): ${notFound.join(" · ")}. Try the store shown under each on the job list.` : ""}`, notFound.length ? "warn" : undefined);
-      return;
+  if (t?.id && /^https?:/.test(t.url || "")) await chrome.tabs.update(t.id, { url }); else await chrome.tabs.create({ url, active: true });
+  const t2 = await activeTab(); if (t2?.id) await waitForTab(t2.id, 15000);
+  site = null; await refreshSite(); jobLastSite = site?.domain || "";
+}
+// Tyler 12/18: fill every store's cart in one go, so everything is ready before buying anything.
+let jobAllRun = false;
+async function fillAll() {
+  jobAllRun = true;
+  for (const v of jobBuy.vendors) {
+    if (!jobAllRun) break;
+    if (!v.site?.domain || !v.lines.some((l) => lineTry(l, v) && l.part)) continue;
+    const ok = await goFill(v);
+    if (!ok) break;
+  }
+  jobAllRun = false;
+  renderJobList();
+  $("jobList").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+// Stores whose cart is filled but not bought yet, in order.
+const toBuy = () => (jobBuy?.vendors || []).filter((v) => v.site?.domain && !v.po && v.lines.some((l) => l.got));
+// Tyler 12/18: check out one store, issue its PO, then on to the next store until the job is fully bought.
+async function goCheckout(v) {
+  screen("job"); jobSay(`Opening your ${vName(v)} cart…`, true);
+  await openStore(v, true);
+  jobSay("");
+  jobBuy.buying = v.vendor; jobSave();
+  $("goCart").onclick();
+}
+async function readCartLines() {
+  const t = await activeTab();
+  let url = site?.cart_url;
+  if (!url && t?.id) { try { [{ result: url }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: findCartLinkInTab }); } catch (_) {} }
+  const page = url ? await readInBackground(url) : await readTab(t.id);
+  const r = await readCartService(page);
+  return r.cart?.is_cart ? r.cart.lines || [] : null;
+}
+// mode "part": this store's own part numbers (Quick Order). mode "search": another store's items, exact matches only.
+function fillStore(v, mode) { return new Promise((res) => fillStore0(v, mode, res)); }
+async function fillStore0(v, mode, res) {
+  const lines = v.lines.filter((l) => (mode === "search" ? lineLeft(l) && l.miss_dom !== jDom(site?.domain) : lineTry(l, v) && l.part));
+  const noPart = mode === "part" ? v.lines.filter((l) => lineLeft(l) && !l.part) : [];
+  if (!lines.length) { jobSay(noPart.length ? `${noPart.length} item${noPart.length === 1 ? " has" : "s have"} no part number: add by hand.` : "Nothing ticked to add."); res(); return; }
+  const t = await activeTab();
+  if (!t?.id || !/^https?:/.test(t.url || "")) { jobSay("Open the store's website first."); res(); return; }
+  const here = siteName(), hereDom = jDom(site?.domain);
+  jobBusy = true; v.result = null;
+  $("taskLog").replaceChildren(); placeTaskOut(v.vendor); show("taskOut");
+  $("taskOut").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  const per = mode === "part" ? 8 : 1;
+  const chunks = []; for (let i = 0; i < lines.length; i += per) chunks.push(lines.slice(i, i + per));
+  const found = new Map();
+  const finish = async () => {
+    jobSay(`Checking your ${here} cart…`, true);
+    let cart = null; try { cart = await readCartLines(); } catch (_) {}
+    jobSay("");
+    for (const l of lines) {
+      let hit = null;
+      if (cart) {
+        const p = jNorm(l.part);
+        hit = cart.find((c) => p && (jNorm(c.vendor_part_number).includes(p) || jNorm(c.description).includes(p)));
+        if (!hit && mode === "search" && found.get(l)) hit = { qty: null };
+      } else if (found.get(l)) hit = { qty: null };
+      if (hit) { l.got = here; l.got_dom = hereDom; l.got_qty = Number(hit.qty) || null; l.miss = null; l.miss_dom = null; }
+      else { l.miss = here; l.miss_dom = hereDom; }
     }
+    const ok = lines.filter((l) => l.got_dom === hereDom).length, miss = lines.length - ok;
+    v.result = { miss, text: `${ok ? `✓ ${ok} added to your ${here} cart.` : `Nothing could be added on ${here}.`}${miss ? ` ✗ ${miss} not found here: ${mode === "part" ? "check the part number, or add by hand." : "buy them at their usual store."}` : ""}${noPart.length ? ` ${noPart.length} with no part # to add by hand.` : ""}${cart ? "" : " (Couldn't read the cart back to double-check.)"}` };
+    jobBusy = false; show("taskOut", false);
+    renderJobList();
+    $("jobList").querySelector(`.job-vendor.here, .job-vendor[data-v="${CSS.escape(v.vendor)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    res();
+  };
+  const next = (k) => {
+    if (k >= chunks.length) { finish(); return; }
     const items = chunks[k].map((l) => mode === "part"
-      ? `${l.part} = ${l.buy_qty} pcs${l.pack_size > 1 ? ` (${l.boxes} × ${l.pack})` : ""}`
+      ? `${l.part} = ${l.pack_size > 1 ? `${l.boxes} (boxes of ${l.pack_size})` : `${l.buy_qty} pcs`}`
       : `"${l.description}"${l.part ? ` (maker # ${l.part})` : ""} = ${l.buy_qty} pcs`).join("; ");
     const task = mode === "part"
-      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Quantity is pieces; if the site sells these by the box/pack, enter the number of boxes shown. If a part number isn't found, skip it and keep going; finish with done and list what you added and what wasn't found. Items: ${items}`
+      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Use the quantity given (boxes if it says boxes). If a part number isn't found, skip it and keep going; finish with done and list what you added and what wasn't found. Items: ${items}`
       : `Find this item on this site and add it to the cart ONLY if it is clearly the same product (same maker part number, or exact same item). Try the maker # in the site search, then the name. If it's not here after that, don't keep looking: finish with done and say "not found here". Keep what's already in the cart. Item: ${items}`;
     $("taskText").value = task;
-    tkLog(`Item ${mode === "search" ? `${k + 1} of ${chunks.length}: ${chunks[k][0].description}` : `group ${k + 1} of ${chunks.length}`}`, true);
+    tkLog(mode === "search" ? `Item ${k + 1} of ${chunks.length}: ${chunks[k][0].description}` : `Adding ${chunks.length > 1 ? `group ${k + 1} of ${chunks.length}` : `${lines.length} item${lines.length === 1 ? "" : "s"}`} to the cart…`, true);
     runTask(true, task.slice(0, 600), (r) => {
-      if (r?.stuck) notFound.push(mode === "search" ? `${chunks[k][0].description}: not found` : `group ${k + 1}: ${r.say || "stopped"}`);
-      else if (r?.answer && (mode === "search" ? /not found|doesn.t have|couldn.t find|no match/i.test(r.answer) : /not found|couldn.t/i.test(r.answer))) notFound.push(r.answer);
+      if (mode === "search") found.set(chunks[k][0], !r?.stuck && !/not found|doesn.t have|couldn.t find|no match/i.test(r?.answer || ""));
       next(k + 1);
     }, true);
   };
@@ -1238,6 +1410,7 @@ function renderIssued() {
       chatBubble("claude", el("div", { textContent: `✓ ${current.po_number} is ordered${current.vendor_order_number ? ` (vendor order ${current.vendor_order_number})` : ""}.` }));
   }
   $("issued").classList.toggle("flow", flow);
+  jobAfterPo(ordered);
   if (flow) setTimeout(askBuy, 0);
   const needsLines = current.mode === "quick" || current.finishing;
   show("tellBox", !ordered || needsLines);
@@ -2327,7 +2500,11 @@ function setForNote(text) { wz.forNote = text; setNoteLine("For", text); }
 // Phone orders have no cart: the buyer's own words are the one line Claude books from.
 const codeLines = (good) => (wz?.quick && !(good || clean(lines)).length ? [{ description: wz.what || "", qty: 1, unit_cost: 0 }] : (good || clean(lines))).map((l) => ({ description: l.description, qty: l.qty, unit_cost: l.unit_cost }));
 function codeAsk(good, typed) {
-  return coding({ lines: codeLines(good), vendor: site?.vendor || site?.domain || "", answers: wz.codeAnswers || [], typed: typed || "" });
+  // Checking out a store from "Fill cart from takeoff": the cart is for that job (Tyler 12/18).
+  const jb = jobBuy?.buying && jobBuy.vendors?.find((v) => v.vendor === jobBuy.buying && jDom(v.site?.domain) === jDom(site?.domain));
+  const ans = [...(wz.codeAnswers || [])];
+  if (jb) ans.unshift({ q: "What is this for?", a: `Job ${jobBuy.job} (${jobBuy.title}): hardware from its master takeoff, filled by Fill cart from takeoff.` });
+  return coding({ lines: codeLines(good), vendor: site?.vendor || site?.domain || "", answers: ans, typed: typed || "" });
 }
 const PURPOSE_CAT = { job: "job", stock: "supplies", tech: "tech", tools: "tools", office: "office" };
 function codeAnswer(text) {
@@ -2654,7 +2831,7 @@ async function runTask(fresh, taskText, onDone, keepLog = false) {
 }
 $("taskGo").onclick = () => runTask(true);
 $("taskAgain").onclick = () => runTask(false);
-$("taskStop").onclick = () => tkStop("Stopped.");
+$("taskStop").onclick = () => { tkStop("Stopped."); tkOnDone = null; if (jobBusy || jobAllRun) { jobBusy = false; jobAllRun = false; jobSay("Stopped. Nothing is lost: what's in the cart stays there."); renderJobList(); } };
 $("taskText").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runTask(true); } };
 $("taskApprove").onclick = async () => {
   if (!tkPending) return;
@@ -3634,3 +3811,5 @@ $("fixNoteOk").onclick = () => { const r = fixNoteQ.shift(); if (r) rpc("fix_req
 setInterval(fixCheckDone, 5 * 60000);
 // Tyler/Claude 12/17: while a request is pending, check every 20 seconds so "Fixed" shows as soon as it lands.
 setInterval(() => { if (fixPending && !fixLandingOn) fixCheckDone(); }, 10000);   // Tyler 12/17: was 20s
+// Local preview only (never on reidshop.com): lets the job checklist be looked at with sample data.
+if (location.hostname === "127.0.0.1") window.__jobPreview = (data, dom) => { site = dom ? { domain: dom, vendor: dom } : {}; jobBuy = data; screen("job"); show("jobSugg", false); renderJobList(); };

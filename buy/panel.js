@@ -1,6 +1,7 @@
 import { getSession, sendSignInLink, signOut, rpc, select, service, poFill, store, domainOf, readPageInTab, fillPoFieldInTab, findCartLinkInTab, checkoutSnapshotInTab, checkoutActInTab, markFinalButtonInTab, cardLast4InTab, robotShownInTab, coding, looksLikeConfirmation, chrome, placeOrder, cancelPlace, openMic, openBoard, WEB_VERSION, SHELL } from "./lib.js";
 
 const $ = (id) => document.getElementById(id);
+let taskOutNode = $("taskOut"); // Tyler/Claude 12/18: remembers the Claude log box so it can never be lost
 const money = (n) => "$" + (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const show = (id, on = true) => { $(id).hidden = !on; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -442,7 +443,10 @@ function renderJobList() {
   out.push(other("Sheet goods", r.sheets, (s) => `${s.qty} × ${s.description}${s.width ? ` ${s.width}×${s.length}` : ""}${s.vendor ? ` · ${s.vendor}` : ""}${s.part ? ` · #${s.part}` : ""}  (${s.from})`));
   out.push(other("Edgebanding", r.edgebanding, (e) => `${e.rolls ?? "?"} roll(s) ${e.description}${e.vendor ? ` · ${e.vendor}` : ""}${e.part ? ` · #${e.part}` : ""}  (${e.from})`));
   out.push(el("div", { id: "jobTaskSlot" }));
-  const keep = $("taskOut").parentElement?.id === "jobTaskSlot" && !$("taskOut").hidden ? $("taskOut") : null;
+  // Tyler/Claude 12/18: if taskOut was dropped from the page by an earlier rebuild, getElementById gave null and this threw. Park it safely in taskBox before the list is rebuilt.
+  const to = $("taskOut") || taskOutNode;
+  const keep = to && to.parentElement?.id === "jobTaskSlot" && !to.hidden ? to : null;
+  if (to && !keep) $("taskBox").append(to);
   $("jobList").replaceChildren(...out.filter(Boolean));
   if (signGateEl) $("jobList").prepend(signGateEl);
   if (keep) placeTaskOut(hi >= 0 ? r.vendors[hi].vendor : null);

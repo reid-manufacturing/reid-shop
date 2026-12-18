@@ -279,6 +279,15 @@ const jobHere = () => { const d = jDom(site?.domain); return d ? (jobBuy?.vendor
 const lineLeft = (l) => !l.skip && !l.got;
 // Still to try at store v: not already found missing on v's own site (pressing Fill again won't help those).
 const lineTry = (l, v) => lineLeft(l) && !(l.miss_dom && l.miss_dom === jDom(v.site?.domain));
+// Tyler 12/18: a store can always be tried again (most often the buyer wasn't signed in the first time).
+// Try again clears that store's "not found here" marks and fills it again.
+const missedAt = (v) => v.lines.filter((l) => lineLeft(l) && l.miss_dom && l.miss_dom === jDom(v.site?.domain));
+async function retryStore(v) {
+  for (const l of missedAt(v)) { l.miss = null; l.miss_dom = null; }
+  v.result = null; jobSave();
+  const hi = jobHere();
+  if (hi >= 0 && jobBuy.vendors[hi] === v) await fillStore(v, "part"); else await goFill(v);
+}
 function jobSave() {
   try { localStorage.setItem("reidbuy.job", JSON.stringify({ at: Date.now(), job: jobBuy })); } catch (_) {}
   const left = jobBuy?.vendors ? jobBuy.vendors.reduce((s, v) => s + v.lines.filter(lineLeft).length, 0) : 0;
@@ -316,7 +325,13 @@ function storeCard(v, here) {
   if (v.result) kids.push(el("div", { className: `job-result ${v.result.miss ? "warn" : "ok"}`, textContent: v.result.text }));
   kids.push(...v.lines.map((l) => jobLineRow(l, v, false)));
   const btns = el("div", { className: "job-foot" });
-  if (left.length && !tryN && v.site?.domain) btns.append(el("div", { className: "sub", textContent: `${left.length === 1 ? "That one isn't" : "Those aren't"} on ${name} by part number: find ${left.length === 1 ? "it" : "them"} on the site by hand, or untick.` }));
+  const missed = missedAt(v);
+  if (missed.length && v.site?.domain && !jobBusy) {
+    btns.append(el("div", { className: "sub", textContent: `${missed.length === 1 ? "1 item wasn't" : `${missed.length} items weren't`} added on ${name}. Not signed in? Sign in, then try again. Or add ${missed.length === 1 ? "it" : "them"} by hand, or untick.` }));
+    const b = el("button", { className: "ghost wide", textContent: `↻ Try ${name} again (${missed.length})` });
+    b.onclick = () => retryStore(v);
+    btns.append(b);
+  }
   if (tryN) {
     if (here) {
       // the big Next step button at the top fills this store
@@ -481,7 +496,7 @@ async function fillStore0(v, mode, res) {
       else { l.miss = here; l.miss_dom = hereDom; }
     }
     const ok = lines.filter((l) => l.got_dom === hereDom).length, miss = lines.length - ok;
-    v.result = { miss, text: `${ok ? `✓ ${ok} added to your ${here} cart.` : `Nothing could be added on ${here}.`}${miss ? ` ✗ ${miss} not found here: ${mode === "part" ? "check the part number, or add by hand." : "buy them at their usual store."}` : ""}${noPart.length ? ` ${noPart.length} with no part # to add by hand.` : ""}${cart ? "" : " (Couldn't read the cart back to double-check.)"}` };
+    v.result = { miss, text: `${ok ? `✓ ${ok} added to your ${here} cart.` : `Nothing went into your ${here} cart.${mode === "part" ? ` If you weren't signed in, sign in and tap Try ${here} again.` : ""}`}${miss ? ` ✗ ${miss} not found here: ${mode === "part" ? "check the part number, or add by hand." : "buy them at their usual store."}` : ""}${noPart.length ? ` ${noPart.length} with no part # to add by hand.` : ""}${cart ? "" : " (Couldn't read the cart back to double-check.)"}` };
     jobBusy = false; show("taskOut", false);
     renderJobList();
     $("jobList").querySelector(`.job-vendor.here, .job-vendor[data-v="${CSS.escape(v.vendor)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -493,11 +508,11 @@ async function fillStore0(v, mode, res) {
       ? `${l.part} = ${l.pack_size > 1 ? `${l.boxes} (boxes of ${l.pack_size})` : `${l.buy_qty} pcs`}`
       : `"${l.description}"${l.part ? ` (maker # ${l.part})` : ""} = ${l.buy_qty} pcs`).join("; ");
     const task = mode === "part"
-      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Use the quantity given (boxes if it says boxes). If a part number isn't found, skip it and keep going; finish with done and list what you added and what wasn't found. Items: ${items}`
+      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Use the quantity given (boxes if it says boxes). If the site makes you sign in before you can add to the cart or use Quick Order, don't skip anything: hand back and ask the buyer to sign in. If a part number isn't found, skip it and keep going; finish with done and list what you added and what wasn't found. Items: ${items}`
       : `Find this item on this site and add it to the cart ONLY if it is clearly the same product (same maker part number, or exact same item). Try the maker # in the site search, then the name. If it's not here after that, don't keep looking: finish with done and say "not found here". Keep what's already in the cart. Item: ${items}`;
     $("taskText").value = task;
     tkLog(mode === "search" ? `Item ${k + 1} of ${chunks.length}: ${chunks[k][0].description}` : `Adding ${chunks.length > 1 ? `group ${k + 1} of ${chunks.length}` : `${lines.length} item${lines.length === 1 ? "" : "s"}`} to the cart…`, true);
-    runTask(true, task.slice(0, 600), (r) => {
+    runTask(true, task.slice(0, 2000), (r) => {
       if (mode === "search") found.set(chunks[k][0], !r?.stuck && !/not found|doesn.t have|couldn.t find|no match/i.test(r?.answer || ""));
       next(k + 1);
     }, true);

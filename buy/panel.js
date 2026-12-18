@@ -266,6 +266,7 @@ async function jobBuild() {
   jobSay(n ? `${n} hardware items. Untick anything you don't want, then fill each vendor's cart.${r.failed?.length ? ` (${r.failed.length} takeoff couldn't be read.)` : ""}` : "No hardware on these takeoffs.");
   renderJobList();
   $("jobList").scrollIntoView({ behavior: "smooth", block: "start" });
+  if (n) runListFit();   // Tyler 12/18: check what goes together right away, in the background
 }
 // After a PO for one of the job's stores is ordered: mark that store bought and offer the next store.
 function jobAfterPo(ordered) {
@@ -399,6 +400,8 @@ function renderJobList() {
     el("button", { className: "link", textContent: "⤢ See everything full page (prices, shelf, what's where)", onclick: openFullPage })));
   out.unshift(listHead());
   if (r.report) out.push(reportBox());
+  const fc = listFitCard(); if (fc) out.push(fc);
+  else if (want.length) { const b = el("button", { className: "link fit-go", textContent: "🔍 Check which items go together (and what's missing)" }); b.onclick = runListFit; out.push(b); }
   const fillable = r.vendors.filter((v) => v.site?.domain && v.lines.some((l) => lineTry(l, v) && l.part));
   const buyNext = toBuy();
   // One big "next step" button (Tyler 12/18: simple enough for a 10-year-old). Other choices are small.
@@ -662,7 +665,8 @@ function renderBoard() {
   const rows = el("div", { id: "boardRows" });
   const head = el("div", { className: "board-head" }, el("h2", { textContent: r.name || r.title }),
     el("small", { textContent: `${r.saved_by ? `Saved by ${r.saved_by} · ` : ""}${r.rev ? `updated ${new Date(r.rev).toLocaleString("en-US", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}${BOARD ? " · fill carts and check out from the Reid Buy side panel; this page keeps up by itself" : ""}` }));
-  const kids = [head, tiles, tools, rows];
+  const fc = listFitCard();
+  const kids = [head, tiles, ...(fc ? [fc] : [el("button", { className: "link fit-go", textContent: "🔍 Check which items go together (and what's missing)", onclick: runListFit })]), tools, rows];
   if (r.report) kids.splice(1, 0, reportBox());
   $("jobList").replaceChildren(...kids);
   renderBoardRows();
@@ -797,6 +801,78 @@ function reportBox() {
     p.cheaper ? el("div", { textContent: `★ ${p.cheaper} item${p.cheaper === 1 ? " is" : "s are"} cheaper at another store (see Prices seen).` }) : null,
     el("small", { textContent: "Next: check out each store (it asks the usual questions), or fix anything missing first." }));
 }
+// ---- Goes together? (Tyler 12/18) ----
+// "These two things don't go together" + "suggested items that go with it". Once we bought cabinet feet that looked
+// right but fit a different toe-kick clip system. Claude looks the items up (maker spec sheets), checks that things
+// meant to work together are the same system, and suggests companion parts that aren't on the list, using what we've
+// bought together before. Runs by itself when a shopping list is made and after Read cart; "Check again" re-runs it.
+// A warning can be saved as a shop rule ("Remember this"), so Claude knows it next time.
+function fitView(r, names, o = {}) {
+  const box = el("div", { className: `fit-card ${r.problems?.some((p) => p.level === "stop") ? "stop" : r.problems?.length ? "check" : "ok"}` });
+  const nm = (ns) => (ns || []).map((n) => names[n - 1]).filter(Boolean).map((d) => `“${String(d).slice(0, 60)}”`).join(" + ");
+  box.append(el("div", { className: "fit-head" }, el("b", { textContent: r.problems?.length ? "⚠ Goes together?" : "✓ Goes together" }),
+    el("span", { textContent: r.summary || (r.problems?.length ? "" : "Nothing found that doesn't go together.") })));
+  for (const p of r.problems || []) {
+    const rem = el("button", { className: "link", textContent: "Remember this" });
+    rem.onclick = async () => { rem.disabled = true; try { await rpc("reid_buy_add_knowledge", { p_kind: "rule", p_text: `${p.what} ${p.fix}`.slice(0, 400) }); rem.textContent = "✓ Saved as a shop rule"; } catch (e) { rem.disabled = false; rem.textContent = e.message; } };
+    box.append(el("div", { className: `fit-prob ${p.level}` }, el("div", { className: "fit-items", textContent: nm(p.items) }),
+      el("div", { textContent: p.what }), p.fix ? el("div", { className: "fit-fix", textContent: `→ ${p.fix}` }) : null, rem));
+  }
+  if (r.suggestions?.length) {
+    box.append(el("div", { className: "fit-sub", textContent: "Suggested items that go with these" }));
+    for (const s of r.suggestions) {
+      const b = o.onAdd ? el("button", { className: "ghost", textContent: s.added ? "✓ Added" : o.addLabel || "+ Add" }) : null;
+      if (b) { b.disabled = !!s.added; b.onclick = () => o.onAdd(s, b); }
+      box.append(el("div", { className: "fit-sugg" }, el("div", {}, el("b", { textContent: s.item }), s.part ? el("span", { className: "pn", textContent: ` #${s.part}` }) : null,
+        el("div", { className: "pn", textContent: `${s.qty ? `${s.qty} · ` : ""}for ${nm(s.for_items) || "these"} · ${s.why}` })), b));
+    }
+  }
+  if (r.sources?.length) box.append(el("div", { className: "fit-src" }, "Looked at: ", ...r.sources.slice(0, 3).flatMap((x, i) => [i ? ", " : "", el("a", { href: x.url, target: "_blank", rel: "noopener", textContent: x.title || x.url })])));
+  if (o.onRerun) { const a = el("button", { className: "link", textContent: "Check again" }); a.onclick = o.onRerun; box.append(a); }
+  return box;
+}
+const fitBusyBox = (t) => el("div", { className: "fit-card busy" }, el("span", { className: "job-spin" }), el("span", { textContent: t }));
+// shopping list
+let listFitBusy = false;
+const listFitLines = () => allLines().filter(({ l }) => !l.skip);
+async function runListFit() {
+  if (!jobBuy?.vendors || listFitBusy) return;
+  const items = listFitLines(); if (!items.length) return;
+  const id = jobBuy.id; listFitBusy = true; renderJobList();
+  let r = null;
+  try { r = await service({ action: "fit_check", lines: items.map(({ l, v }) => ({ description: l.description, part: l.part, qty: l.buy_qty || l.qty, vendor: vName(v) })) }); } catch (e) { r = { problems: [], suggestions: [], summary: `Couldn't check: ${e.message}` }; }
+  listFitBusy = false;
+  if (jobBuy?.id !== id) return;
+  if (!r.warning) jobBuy.fit = { at: Date.now(), names: items.map(({ l }) => l.description), ...r };
+  jobSave(); renderJobList();
+}
+function listFitCard() {
+  if (listFitBusy) return fitBusyBox("Claude is checking which items go together (looking up the makers' specs)…");
+  const f = jobBuy?.fit; if (!f) return null;
+  return fitView(f, f.names || [], { onRerun: runListFit, addLabel: "+ Add to list", onAdd: (s, b) => {
+    const firstLine = listFitLines()[(s.for_items?.[0] || 1) - 1];
+    const v = firstLine?.v || jobBuy.vendors.find((x) => x.site?.domain) || jobBuy.vendors[0];
+    const q = Math.max(1, Math.round(s.qty || 1));
+    v.lines.push({ description: s.item, part: s.part || "", pack: "", pack_size: 1, boxes: q, buy_qty: q, qty: q, est_cost: null, added: "suggested" });
+    s.added = true; b.textContent = "✓ Added"; b.disabled = true; jobSave(); renderJobList();
+  } });
+}
+// cart
+let cartFitSeq = 0;
+async function cartFit() {
+  const seq = ++cartFitSeq, cl = clean(lines);
+  if (!cl.length || mode !== "cart") { show("fitCart", false); return; }
+  $("fitCart").replaceChildren(fitBusyBox("Checking these items go together…")); show("fitCart");
+  let r; try { r = await service({ action: "fit_check", vendor: site?.vendor || "", lines: cl.map((l) => ({ description: l.description, vendor_part_number: l.vendor_part_number || "", qty: l.qty, product_url: l.product_url || "" })) }); } catch (_) { r = null; }
+  if (seq !== cartFitSeq) return;
+  if (!r || r.warning) { show("fitCart", false); return; }
+  $("fitCart").replaceChildren(fitView(r, cl.map((l) => l.description), { onRerun: cartFit, addLabel: "Find it here", onAdd: (s, b) => {
+    b.disabled = true; b.textContent = "Looking…";
+    const task = `Find "${s.item}"${s.part ? ` (maker # ${s.part})` : ""} on this site and add ${Math.max(1, Math.round(s.qty || 1))} to the cart ONLY if it's clearly that product. Keep what's already in the cart. If it's not here, finish with done and say "not found here".`;
+    runTask(true, task, (res) => { const miss = /not found|couldn.t find|doesn.t have/i.test(res?.answer || ""); b.textContent = miss ? "Not found here" : "✓ Added: tap ↻ Read cart"; }, true);
+  } }));
+}
+
 // ---- Shopping lists (Tyler 12/18) ----
 // "A thing called shopping list": made from a job's takeoffs, it's what Claude fills the carts with. It holds on to
 // everything (which cart each item went in, where it wasn't found, prices seen, what's bought) until you clear or delete
@@ -1486,6 +1562,7 @@ $("readCart").onclick = async () => {
     if (!purpose()) { const f = $("forCard"); f.classList.add("next"); f.scrollIntoView({ behavior: "smooth", block: "center" }); }
     startGather();
     cartCheck();
+    cartFit();
     if (mode === "cart" && clean(lines).length) setTimeout(() => openWiz(), 300);
     cartStock = null; cartHist = null; renderFound();
     rpc("reid_buy_item_history", { p_lines: clean(lines).map((l) => ({ description: l.description, vendor_part_number: l.vendor_part_number || "", product_url: l.product_url || "" })) })

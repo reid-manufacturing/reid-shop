@@ -621,3 +621,16 @@ button.danger { color:#b91c1c; }
 .sign-gate .sg-lock { font-size:22px; }
 .sign-gate .link { color:#92400e; align-self:center; }
 @media (prefers-color-scheme: dark) { .sign-gate { background:#451a03; color:#fde68a; } .sign-gate .link { color:#fde68a; } }
+/* Shopping lists (Tyler 12/18) */
+.list-hub { display:flex; flex-direction:column; gap:10px; margin:6px 0; }
+.list-hub h2 { margin:4px 0; font-size:18px; }
+.list-row { display:flex; gap:10px; align-items:center; background:var(--surface); box-shadow:var(--shadow); border-radius:var(--radius); padding:10px 12px; }
+.list-row.cur { border:2px solid #2563eb; }
+.list-row .lr-main { flex:1; display:flex; flex-direction:column; gap:4px; min-width:0; }
+.list-row .lr-main small { color:var(--muted); }
+.list-row .lr-acts { display:flex; flex-direction:column; gap:4px; }
+.list-row .lr-acts button { white-space:nowrap; }
+.list-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin:8px 0 0; }
+.list-head .list-name { font-size:16px; }
+.list-head .list-acts { display:flex; gap:10px; }
+.list-head input { flex:1; margin:0; }

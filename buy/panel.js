@@ -172,10 +172,14 @@ let jobBuy = null, jobAll = null, jobBSeq = 0;
 const jobMoney = (n) => n == null ? "" : money(n);
 $("goJob").onclick = () => {
   screen("job");
-  if (!jobBuy) { show("jobSugg"); loadJobList(); $("jobNum").focus(); return; }
-  if (jobBuy.vendors) { $("jobPicked").textContent = jobBuy.title; show("jobPicked"); renderJobList(); }
+  if (!jobBuy?.vendors) { showLists(); return; }
+  listPickerOff(false); renderJobList();
 };
-$("jobBack").onclick = () => { if (document.body.classList.contains("board") && !BOARD) { document.body.classList.remove("board"); renderJobList(); return; } screen("home"); };
+$("jobBack").onclick = () => {
+  if (document.body.classList.contains("board") && !BOARD) { document.body.classList.remove("board"); renderJobList(); return; }
+  if (!$("jobList").querySelector(".list-hub")) { showLists(); return; }   // from a list (or making one) back to all lists
+  screen("home");
+};
 $("jobFull").onclick = () => openFullPage();
 // Tyler 12/17: while it works, it must be plain that it is working: a big spinning circle in a highlighted box.
 const jobSay = (text, spin = false) => { show("jobStatus", !!text); $("jobStatus").classList.toggle("busy", !!spin); $("jobStatus").replaceChildren(...(spin ? [el("span", { className: "job-spin" })] : []), el("span", { textContent: text || "" })); };
@@ -214,7 +218,7 @@ const tkName = (tk) => tk.file.replace(/\.pdf$/i, "").replace(/^MASTER TAKEOFF( 
 async function jobPick(j) {
   show("jobSugg", false);
   $("jobNum").value = "";
-  jobBuy = { job: j.job_number, title: `${j.job_number} ${j.name || ""}`.trim(), takeoffs: [] };
+  jobBuy = { job: j.job_number, jobName: j.name || "", title: `${j.job_number} ${j.name || ""}`.trim(), takeoffs: [] };
   $("jobPicked").textContent = jobBuy.title; show("jobPicked");
   show("jobChips", false); $("jobList").replaceChildren();
   jobSay("Finding the master takeoffs on the server…", true);
@@ -227,25 +231,25 @@ async function jobPick(j) {
   $("jobTkList").replaceChildren(...r.takeoffs.map((tk) => {
     const cb = el("input", { type: "checkbox" });
     cb.dataset.path = tk.path;
-    cb.onchange = () => { const n = $("jobTkList").querySelectorAll("input:checked").length; $("jobMake").disabled = !n; $("jobMake").textContent = n ? `✦ Make the buy list (${n})` : "✦ Make the buy list"; };
+    cb.onchange = () => { const n = $("jobTkList").querySelectorAll("input:checked").length; $("jobMake").disabled = !n; $("jobMake").textContent = n ? `✦ Make the shopping list (${n})` : "✦ Make the shopping list"; };
     return el("li", {}, el("label", {}, cb, el("span", {}, el("b", { textContent: tkName(tk) }),
       el("small", { textContent: `${tk.folder}${tk.side_copy ? " · test/backup copy" : ""} · ${String(tk.modified).slice(0, 10)}` }))));
   }));
-  $("jobMake").disabled = true; $("jobMake").textContent = "✦ Make the buy list";
+  $("jobMake").disabled = true; $("jobMake").textContent = "✦ Make the shopping list";
   show("jobChips");
-  // Tyler 12/18: a list already started for this job (this PC or another) picks up where it left off.
-  const saved = await jobCloudLoad(r.job || j.job_number);
-  if (saved && jobBuy?.job === (r.job || jobBuy.job) && !jobBuy.vendors) {
-    const st = saved.state, all = st.vendors.flatMap((v) => v.lines), want = all.filter((l) => !l.skip), got = want.filter((l) => l.got).length;
-    const b = el("button", { className: "primary wide", textContent: `↺ Pick up where you left off (${got} of ${want.length} in carts)` });
-    b.onclick = () => { jobBuy = { ...st, saved_by: saved.by }; jobLastJson = ""; show("jobChips", false); renderJobList(); };
-    $("jobTkList").before(el("div", { className: "job-resume" }, b, el("small", { className: "sub", textContent: `Saved ${new Date(saved.updated_at).toLocaleString("en-US", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}${saved.by ? ` by ${saved.by}` : ""}. Or tick takeoffs below for a new list.` })));
+  // Tyler 12/18: this job's shopping lists (this PC or another) can be opened instead of making a new one.
+  let lists = []; try { lists = (await service({ action: "list_all", job: r.job || j.job_number })).lists || []; } catch (_) {}
+  if (lists.length && jobBuy && !jobBuy.vendors) {
+    $("jobTkList").before(el("div", { className: "job-resume" }, el("div", { className: "sub", textContent: `This job already has ${lists.length === 1 ? "a shopping list" : `${lists.length} shopping lists`}:` }),
+      ...lists.map((x) => { const b = el("button", { className: "ghost wide", textContent: `↺ ${x.name} · ${listProgress(x.summary)}` }); b.onclick = () => openList(x.id); return b; }),
+      el("small", { className: "sub", textContent: "Or tick takeoffs below for a new list." })));
   }
 }
 $("jobPicked").onclick = () => { show("jobSugg"); loadJobList(); };
 $("jobMake").onclick = () => jobBuild();
 async function jobBuild() {
   const paths = [...$("jobTkList").querySelectorAll("input:checked")].map((c) => c.dataset.path);
+  const tkPicked = (jobBuy.takeoffs || []).filter((tk) => paths.includes(tk.path)).map(tkName);
   if (!paths.length) { jobSay("Tick at least one takeoff."); return; }
   const seq = ++jobBSeq;
   $("jobMake").disabled = true; $("jobList").replaceChildren();
@@ -254,7 +258,10 @@ async function jobBuild() {
   try { r = await service({ action: "job_buy_list", job: jobBuy.job, paths }); } catch (e) { if (seq === jobBSeq) { jobSay(e.message); $("jobMake").disabled = false; } return; }
   if (seq !== jobBSeq) return;
   $("jobMake").disabled = false;
-  Object.assign(jobBuy, { vendors: r.vendors, sheets: r.sheets, edgebanding: r.edgebanding, sites_all: r.sites_all || [], report: null, rev: 0 });
+  // Tyler 12/18: named like "Markle 26-1101 Subs shopping list" (job name, job #, the takeoffs it came from); Rename changes it.
+  Object.assign(jobBuy, { id: newListId(), name: [jobBuy.jobName, jobBuy.job, tkPicked.join(", "), "shopping list"].filter(Boolean).join(" "),
+    vendors: r.vendors, sheets: r.sheets, edgebanding: r.edgebanding, sites_all: r.sites_all || [], report: null, rev: 0 });
+  jobLastJson = "";
   const n = r.vendors.reduce((s, v) => s + v.lines.length, 0);
   jobSay(n ? `${n} hardware items. Untick anything you don't want, then fill each vendor's cart.${r.failed?.length ? ` (${r.failed.length} takeoff couldn't be read.)` : ""}` : "No hardware on these takeoffs.");
   renderJobList();
@@ -303,6 +310,8 @@ async function retryStore(v) {
 function jobSave() {
   // Every real change gets a new rev and is saved to Supabase too (renders call this; unchanged lists aren't re-saved).
   if (jobBuy?.vendors) {
+    if (!jobBuy.id) jobBuy.id = newListId();
+    if (!jobBuy.name) jobBuy.name = `${jobBuy.title} shopping list`;
     const { rev, saved_by, ...rest } = jobBuy; const js = JSON.stringify(rest);
     if ((jobLastJson && js !== jobLastJson) || !jobBuy.rev) { jobBuy.rev = Date.now(); jobCloudSave(); }
     jobLastJson = js;
@@ -310,7 +319,7 @@ function jobSave() {
   try { localStorage.setItem("reidbuy.job", JSON.stringify({ at: Date.now(), job: jobBuy })); } catch (_) {}
   const left = jobBuy?.vendors ? jobBuy.vendors.reduce((s, v) => s + v.lines.filter(lineLeft).length, 0) : 0;
   const sub = $("goJob").querySelector("small");
-  if (sub) sub.textContent = jobBuy?.vendors ? (left ? `${jobBuy.title} · ${left} item${left === 1 ? "" : "s"} still to get` : `${jobBuy.title} · all in carts ✓`) : "Pick a job, tick its master takeoffs";
+  if (sub) sub.textContent = jobBuy?.vendors ? (left ? `${jobBuy.name || jobBuy.title} · ${left} item${left === 1 ? "" : "s"} still to get` : `${jobBuy.name || jobBuy.title} · all in carts ✓`) : "Make one from a job's takeoffs, fill the carts";
 }
 (() => { try { const s = JSON.parse(localStorage.getItem("reidbuy.job") || "null"); if (s?.job?.vendors && Date.now() - s.at < 3 * 86400000) { jobBuy = s.job; setTimeout(jobSave, 0); } } catch (_) {} })();
 function stockTag(l) {
@@ -379,6 +388,7 @@ function storeCard(v, here) {
 function renderJobList() {
   const r = jobBuy; if (!r?.vendors) return;
   show("jobFull", !BOARD);
+  listPickerOff(false);   // a list is open: the job picker steps aside (Back -> all lists -> + New)
   if (document.body.classList.contains("board")) { renderBoard(); jobSave(); return; }
   const hi = jobHere(); const out = [];
   const all = r.vendors.flatMap((v) => v.lines), want = all.filter((l) => !l.skip), got = want.filter((l) => l.got);
@@ -387,6 +397,7 @@ function renderJobList() {
     el("b", { textContent: r.vendors.every((v) => v.po || !v.lines.some((l) => !l.skip)) ? "This job is all bought ✓" : got.length === want.length && want.length ? "Everything is in a cart ✓" : `${got.length} of ${want.length} items in carts` }), bar,
     el("small", { textContent: got.length === want.length && want.length ? "Now check out each store; after each PO it takes you to the next one." : "Fill all the carts first, or do one store at a time: fill, check out, next." }),
     el("button", { className: "link", textContent: "⤢ See everything full page (prices, shelf, what's where)", onclick: openFullPage })));
+  out.unshift(listHead());
   if (r.report) out.push(reportBox());
   const fillable = r.vendors.filter((v) => v.site?.domain && v.lines.some((l) => lineTry(l, v) && l.part));
   const buyNext = toBuy();
@@ -647,9 +658,9 @@ function renderBoard() {
   q.oninput = () => { boardQ = q.value; renderBoardRows(); };
   const grp = el("label", { className: "board-chk" }, el("input", { type: "checkbox", checked: boardGroup }), " Group by store");
   grp.querySelector("input").onchange = (e) => { boardGroup = e.target.checked; renderBoardRows(); };
-  const tools = el("div", { className: "board-tools" }, q, grp, startOverBtn());
+  const tools = el("div", { className: "board-tools" }, q, grp, startOverBtn(), deleteListBtn());
   const rows = el("div", { id: "boardRows" });
-  const head = el("div", { className: "board-head" }, el("h2", { textContent: r.title }),
+  const head = el("div", { className: "board-head" }, el("h2", { textContent: r.name || r.title }),
     el("small", { textContent: `${r.saved_by ? `Saved by ${r.saved_by} · ` : ""}${r.rev ? `updated ${new Date(r.rev).toLocaleString("en-US", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}${BOARD ? " · fill carts and check out from the Reid Buy side panel; this page keeps up by itself" : ""}` }));
   const kids = [head, tiles, tools, rows];
   if (r.report) kids.splice(1, 0, reportBox());
@@ -706,10 +717,10 @@ function renderBoardRows() {
 // Start over (Tyler 12/18): clears every cart mark, not-found mark, price and PO mark on this job's list.
 // The stores' own carts are not emptied: that's said on the button.
 function startOverBtn() {
-  const b = el("button", { className: "ghost danger", textContent: "Start over" });
+  const b = el("button", { className: "ghost danger", textContent: "Clear (start over)" });
   let armed = false;
   b.onclick = () => {
-    if (!armed) { armed = true; b.textContent = "Tap again: clears what's marked in carts / not found (store carts stay as they are)"; setTimeout(() => { armed = false; b.textContent = "Start over"; }, 6000); return; }
+    if (!armed) { armed = true; b.textContent = "Tap again: clears what's marked in carts / not found (store carts stay as they are)"; setTimeout(() => { armed = false; b.textContent = "Clear (start over)"; }, 6000); return; }
     for (const v of jobBuy.vendors) {
       v.po = null; v.result = null;
       for (const l of v.lines) { l.got = l.got_dom = l.got_qty = l.miss = l.miss_dom = null; l.tries = []; l.prices = {}; l.skip = false; }
@@ -786,21 +797,90 @@ function reportBox() {
     p.cheaper ? el("div", { textContent: `★ ${p.cheaper} item${p.cheaper === 1 ? " is" : "s are"} cheaper at another store (see Prices seen).` }) : null,
     el("small", { textContent: "Next: check out each store (it asks the usual questions), or fix anything missing first." }));
 }
+// ---- Shopping lists (Tyler 12/18) ----
+// "A thing called shopping list": made from a job's takeoffs, it's what Claude fills the carts with. It holds on to
+// everything (which cart each item went in, where it wasn't found, prices seen, what's bought) until you clear or delete
+// it. You can have many lists, even several for one job. Store carts are shared: two lists filled at the same store
+// go in the same cart there.
+const newListId = () => (crypto.randomUUID ? crypto.randomUUID() : "10000000-1000-4000-8000-100000000000".replace(/[018]/g, (c) => (c ^ (crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> (c / 4)))).toString(16)));
+const listProgress = (m) => m ? `${m.cart + m.bought} of ${m.want} in carts${m.bought ? ` · ${m.bought} bought` : ""}${m.miss ? ` · ${m.miss} not found` : ""}` : "";
+const when = (t) => t ? new Date(t).toLocaleString("en-US", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+function listHead() {
+  const name = el("b", { className: "list-name", textContent: `🛒 ${jobBuy.name || jobBuy.title}` });
+  const ren = el("button", { className: "link", textContent: "Rename" });
+  ren.onclick = () => {
+    const inp = el("input", { value: jobBuy.name || jobBuy.title });
+    const ok = () => { const v = inp.value.trim(); if (v) { jobBuy.name = v; jobSave(); } renderJobList(); };
+    inp.onkeydown = (e) => { if (e.key === "Enter") ok(); if (e.key === "Escape") renderJobList(); };
+    inp.onblur = ok; name.replaceWith(inp); ren.remove(); inp.focus(); inp.select();
+  };
+  const all = el("button", { className: "link", textContent: "All shopping lists" }); all.onclick = () => showLists();
+  return el("div", { className: "list-head" }, name, el("div", { className: "list-acts" }, ren, all));
+}
+async function openList(id) {
+  jobSay("Opening the shopping list…", true);
+  const r = await jobCloudLoad(id); jobSay("");
+  if (!r) { jobSay("Couldn't open that list. It may have been deleted."); showLists(); return; }
+  jobBuy = { ...r.state, id: r.id, name: r.name, saved_by: r.by }; jobLastJson = "";
+  ["jobSugg", "jobChips", "jobPicked"].forEach((x) => show(x, false));
+  jobSave(); renderJobList();
+}
+function listPickerOff(on) { show("jobPickCard", on); if (!on) { show("jobSugg", false); show("jobChips", false); show("jobPicked", false); } }
+async function showLists(pre) {
+  screen("job"); listPickerOff(false); jobSay(""); show("jobFull", false);
+  $("jobList").replaceChildren(el("div", { className: "job-status busy" }, el("span", { className: "job-spin" }), "Loading shopping lists…"));
+  let lists = pre || []; if (!pre) try { lists = (await service({ action: "list_all" })).lists || []; } catch (e) { jobSay(e.message); }
+  const nu = el("button", { className: "primary big", textContent: "+ New shopping list from a job's takeoffs" });
+  nu.onclick = () => { jobBuy = null; try { localStorage.removeItem("reidbuy.job"); } catch (_) {} $("jobList").replaceChildren(); listPickerOff(true); show("jobSugg"); loadJobList(); $("jobNum").focus(); };
+  const rows = lists.map((x) => {
+    const m = x.summary || {}, pct = m.want ? Math.round(100 * ((m.cart || 0) + (m.bought || 0)) / m.want) : 0;
+    const open = el("button", { className: "ghost", textContent: jobBuy?.id === x.id ? "Open (current)" : "Open" }); open.onclick = () => openList(x.id);
+    return el("div", { className: `list-row${jobBuy?.id === x.id ? " cur" : ""}` },
+      el("div", { className: "lr-main" }, el("b", { textContent: x.name }),
+        el("small", { textContent: [listProgress(m), m.stores?.length ? m.stores.join(", ") : "", `updated ${when(x.updated_at)}${x.by ? ` by ${x.by}` : ""}`].filter(Boolean).join(" · ") }),
+        el("div", { className: "job-progress" }, el("div", { style: `width:${pct}%` }))),
+      el("div", { className: "lr-acts" }, open, deleteListBtn(x.id, x.name)));
+  });
+  $("jobList").replaceChildren(el("div", { className: "list-hub" }, el("h2", { textContent: "🛒 Shopping lists" }), nu,
+    ...(rows.length ? rows : [el("div", { className: "sub", textContent: "No shopping lists yet. Make one from a job's takeoffs." })]),
+    rows.length > 1 ? el("small", { className: "sub", textContent: "Store carts are shared: two lists filled at the same store go in the same cart there." }) : null));
+}
+// Delete a shopping list (two taps). Nothing on the store sites changes; carts stay as they are.
+function deleteListBtn(id, name) {
+  const b = el("button", { className: "ghost danger", textContent: "Delete list" }); let armed = false;
+  b.onclick = async () => {
+    const lid = id || jobBuy?.id; if (!lid) return;
+    if (!armed) { armed = true; b.textContent = `Tap again to delete${name ? ` "${name}"` : " this list"} (store carts stay)`; setTimeout(() => { armed = false; b.textContent = "Delete list"; }, 6000); return; }
+    b.disabled = true;
+    try { await service({ action: "list_delete", id: lid }); } catch (e) { jobSay(e.message); b.disabled = false; return; }
+    if (jobBuy?.id === lid) { jobBuy = null; jobLastJson = ""; try { localStorage.removeItem("reidbuy.job"); } catch (_) {} const sub = $("goJob").querySelector("small"); if (sub) sub.textContent = "Make one from a job's takeoffs, fill the carts"; }
+    if (BOARD) { $("jobList").replaceChildren(); jobSay("Shopping list deleted. You can close this tab."); return; }
+    showLists();
+  };
+  return b;
+}
 // ---- saving: this PC (localStorage) + Supabase for the job, so the full page and other PCs see the same thing ----
 let jobCloudT = null, jobLastJson = "";
 function jobCloudSave() {
   clearTimeout(jobCloudT);
-  jobCloudT = setTimeout(async () => { if (!jobBuy?.vendors) return; try { await service({ action: "job_buy_save", job: jobBuy.job, title: jobBuy.title, state: jobBuy }); } catch (_) {} }, 1500);
+  jobCloudT = setTimeout(listSaveNow, 1500);
 }
-async function jobCloudLoad(job) { try { const r = await service({ action: "job_buy_load", job }); return r?.found && r.state?.vendors ? r : null; } catch (_) { return null; } }
+async function listSaveNow() {
+  clearTimeout(jobCloudT); if (!jobBuy?.vendors || !jobBuy.id) return;
+  const c = boardCounts();
+  try { await service({ action: "list_save", id: jobBuy.id, job: jobBuy.job, title: jobBuy.title, name: jobBuy.name, state: jobBuy,
+    summary: { want: c.want, cart: c.cart, bought: c.bought, miss: c.miss, todo: c.todo, cart_total: Math.round(c.cartTotal * 100) / 100, stores: jobBuy.vendors.filter((v) => v.lines.length).map(vName) } }); } catch (_) {}
+}
+async function jobCloudLoad(id) { try { const r = await service({ action: "list_load", id }); return r?.found && r.state?.vendors ? r : null; } catch (_) { return null; } }
 // the other view (side panel <-> full page) changed it: take theirs unless we're in the middle of a fill
 window.addEventListener("storage", (e) => {
   if (e.key !== "reidbuy.job" || jobBusy || autoRun) return;
   try { const s = JSON.parse(e.newValue || "null"); if (s?.job?.vendors && (s.job.rev || 0) > (jobBuy?.rev || 0)) { jobBuy = s.job; jobLastJson = ""; if (!$("jobScreen").hidden) renderJobList(); } } catch (_) {}
 });
 async function jobSyncFromCloud() {
-  if (!jobBuy?.job || jobBusy || autoRun) return;
-  const r = await jobCloudLoad(jobBuy.job);
+  if (!jobBuy?.id || jobBusy || autoRun) return;
+  const r = await jobCloudLoad(jobBuy.id);
+  if (!r && BOARD) { jobSay("This shopping list was deleted."); return; }
   if (r && (r.state.rev || 0) > (jobBuy.rev || 0)) { jobBuy = { ...r.state, saved_by: r.by }; jobLastJson = ""; if (!$("jobScreen").hidden) renderJobList(); }
 }
 window.addEventListener("focus", jobSyncFromCloud);
@@ -808,8 +888,8 @@ if (BOARD) setInterval(() => { if (document.visibilityState === "visible") jobSy
 async function openFullPage() {
   if (!jobBuy?.vendors) return;
   try { localStorage.setItem("reidbuy.job", JSON.stringify({ at: Date.now(), job: jobBuy })); } catch (_) {}
-  await store.set("boardJob", jobBuy.job).catch(() => {});
-  try { await service({ action: "job_buy_save", job: jobBuy.job, title: jobBuy.title, state: jobBuy }); } catch (_) {}
+  jobSave(); await store.set("boardJob", jobBuy.id).catch(() => {});
+  await listSaveNow();
   const sv = String(SHELL.shell || "0.0.0").split(".").map((x) => Number(x) || 0);
   if (sv[0] > 1 || (sv[0] === 1 && (sv[1] > 0 || (sv[2] || 0) >= 2))) { await openBoard(); return; }
   document.body.classList.toggle("board", !document.body.classList.contains("board")); renderJobList();
@@ -821,10 +901,10 @@ async function boardStart() {
   show("jobBack", false);
   let saved = null; try { saved = JSON.parse(localStorage.getItem("reidbuy.job") || "null")?.job; } catch (_) {}
   const want = await store.get("boardJob").catch(() => null);
-  if (want) { const r = await jobCloudLoad(want); if (r && (!saved || saved.job !== want || (r.state.rev || 0) >= (saved.rev || 0))) saved = { ...r.state, saved_by: r.by }; }
-  if (!saved?.vendors) { jobSay("No job list yet. Make one in the Reid Buy side panel (Fill cart from takeoff), then tap ⤢ Full page."); return; }
+  if (want) { const r = await jobCloudLoad(want); if (r && (!saved || saved.id !== want || (r.state.rev || 0) >= (saved.rev || 0))) saved = { ...r.state, saved_by: r.by }; }
+  if (!saved?.vendors) { jobSay("No shopping list open. Open one in the Reid Buy side panel (🛒 Shopping lists), then tap ⤢ Full page."); return; }
   jobBuy = saved; jobLastJson = "";
-  document.title = `Reid Buy · ${jobBuy.title}`;
+  document.title = `Reid Buy · ${jobBuy.name || jobBuy.title}`;
   renderJobList();
 }
 
@@ -4139,6 +4219,7 @@ setInterval(fixCheckDone, 5 * 60000);
 // Tyler/Claude 12/17: while a request is pending, check every 20 seconds so "Fixed" shows as soon as it lands.
 setInterval(() => { if (fixPending && !fixLandingOn) fixCheckDone(); }, 10000);   // Tyler 12/17: was 20s
 // Local preview only (never on reidshop.com): lets the job checklist be looked at with sample data.
+if (location.hostname === "127.0.0.1") window.__lists = (x) => showLists(x);
 if (location.hostname === "127.0.0.1") window.__signGate = (v) => signGate(v);
 if (location.hostname === "127.0.0.1") window.__jobPlan = () => { const n = planUsualStores(); renderJobList(); return n; };
 if (location.hostname === "127.0.0.1") window.__jobPreview = (data, dom) => { site = dom ? { domain: dom, vendor: dom } : {}; jobBuy = data; screen("job"); show("jobSugg", false); renderJobList(); };

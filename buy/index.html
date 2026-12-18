@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid Buy</title>
-<meta name="reid-buy-version" content="1.0.30">
+<meta name="reid-buy-version" content="1.0.31">
 <meta name="robots" content="noindex">
 <script>
   // Reid Buy screens (Tyler 12/15/2026). They only work inside the Reid Buy Chrome add-on.
@@ -102,8 +102,8 @@
 
     <!-- Tyler 12/17 (Chris): pull a job's master takeoff off the M drive and fill the vendor carts from it. -->
     <button id="goJob" class="choice quick-choice">
-      <span class="choice-ico">📋</span>
-      <span class="choice-txt"><b>Fill cart from takeoff</b><small>Pick a job, tick its master takeoffs</small></span>
+      <span class="choice-ico">🛒</span>
+      <span class="choice-txt"><b>Shopping lists</b><small>Make one from a job's takeoffs, fill the carts</small></span>
     </button>
 
     <!-- Tyler/Claude 12/17: home is just the two buttons. My POs and the "Have Claude do something" tool tuck under "More". -->
@@ -135,14 +135,14 @@
   <!-- BUILD: from cart / quick -->
   <!-- Buy for a job (Tyler 12/17): type -> pick the job -> its takeoffs load and the buy list builds by itself. -->
   <div id="jobScreen" hidden>
-    <div class="bar"><button id="jobBack" class="icon" title="Back">←</button><span>Fill cart from takeoff</span><button id="jobFull" class="chip" title="See the whole list full page" hidden>⤢ Full page</button></div>
-    <div class="card pad">
+    <div class="bar"><button id="jobBack" class="icon" title="Back">←</button><span>Shopping lists</span><button id="jobFull" class="chip" title="See the whole list full page" hidden>⤢ Full page</button></div>
+    <div id="jobPickCard" class="card pad">
       <input id="jobNum" placeholder="Type to filter, or scroll and tap a job" autocomplete="off">
       <ul id="jobSugg" class="job-sugg"></ul>
       <div id="jobPicked" class="job-picked" hidden></div>
       <div id="jobChips" hidden><div class="sub">Tick the takeoffs to buy from:</div><ul id="jobTkList" class="job-tk"></ul><button id="jobMake" class="primary wide" disabled>✦ Make the buy list</button></div>
-      <div id="jobStatus" class="sub job-status" hidden></div>
     </div>
+    <div id="jobStatus" class="sub job-status" hidden></div>
     <div id="jobList"></div>
   </div>
 

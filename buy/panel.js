@@ -323,7 +323,7 @@ function jobSave() {
   const sub = $("goJob").querySelector("small");
   if (sub) sub.textContent = jobBuy?.vendors ? (left ? `${jobBuy.name || jobBuy.title} · ${left} item${left === 1 ? "" : "s"} still to get` : `${jobBuy.name || jobBuy.title} · all in carts ✓`) : "Make one from a job's takeoffs, fill the carts";
 }
-(() => { try { const s = JSON.parse(localStorage.getItem("reidbuy.job") || "null"); if (s?.job?.vendors && Date.now() - s.at < 3 * 86400000) { jobBuy = s.job; setTimeout(jobSave, 0); } } catch (_) {} })();
+(() => { try { const s = JSON.parse(localStorage.getItem("reidbuy.job") || "null"); if (s?.job?.vendors && s.job.id && Date.now() - s.at < 3 * 86400000) { jobBuy = s.job; setTimeout(jobSave, 0); } } catch (_) {} })();
 function stockTag(l) {
   const s = l.in_stock; if (!s) return null;
   const need = l.qty || l.buy_qty || 0;
@@ -895,7 +895,7 @@ function listHead() {
     inp.onblur = ok; name.replaceWith(inp); ren.remove(); inp.focus(); inp.select();
   };
   const all = el("button", { className: "link", textContent: "All shopping lists" }); all.onclick = () => showLists();
-  return el("div", { className: "list-head" }, name, el("div", { className: "list-acts" }, ren, all));
+  return el("div", { className: "list-head" }, name, el("div", { className: "list-acts" }, ren, all, deleteListBtn()));
 }
 async function openList(id) {
   jobSay("Opening the shopping list…", true);
@@ -925,19 +925,35 @@ async function showLists(pre) {
     ...(rows.length ? rows : [el("div", { className: "sub", textContent: "No shopping lists yet. Make one from a job's takeoffs." })]),
     rows.length > 1 ? el("small", { className: "sub", textContent: "Store carts are shared: two lists filled at the same store go in the same cart there." }) : null));
 }
-// Delete a shopping list (two taps). Nothing on the store sites changes; carts stay as they are.
+// Delete a shopping list (Tyler 12/18: it has to be on the list itself, and it has to stick). Asks Yes / Cancel, no
+// timer. Nothing on the store sites changes; carts stay as they are. A deleted list is never saved again (server too).
+const listDeleted = new Set();
+function listDrop(id) {
+  listDeleted.add(id);
+  if (jobBuy?.id !== id) return;
+  clearTimeout(jobCloudT); jobBuy = null; jobLastJson = "";
+  try { localStorage.removeItem("reidbuy.job"); } catch (_) {}
+  const sub = $("goJob").querySelector("small"); if (sub) sub.textContent = "Make one from a job's takeoffs, fill the carts";
+}
 function deleteListBtn(id, name) {
-  const b = el("button", { className: "ghost danger", textContent: "Delete list" }); let armed = false;
-  b.onclick = async () => {
-    const lid = id || jobBuy?.id; if (!lid) return;
-    if (!armed) { armed = true; b.textContent = `Tap again to delete${name ? ` "${name}"` : " this list"} (store carts stay)`; setTimeout(() => { armed = false; b.textContent = "Delete list"; }, 6000); return; }
-    b.disabled = true;
-    try { await service({ action: "list_delete", id: lid }); } catch (e) { jobSay(e.message); b.disabled = false; return; }
-    if (jobBuy?.id === lid) { jobBuy = null; jobLastJson = ""; try { localStorage.removeItem("reidbuy.job"); } catch (_) {} const sub = $("goJob").querySelector("small"); if (sub) sub.textContent = "Make one from a job's takeoffs, fill the carts"; }
-    if (BOARD) { $("jobList").replaceChildren(); jobSay("Shopping list deleted. You can close this tab."); return; }
-    showLists();
+  const wrap = el("span", { className: "del-wrap" });
+  const b = el("button", { className: "ghost danger", textContent: "🗑 Delete list" });
+  b.onclick = () => {
+    const lid = id || jobBuy?.id, nm = name || jobBuy?.name || "this list"; if (!lid) return;
+    const yes = el("button", { className: "danger-solid", textContent: "Yes, delete it" }), no = el("button", { className: "ghost", textContent: "Cancel" });
+    const ask = el("div", { className: "del-ask" }, el("div", { textContent: `Delete “${nm}”? The store carts stay as they are.` }), el("div", { className: "del-btns" }, yes, no));
+    no.onclick = () => ask.replaceWith(b);
+    yes.onclick = async () => {
+      yes.disabled = no.disabled = true; yes.textContent = "Deleting…";
+      try { await service({ action: "list_delete", id: lid }); }
+      catch (e) { if (!/wasn.t found/i.test(e.message)) { yes.disabled = no.disabled = false; yes.textContent = "Yes, delete it"; ask.firstChild.textContent = `Couldn't delete: ${e.message}`; return; } }
+      listDrop(lid);
+      if (BOARD) { $("jobList").replaceChildren(); jobSay("Shopping list deleted. You can close this tab."); return; }
+      await showLists(); jobSay(`Deleted “${nm}”.`);
+    };
+    b.replaceWith(ask);
   };
-  return b;
+  wrap.append(b); return wrap;
 }
 // ---- saving: this PC (localStorage) + Supabase for the job, so the full page and other PCs see the same thing ----
 let jobCloudT = null, jobLastJson = "";
@@ -946,21 +962,27 @@ function jobCloudSave() {
   jobCloudT = setTimeout(listSaveNow, 1500);
 }
 async function listSaveNow() {
-  clearTimeout(jobCloudT); if (!jobBuy?.vendors || !jobBuy.id) return;
+  clearTimeout(jobCloudT); if (!jobBuy?.vendors || !jobBuy.id || listDeleted.has(jobBuy.id)) return;
+  const id = jobBuy.id;
   const c = boardCounts();
-  try { await service({ action: "list_save", id: jobBuy.id, job: jobBuy.job, title: jobBuy.title, name: jobBuy.name, state: jobBuy,
-    summary: { want: c.want, cart: c.cart, bought: c.bought, miss: c.miss, todo: c.todo, cart_total: Math.round(c.cartTotal * 100) / 100, stores: jobBuy.vendors.filter((v) => v.lines.length).map(vName) } }); } catch (_) {}
+  try { const r = await service({ action: "list_save", id: jobBuy.id, job: jobBuy.job, title: jobBuy.title, name: jobBuy.name, state: jobBuy,
+    summary: { want: c.want, cart: c.cart, bought: c.bought, miss: c.miss, todo: c.todo, cart_total: Math.round(c.cartTotal * 100) / 100, stores: jobBuy.vendors.filter((v) => v.lines.length).map(vName) } });
+    if (r?.deleted) { listDrop(id); if (!$("jobScreen").hidden && !jobBusy) showLists(); }
+  } catch (_) {}
 }
 async function jobCloudLoad(id) { try { const r = await service({ action: "list_load", id }); return r?.found && r.state?.vendors ? r : null; } catch (_) { return null; } }
 // the other view (side panel <-> full page) changed it: take theirs unless we're in the middle of a fill
 window.addEventListener("storage", (e) => {
   if (e.key !== "reidbuy.job" || jobBusy || autoRun) return;
-  try { const s = JSON.parse(e.newValue || "null"); if (s?.job?.vendors && (s.job.rev || 0) > (jobBuy?.rev || 0)) { jobBuy = s.job; jobLastJson = ""; if (!$("jobScreen").hidden) renderJobList(); } } catch (_) {}
+  if (!e.newValue && jobBuy?.id) { try { const old = JSON.parse(e.oldValue || "null"); if (old?.job?.id === jobBuy.id) { listDrop(jobBuy.id); if (!$("jobScreen").hidden) showLists(); } } catch (_) {} return; }
+  try { const s = JSON.parse(e.newValue || "null"); if (s?.job?.id && listDeleted.has(s.job.id)) return; if (s?.job?.vendors && (s.job.rev || 0) > (jobBuy?.rev || 0)) { jobBuy = s.job; jobLastJson = ""; if (!$("jobScreen").hidden) renderJobList(); } } catch (_) {}
 });
 async function jobSyncFromCloud() {
   if (!jobBuy?.id || jobBusy || autoRun) return;
-  const r = await jobCloudLoad(jobBuy.id);
-  if (!r && BOARD) { jobSay("This shopping list was deleted."); return; }
+  const id = jobBuy.id, r = await jobCloudLoad(id);
+  if (!r) { let gone = false; try { gone = !(await service({ action: "list_all" })).lists?.some((x) => x.id === id); } catch (_) {}
+    if (gone) { listDrop(id); if (BOARD) { $("jobList").replaceChildren(); jobSay("This shopping list was deleted."); } else if (!$("jobScreen").hidden) showLists(); }
+    return; }
   if (r && (r.state.rev || 0) > (jobBuy.rev || 0)) { jobBuy = { ...r.state, saved_by: r.by }; jobLastJson = ""; if (!$("jobScreen").hidden) renderJobList(); }
 }
 window.addEventListener("focus", jobSyncFromCloud);

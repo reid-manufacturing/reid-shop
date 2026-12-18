@@ -653,3 +653,9 @@ button.danger { color:#b91c1c; }
 .fw-head .fw-left { margin-left:auto; font-weight:600; }
 .fw-bar { height:6px; border-radius:99px; background:rgba(0,0,0,.08); overflow:hidden; margin:6px 0 2px; }
 .fw-bar > div { height:100%; width:0; background:#2563eb; transition:width 1s linear; }
+/* Delete list: Yes / Cancel (Tyler 12/18) */
+.del-ask { display:flex; flex-direction:column; gap:6px; padding:8px 10px; border-radius:8px; background:#fef2f2; color:#7f1d1d; font-size:13px; }
+.del-btns { display:flex; gap:6px; }
+button.danger-solid { background:#dc2626; color:#fff; border:0; border-radius:8px; padding:6px 12px; font-weight:600; cursor:pointer; }
+.list-head .del-wrap .ghost { padding:2px 8px; font-size:12px; }
+@media (prefers-color-scheme: dark) { .del-ask { background:#450a0a; color:#fecaca; } }

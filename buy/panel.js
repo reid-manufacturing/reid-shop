@@ -3,7 +3,8 @@ import { getSession, sendSignInLink, signOut, rpc, select, service, poFill, stor
 const $ = (id) => document.getElementById(id);
 let taskOutNode = $("taskOut"); // Tyler/Claude 12/18: remembers the Claude log box so it can never be lost
 const money = (n) => "$" + (Number(n) || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const show = (id, on = true) => { $(id).hidden = !on; };
+// Tyler/Claude 12/21: a late callback can fire after its card was replaced; skip quietly instead of throwing (fix-it #44)
+const show = (id, on = true) => { const e = $(id); if (e) e.hidden = !on; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
 
@@ -2724,7 +2725,7 @@ function wzRender() {
   if (old && qmode && old.classList.contains("qmode")) {
     wz.picked = ""; wz.echoed = false; wz.onFree = null; wz.onVoice = null;
     old.querySelector("#wizTaskSlot")?.replaceChildren();
-    $("wizBody").replaceChildren();
+    $("wizBody")?.replaceChildren();
     wizFit();
   } else {
     if (old) {
@@ -3162,7 +3163,7 @@ function codeDone(r) {
   // Tyler 12/14 (PO-100082): the correction he typed after "No, ask me again" was lost. Now it asks for the
   // correction in a box and keeps the earlier answers, so Claude books it again with everything the buyer said.
   const again = () => { wz.coded = false; wz.echoed = true; wz.codeQ = { question: "What should I change?", why: "Say it in your own words, like which item is for what.", options: [], allow_text: true, text_hint: "e.g. the printer is for the office, the rest is for the shop" }; wzRender(); };
-  $("wizBody").replaceChildren(
+  $("wizBody")?.replaceChildren(
     el("div", { className: "wiz-line" }, el("span", {},
       el("b", { textContent: `📒 ${head}${acct ? ` → ${acct}` : ""}` }), el("br"),
       el("small", { textContent: [res.summary, wz.forNote ? `PO note: "${wz.forNote}"` : "", wz.splitNote ? `Split: ${wz.splitNote}` : ""].filter(Boolean).join(" · ") }))),

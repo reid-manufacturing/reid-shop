@@ -431,6 +431,7 @@ function renderJobList() {
   }
   if (!jobBusy && !autoRun && autoOk && anyGot) small(`✦ or do it all for the ${leftAll} still to get`, doItAll);
   if (acts.childNodes.length) out.push(acts);
+  out.push(el("div", { className: "job-foot" }, startOverBtn()));   // Tyler/Claude 12/21: same Clear as the full page (fix-it #46)
   if (hi < 0 && !acts.childNodes.length) out.push(el("div", { className: "sub job-hint", textContent: site?.domain ? `${siteName()} isn't where we usually buy these. Use a store's Go button below.` : "Tap a store's Go button below to open its website and fill the cart." }));
   // order: the store you're on, then stores with the most still to get, done stores last
   const order = r.vendors.map((v, i) => ({ v, i, left: v.lines.filter(lineLeft).length })).filter((o) => o.v.lines.length).sort((a, b) => (a.i === hi ? -1 : b.i === hi ? 1 : 0) || (b.left > 0) - (a.left > 0) || (b.v.site ? 1 : 0) - (a.v.site ? 1 : 0) || b.left - a.left);
@@ -668,7 +669,9 @@ function renderBoard() {
   grp.querySelector("input").onchange = (e) => { boardGroup = e.target.checked; renderBoardRows(); };
   const tools = el("div", { className: "board-tools" }, q, grp, startOverBtn(), deleteListBtn());
   const rows = el("div", { id: "boardRows" });
-  const head = el("div", { className: "board-head" }, el("h2", { textContent: r.name || r.title }),
+  // Tyler/Claude 12/21: an obvious way out of the full page, back to the side panel (fix-it #46)
+  const closeBtn = BOARD ? el("button", { className: "primary", textContent: "✕ Close full page (back to side panel)", onclick: closeBoardTab }) : null;
+  const head = el("div", { className: "board-head" }, ...(closeBtn ? [closeBtn] : []), el("h2", { textContent: r.name || r.title }),
     el("small", { textContent: `${r.saved_by ? `Saved by ${r.saved_by} · ` : ""}${r.rev ? `updated ${new Date(r.rev).toLocaleString("en-US", { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}` : ""}${BOARD ? " · fill carts and check out from the Reid Buy side panel; this page keeps up by itself" : ""}` }));
   const fc = listFitCard();
   const kids = [head, tiles, ...(fc ? [fc] : [el("button", { className: "link fit-go", textContent: "🔍 Check which items go together (and what's missing)", onclick: runListFit })]), tools, rows];
@@ -1059,6 +1062,16 @@ async function openFullPage() {
   if (sv[0] > 1 || (sv[0] === 1 && (sv[1] > 0 || (sv[2] || 0) >= 2))) { await openBoard(); return; }
   document.body.classList.toggle("board", !document.body.classList.contains("board")); renderJobList();
   jobSay("Your Reid Buy add-on is older, so this shows the big list here. Drag the side panel wider to see more. (Update the add-on for a full page.)");
+}
+// Tyler/Claude 12/21: closes this full-page tab so the buyer is back at the side panel (fix-it #46)
+async function closeBoardTab() {
+  try { window.close(); } catch (_) {}
+  await sleep(300);
+  try {
+    const t = (await chrome.tabs.query({ active: true, currentWindow: true }))?.[0];
+    if (t && (!t.url || t.url.includes("view=board"))) { await chrome.tabs.remove(t.id); return; }
+  } catch (_) {}
+  jobSay("Close this tab (the X on the tab at the top) to get back to the side panel.");
 }
 async function boardStart() {
   document.body.classList.add("board");

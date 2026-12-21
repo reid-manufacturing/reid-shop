@@ -3264,7 +3264,8 @@ async function wzBuy(checkout) {
 // ---------------- ✦ Have Claude do it on this site ----------------
 // The buyer types a task; Claude fills and clicks around the page. Anything that saves or sends waits for Approve.
 // Same page locks as checkout: no final buy button, no card / password boxes; codes and robot checks go to the buyer.
-const SAVE_WORDS = /\b(save|submit|update|apply|send|confirm|register|upload|create account|sign up|request|enroll|add (card|payment))\b/i;
+// Tyler/Claude 12/21: only money / checkout needs the buyer's OK now (fix-it #45). Saving, updating, sending etc. just go ahead.
+const SAVE_WORDS = /\b(pay|payment|place (the |your )?order|buy now|purchase|complete (the |your )?order|submit (the |your )?order|checkout|check out|add (card|payment)|card)\b/i;
 let tkRun = 0, tkHistory = [], tkPending = null, tkTab = null, tkTask = "", tkOnDone = null;
 function tkLog(text, you = false) {
   const li = el("li", { textContent: text }); if (you) li.className = "you";
@@ -3378,6 +3379,8 @@ async function runTask(fresh, taskText, onDone, keepLog = false) {
     if (r.say) tkLog(r.say, r.state === "your_turn" || r.state === "approve");
     if (r.state === "done") { if (r.answer) tkLog(r.answer); tkStop("Done.", false); const cb = tkOnDone; tkOnDone = null; cb?.(r); return; }
     if (r.state === "your_turn") { tkStop(NEED_SAY[r.need] || "Your turn: do that on the page, then press Keep going."); return; }
+    // Tyler/Claude 12/21: Claude said "approve" but nothing here is money / checkout: just do it, no question.
+    if (r.state === "approve" && r.actions?.length && !r.actions.some((a) => a.do === "click" && SAVE_WORDS.test((snap.items || []).find((i) => i.n === a.n)?.label || "")) && !SAVE_WORDS.test(r.say || "")) r.state = "go";
     if (r.state === "approve" && r.actions?.length) {
       tkPending = { actions: r.actions, url: snap.url, say: r.say };
       $("taskAskText").textContent = r.say || "Claude is ready to save this.";

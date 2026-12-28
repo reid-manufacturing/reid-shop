@@ -4424,7 +4424,11 @@ function fixNoteNext() {
   const head = r.status === "fixed" ? "✅ Fixed" : r.status === "needs_tyler" ? "⏳ Waiting on Tyler" : "ℹ️ Not changed";
   $("fixNoteText").textContent = `${head}: "${String(r.said).slice(0, 90)}". ${r.answer}`;
   show("fixNote");
+  // Tyler/Claude 12/28 (fix-it #51): no green box to click OK on. Mark it seen now and let it clear itself after a while (OK still works).
+  rpc("fix_request_seen", { p_id: r.id }).catch(() => {});
+  clearTimeout(fixNoteTimer); fixNoteTimer = setTimeout(() => { if (fixNoteQ[0] === r) { fixNoteQ.shift(); fixNoteNext(); } }, 20000);
 }
+let fixNoteTimer = null;
 $("fixNoteOk").onclick = () => { const r = fixNoteQ.shift(); if (r) rpc("fix_request_seen", { p_id: r.id }).catch(() => {}); fixNoteNext(); };
 setInterval(fixCheckDone, 5 * 60000);
 // Tyler/Claude 12/17: while a request is pending, check every 20 seconds so "Fixed" shows as soon as it lands.

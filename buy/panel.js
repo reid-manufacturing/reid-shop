@@ -3100,6 +3100,46 @@ function codeAnswer(text) {
   wz.picked = text; wz.codeQ = null;
   wzRender();   // closes this bubble (shows the answer) and opens the next one
 }
+// Tyler/Claude 12/28 (fix-it #55): instead of asking "is most of this for X?", Claude's screen sorts the cart items into
+// groups itself (best guess from the words), the buyer taps Yes, or "No, choose each one" and taps a bucket per item.
+// The result goes to Claude as the buyer's own words, same as any other answer. Never a dead end: Back is always there.
+function renderGroups(body, back, individually) {
+  const items = codeLines().map((l, i) => ({ n: i + 1, text: `${l.qty > 1 ? l.qty + " × " : ""}${String(l.description || "").slice(0, 70)}` }));
+  const ks = Object.keys(CATS).filter((k) => k !== "install");
+  const asg = items.map((it) => guessCat(it.text.replace(/^\d+ × /, "")));
+  const send = () => {
+    const by = {};
+    items.forEach((it, i) => { (by[asg[i]] ||= []).push(it); });
+    codeAnswer("The buyer sorted the items into groups: " + Object.entries(by).map(([k, a]) =>
+      `${CATS[k].title}${k === "job" ? " (ask which job)" : ""}: ${a.map((x) => `item ${x.n} "${x.text}"`).join(", ")}`).join("; ") + ".");
+  };
+  const backBtn = el("button", { type: "button", className: "link", textContent: "Back to the question", onclick: back });
+  if (!individually) {
+    $("wizQ").textContent = "I put your items in groups. Right?";
+    $("wizHelp").textContent = "Tap Yes if each group is right. If not, you can choose each item yourself."; show("wizHelp");
+    const by = {};
+    items.forEach((it, i) => { (by[asg[i]] ||= []).push(it); });
+    body.replaceChildren(
+      ...Object.entries(by).map(([k, a]) => el("div", { className: "wiz-line" }, el("span", {},
+        el("b", { textContent: `${CATS[k].ico} ${CATS[k].title} (${a.length})` }), el("br"),
+        el("small", { textContent: a.map((x) => x.text).join(" · ") })))),
+      el("div", { style: "height:8px" }),
+      recOpt(opt("✓", "Yes, these groups are right", "", send)),
+      opt("☰", "No, choose each one", "Go through the items one at a time", () => renderGroups(body, back, true)),
+      backBtn);
+    return;
+  }
+  $("wizQ").textContent = "What is each item for?";
+  $("wizHelp").textContent = "Tap a bucket under each item. Then tap Done."; show("wizHelp");
+  const draw = () => body.replaceChildren(
+    ...items.map((it, i) => el("div", { className: "wiz-line" }, el("span", {}, el("b", { textContent: it.text })),
+      el("div", {}, ...ks.map((k) => el("button", { type: "button", className: "chip" + (asg[i] === k ? " on" : ""),
+        textContent: `${CATS[k].ico} ${CATS[k].title}`, onclick: () => { asg[i] = k; draw(); } }))))),
+    el("div", { style: "height:8px" }),
+    recOpt(opt("✓", "Done", "", send)),
+    backBtn);
+  draw();
+}
 function renderCoding(body) {
   const manual = el("button", { type: "button", className: "link", textContent: "Pick from the list instead",
     onclick: () => { wz.manualFor = true; wz.echoed = true; wzRender(); } });
@@ -3124,9 +3164,12 @@ function renderCoding(body) {
       ? [opt("🔀", "A mix of both", "Some lines are for a job, some are for the shop. Ask me which", () => codeAnswer("A mix: some items are for a customer job and some are for the shop. Ask me which items are for which, or suggest which ones."))] : [];
     const mixOpt = jobMix.length ? jobMix : /tools/i.test(lbl) && /suppl/i.test(lbl) && !/\bmix/i.test(lbl)
       ? [opt("🔀", "A mix of both", "Some are tools, some are shop supplies. Ask me which", () => codeAnswer("A mix of tools and shop supplies. Ask me which items are which, or suggest which ones."))] : [];
+    // fix-it #55: with 2+ items, sorting them into groups replaces the "mix" answers (Claude's screen guesses the groups).
+    const sortOpt = codeLines().length > 1
+      ? [opt("🗂️", "Sort my items into groups", "I'll group them, you tap Yes or choose each one", () => renderGroups(body, () => { $("wizQ").textContent = q.question; renderCoding(body); }))] : [];
     body.replaceChildren(
       ...q.options.map((o, i) => { const b = opt("", o.label, o.sub, () => codeAnswer(o.label)); if (i === 0) b.classList.add("best"); return b; }),
-      ...mixOpt,
+      ...(sortOpt.length ? sortOpt : mixOpt),
       ...(q.allow_text ? [inp] : []),
       manual);
     return;

@@ -27,6 +27,7 @@ let state = { me: null, tasks: [], clock: null, kinds: [], people: [] };
 
 // ---------- Sign-in (Microsoft account; Windows Hello on the PC) ----------
 $("msSignIn").onclick = async () => {
+  if (location.hash.length > 1 && !/access_token|error/.test(location.hash)) sessionStorage.setItem("reidGo", location.hash); // a scanned label opens after sign-in
   const { error } = await sb.auth.signInWithOAuth({ provider: "azure", options: { scopes: "email openid profile", redirectTo: location.origin + location.pathname } });
   if (error) $("signinMsg").textContent = `Couldn't start sign-in: ${error.message}`;
 };
@@ -54,7 +55,8 @@ async function start() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
   navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) { const u = new URL(e.data.open, location.href); location.hash = u.hash; } });
   if (localStorage.getItem("reidBig") === "1") document.body.classList.add("big-ui");
-  openFromLink();
+  const go = sessionStorage.getItem("reidGo"); sessionStorage.removeItem("reidGo"); if (go && location.hash.length < 2) history.replaceState(null, "", location.pathname + go);
+  openFromLink(); show("scanBtn");
   show("cbOpen", true);
 }
 
@@ -981,13 +983,15 @@ const invUnit = (i, n) => { const one = Number(n) === 1, u = (i.unit ?? "each").
   if (/^\d+'x\d+'/.test(i.size ?? "")) return `sheet${one ? "" : "s"} ${i.size}`;
   return u === "linear foot" ? "ft" : u === "square foot" ? "sq ft" : u === "each" ? "" : one ? u : `${u}s`; };
 const invQty = (i, n) => `${invN(n)} ${invUnit(i, n)}`.trim();
-const invBinName = (b) => b?.name ? (b.area && b.area !== b.name ? `${b.name} (${b.area})` : b.name) : "No bin";
+const binNo = (b) => b?.no ? `B-${String(b.no).padStart(4, "0")}` : b?.name ?? "";
+const atShort = (a) => String(a ?? "").replace(/^BLD\d+-[A-Z]+-[A-Z]+-/, "");
+const invBinName = (b) => b?.at ? `${binNo(b)} at ${atShort(b.at)}` : b?.name ? (b.area && b.area !== b.name ? `${b.name} (${b.area})` : b.name) : "No bin";
 async function loadInventory() { const d = await rpc("inventory_list"); d.items ??= []; d.locations ??= []; inv = d; drawInventory(); if ($("invDlg").open && invIt) { invIt = inv.items.find((i) => i.id === invIt.id) ?? invIt; invHave(); } }
 function drawInventory() {
   const words = $("invFind").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const MODES = { stock: ["In stock", (i) => i.on_hand > 0], coming: ["On order", (i) => i.on_order > 0], out: ["Out", (i) => i.on_hand <= 0], diff: ["Differs from Innergy", (i) => i.innergy != null] };
   const inCat = (i) => !invCat || (i.category ?? "Other") === invCat;
-  const hit = (i) => { const t = [i.name, i.part, i.maker, i.vendor, i.size, i.category, ...(i.bins ?? []).map((b) => `${b.name} ${b.area}`)].join(" ").toLowerCase(); return words.every((w) => t.includes(w)); };
+  const hit = (i) => { const t = [i.name, i.part, i.maker, i.vendor, i.size, i.category, ...(i.bins ?? []).map((b) => `${b.name} ${b.area} ${binNo(b)} ${b.at ?? ""}`)].join(" ").toLowerCase(); return words.every((w) => t.includes(w)); };
   const pool = inv.items.filter((i) => inCat(i) && hit(i));
   if (invMode === "diff" && !inv.items.some(MODES.diff[1])) invMode = "stock";
   fill($("invShow"), ...Object.entries(MODES).map(([k, [label, f]]) => { const n = pool.filter(f).length; if (k === "diff" && !inv.items.some(f)) return null;
@@ -999,7 +1003,7 @@ function drawInventory() {
   $("invCount").textContent = `${rows.length} part${rows.length === 1 ? "" : "s"}${rows.length > invMax ? `, showing ${invMax}` : ""}`;
   fill($("invList"), rows.length ? null : el("p", { className: "soft", textContent: "No parts match that." }), ...rows.slice(0, invMax).map((i) => el("button", { className: "card inv", onclick: () => openInv(i) },
     /^https:\/\//i.test(i.photo ?? "") ? el("img", { src: i.photo, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => e.target.remove() }) : null,
-    el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: [i.part, (i.bins ?? []).map((b) => b.name ?? "no bin").join(", ")].filter(Boolean).join(" · ") })),
+    el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: [i.part, (i.bins ?? []).map((b) => b.at ? invBinName(b) : b.name ?? "no bin").join(", ")].filter(Boolean).join(" · ") })),
     el("div", { className: "q" }, el("b", { textContent: invN(i.on_hand) }), ` ${invUnit(i, i.on_hand)}`,
       i.on_order > 0 ? el("div", { className: "soft small", textContent: `${invN(i.on_order)} on order` }) : null,
       i.innergy != null ? el("div", { className: "small neg", textContent: `Innergy says ${invN(i.innergy)}` }) : null))));
@@ -1022,7 +1026,7 @@ async function invDetail() {
 function openInv(i) {
   invIt = i; invOp = null; $("invMsg").textContent = ""; show("invForm", false);
   $("invTitle").textContent = i.name; $("invInfo").textContent = [i.part, i.maker && `maker # ${i.maker}`, i.category, i.vendor && `from ${i.vendor}`].filter(Boolean).join(" · ");
-  invHave(); $("invOrders").replaceChildren(); $("invMoves").replaceChildren(el("p", { className: "soft small", textContent: "Loading…" }));
+  invHave(); $("invLabel").onclick = () => showQr(i.name, [{ label: i.name, url: `${APP_URL}#part=${i.id}` }]).catch((e) => toast(e.message)); $("invOrders").replaceChildren(); $("invMoves").replaceChildren(el("p", { className: "soft small", textContent: "Loading…" }));
   invActs(); invCard(); if (!$("invDlg").open) $("invDlg").showModal();
   invDetail().catch((e) => { $("invMsg").textContent = e.message; });
 }
@@ -1115,6 +1119,7 @@ function kbDraw() {
     el("div", { className: "row" }, c.old ? null : c.photo ? el("button", { className: "btn ok", textContent: "Print card", onclick: () => kbOpenUrl(kbUrl([c.card])) }) : el("span", { className: "soft small", textContent: "It needs a photo before it can print." }),
       c.old || !c.photo ? null : el("button", { className: "btn ghost", textContent: "Send to production printer", onclick: () => kbOpenUrl(kbSendUrl([c.card])) }),
       c.old ? null : c.ask === "needed" ? el("button", { className: "btn ghost", textContent: "Take off the needs-ordering list", onclick: () => kbLow("not_low") }) : el("button", { className: "btn", textContent: "We're low, order more", onclick: () => kbLow("low") })),
+    c.item && kb.stock && !c.old ? el("div", { className: "chips" }, ...[["used", "Used some"], ["count", "Count it"], ["move", "Move it"]].map(([op, t]) => el("button", { className: "chip", textContent: t, onclick: () => invFor(c.item, op).catch((e) => toast(e.message)) }))) : null,
     el("div", { className: "row small" }, el("button", { className: "link", textContent: "Open or change it in the kanban app", onclick: () => kbOpenUrl(`${KB_APP}/#/card/${c.card}`) }),
       c.item && kb.stock ? el("button", { className: "link", textContent: "See this part in Inventory", onclick: async () => { try { if (!inv) await loadInventory(); const i = inv.items.find((x) => x.id === c.item); if (i) { $("kbDlg").close(); openInv(i); } } catch (e) { toast(e.message); } } }) : null,
       /^https:\/\//i.test(c.page ?? "") ? el("button", { className: "link", textContent: "Supplier's page", onclick: () => kbOpenUrl(c.page) }) : null), orders);
@@ -1160,7 +1165,7 @@ $("puMore").onclick = () => { puMax += 60; drawPulls(); };
 $("puClose").onclick = () => $("puDlg").close();
 $("puPrint").onclick = () => { document.body.classList.add("printing-pu"); const off = () => document.body.classList.remove("printing-pu"); addEventListener("afterprint", off, { once: true }); $("puLines").querySelectorAll("img").forEach((i) => (i.loading = "eager")); setTimeout(() => print(), 400); };
 async function openPull(o) {
-  const d = await rpc("pull_order", { p_order: o.id }); puIt = o; puD = d; puId = crypto.randomUUID(); puQty.clear(); $("puMsg").textContent = "";
+  const d = await rpc("pull_order", { p_order: o.id }); puIt = o; puD = d; puId = crypto.randomUUID(); puQty.clear(); puHit = null; $("puMsg").textContent = "";
   $("puTitle").textContent = o.name; $("puInfo").textContent = [o.job && `${o.job} ${o.job_name ?? ""}`, o.made_at && `made ${fmtDate(ymd(new Date(o.made_at)))}`].filter(Boolean).join(" · ");
   drawPull(); if (!$("puDlg").open) $("puDlg").showModal();
 }
@@ -1169,7 +1174,7 @@ function drawPull() {
   const can = pu.can_enter, open = puD.lines.filter((l) => puLeft(l) > 0), groups = [["", puD.lines.filter((l) => !PU_SMALL.test(l.name))], ["Screws and small stuff", puD.lines.filter((l) => PU_SMALL.test(l.name))]];
   const row = (l) => { const left = puLeft(l), src = l.card_photo ? `${KB_APP}/photos/${l.card}.jpg` : /^https:\/\//i.test(l.photo ?? "") ? l.photo : null, short = l.on_hand != null && left > 0 && l.on_hand < left;
     const n = el("input", { type: "number", min: "0", step: "any", inputMode: "decimal", className: "noprint", ariaLabel: `How many ${l.name}`, value: puQty.has(l.key) ? puQty.get(l.key) : left, disabled: !puQty.has(l.key), oninput: () => { puQty.set(l.key, n.value); puBtn(); } });
-    return el("div", { className: `pu${left <= 0 ? " done" : ""}` },
+    return el("div", { className: `pu${left <= 0 ? " done" : ""}${l.key === puHit ? " hit" : ""}` },
       can && left > 0 ? el("input", { type: "checkbox", className: "noprint", ariaLabel: `Pulled ${l.name}`, checked: puQty.has(l.key), onchange: (e) => { if (e.target.checked) puQty.set(l.key, left); else puQty.delete(l.key); n.disabled = !e.target.checked; n.value = left; puBtn(); } }) : null,
       el("span", { className: "pu-box" }), src ? kbImg(src) : el("div", { className: "pu-nopic" }),
       el("div", { className: "body" }, el("b", { textContent: l.name }), el("div", { className: "soft small", textContent: [l.part, l.note, l.card].filter(Boolean).join(" · ") }),
@@ -1179,7 +1184,7 @@ function drawPull() {
     ...groups.flatMap(([t, ls]) => ls.length ? [t ? el("h3", { textContent: t }) : null, ...ls.map(row)] : []));
   fill($("puSaves"), ...(puD.saves.length ? [el("h3", { textContent: "Who pulled" }), ...puD.saves.map((s) => el("div", { className: "inv-bin small" }, el("span", { textContent: `${s.who} · ${when(s.at)} · ${s.parts} part${s.parts === 1 ? "" : "s"}${s.undone ? " · undone" : ""}` }),
     can && !s.undone ? el("button", { className: "link", textContent: "Undo", onclick: async (e) => { if (!confirm("Undo this pull and put the parts back in stock?")) return; e.target.disabled = true; try { await rpc("pull_undo", { p_save: s.id }); toast("Undone. The parts are back in stock."); await openPull(puIt); loadPulls(); } catch (x) { $("puMsg").textContent = x.message; } } }) : null))] : []));
-  show("puAll", can && open.length > 1); puBtn();
+  show("puAll", can && open.length > 1); show("puScan", can && open.length > 0); puBtn();
 }
 function puBtn() { show("puSave", pu.can_enter && puD.lines.some((l) => puLeft(l) > 0)); $("puSave").disabled = puBusy || !puQty.size; $("puSave").textContent = puQty.size ? `Mark ${puQty.size} part${puQty.size === 1 ? "" : "s"} pulled` : "Mark pulled"; }
 $("puAll").onclick = () => { puD.lines.forEach((l) => { if (puLeft(l) > 0 && !puQty.has(l.key)) puQty.set(l.key, puLeft(l)); }); drawPull(); };
@@ -1190,6 +1195,152 @@ $("puSave").onclick = async () => {
   try { const r = await rpc("pull_save", { p: { id: puId, order: puIt.id, lines } }); const miss = r.not_counted ?? [];
     toast(miss.length ? `Marked pulled. Our count was short on ${miss.length} of them, so count those bins when you can.` : "Marked pulled and taken out of stock."); await openPull(puIt); await loadPulls();
   } catch (e) { $("puMsg").textContent = e.message; } finally { puBusy = false; puBtn(); }
+};
+
+// ---------- Scanning (Tyler 12/27). Kanban cards already on the shelves, bin and part labels, POs, part numbers on boxes. ----------
+let scanDet = null, scanStream = null, scanMode = "go", scanLast = "", scanAt = 0, scanRun = 0, puHit = null, binIt = null;
+const skey = (t) => String(t ?? "").toLowerCase().replace(/[^a-z0-9]/g, "");
+async function invFor(id, op) {
+  await loadInventory(); if (!inv.can_see) throw new Error("You aren't set up to see inventory. Ask Tyler.");
+  const i = inv.items.find((x) => x.id === id); if (!i) throw new Error("That part isn't in inventory anymore.");
+  for (const d of ["kbDlg", "binDlg"]) if ($(d).open) $(d).close();
+  openInv(i); if (op && inv.can_enter && (op === "count" || i.on_hand > 0)) invPick(op); else if (op && op !== "count" && inv.can_enter) $("invMsg").textContent = "Our count says there are none. Count it first.";
+}
+async function scanReader() {
+  if (scanDet) return scanDet;
+  const want = ["qr_code", "code_128", "code_39", "ean_13", "ean_8", "upc_a", "upc_e", "data_matrix", "itf"];
+  let D = window.BarcodeDetector; const have = D ? await D.getSupportedFormats().catch(() => []) : [];
+  if (!have.includes("qr_code")) D = (await import("https://esm.sh/barcode-detector@3.0.8/ponyfill")).BarcodeDetector; // iPhones and Windows
+  return (scanDet = new D({ formats: have.includes("qr_code") ? want.filter((f) => have.includes(f)) : want }));
+}
+function scanStop() { scanRun++; scanStream?.getTracks().forEach((t) => t.stop()); scanStream = null; $("scanVid").srcObject = null; }
+async function openScan(mode = "go") {
+  scanMode = mode; scanLast = ""; $("scanMsg").textContent = ""; $("scanFound").replaceChildren(); $("scanText").value = "";
+  $("scanTitle").textContent = mode === "pull" ? "Scan the parts you're pulling" : mode === "place" ? `Scan where ${binNo(binIt)} goes` : "Scan"; $("scanHint").textContent = "Starting the camera…"; show("scanCam", true);
+  if (!$("scanDlg").open) $("scanDlg").showModal();
+  const run = ++scanRun; if (mode === "go") Promise.all([kb ? null : kbLoad(), $("inventoryTab").hidden ? null : loadInventory()]).catch(() => {});
+  try {
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("none");
+    const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 } }, audio: false });
+    if (run !== scanRun) return s.getTracks().forEach((t) => t.stop());
+    scanStream = s; $("scanVid").srcObject = s; await $("scanVid").play(); const det = await scanReader();
+    if (run !== scanRun) return; $("scanHint").textContent = "Point it at the code on a card, bin label or box.";
+    while (run === scanRun) {
+      try { const hit = (await det.detect($("scanVid")))[0]; if (run !== scanRun) return;
+        if (hit?.rawValue && !(hit.rawValue === scanLast && Date.now() - scanAt < 3000)) { scanLast = hit.rawValue; scanAt = Date.now(); navigator.vibrate?.(60); await scanGot(hit.rawValue); } } catch {}
+      await new Promise((r) => setTimeout(r, 180));
+    }
+  } catch (e) { if (run !== scanRun) return; scanStop();
+    show("scanCam", false); $("scanMsg").textContent = e.name === "NotAllowedError" ? "The camera is blocked. Allow it for reidshop.com in your browser settings, or type the code." : e.name === "NotFoundError" || e.message === "none" ? "No camera here. Type the code or use a hand scanner." : "The camera didn't start. Type the code instead."; $("scanText").focus(); }
+}
+function scanFindPart(code) {
+  const k = skey(code); if (k.length < 4) return [];
+  const same = inv.items.filter((i) => skey(i.part) === k || skey(i.maker) === k); if (same.length) return same;
+  return k.length >= 6 ? inv.items.filter((i) => skey(i.name).includes(k)) : [];
+}
+async function scanGot(raw) {
+  const t = String(raw).trim(), up = t.toUpperCase(); if (!t) return; $("scanMsg").textContent = ""; $("scanFound").replaceChildren();
+  const done = () => { scanStop(); $("scanDlg").close(); }, card = up.match(/(?:^|\/|=)(KB\d{5})(?:$|[?#&/])/)?.[1], ours = t.startsWith(APP_URL) ? t.slice(APP_URL.length) : null, link = new URLSearchParams((ours ?? "").replace(/^\??#/, ""));
+  if (!kb) await kbLoad().catch(() => {}); if (!inv.items.length && !$("inventoryTab").hidden) await loadInventory().catch(() => {});
+  const c = card ? kb?.cards.find((x) => x.card === card) : null;
+  const spot = (link.get("loc") ?? up).toUpperCase(), isSpot = /^BLD\d+-/.test(spot);
+  if (scanMode === "place") {
+    if (!isSpot) { $("scanMsg").textContent = "That isn't a location label. Scan the one on the shelf."; return; }
+    await rpc("bin_place", { p_bin: binIt.id, p_address: spot }).then(async () => { const b = binIt; done(); await openBin(b.id); toast(`${binNo(b)} is at ${atShort(spot)}.`); }, (e) => { $("scanMsg").textContent = e.message; }); return;
+  }
+  if (scanMode === "pull") {
+    const ids = link.get("part") ? [link.get("part")] : c?.item ? [c.item] : scanFindPart(t).map((i) => i.id), k = skey(c?.part ?? t);
+    const l = puD.lines.find((x) => (card && x.card === card) || (x.item && ids.includes(x.item)) || (k.length >= 4 && skey(x.part) === k));
+    if (!l) { $("scanMsg").textContent = `${c?.name ?? (link.get("part") ? "That part" : t)} isn't on this pull list.`; return; }
+    if (puLeft(l) <= 0) { $("scanMsg").textContent = `${l.name} is already pulled.`; return; }
+    if (!puQty.has(l.key)) puQty.set(l.key, puLeft(l)); puHit = l.key; drawPull();
+    $("puLines").querySelector(".hit")?.scrollIntoView({ block: "center" });
+    fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `✓ ${l.name}` }), el("div", { textContent: `Take ${invN(puQty.get(l.key))}${l.bins ? ` from ${l.bins}` : ""}. ${puQty.size} checked. Scan the next one, or close to finish.` }))); return;
+  }
+  if (card) { if (!c) { $("scanMsg").textContent = `Card ${card} isn't in the list.`; return; } done(); return openKb(c); }
+  if (isSpot) { done(); return openLoc(spot).catch((e) => toast(e.message)); }
+  if (ours != null && ours.includes("#")) { done(); location.hash = ours.slice(ours.indexOf("#")); return; }
+  const po = up.match(/^(?:PO[- ]?)?(\d{6})$/)?.[1];
+  if (po) { await loadReceiving().catch(() => {}); const p = rcv.open?.find((x) => x.po_number === `PO-${po}`); if (p) { done(); return openReceive(p); } if (/^PO/.test(up)) { $("scanMsg").textContent = `PO-${po} isn't waiting to be received.`; return; } }
+  const bn = Number(up.match(/^(?:BIN\s+)?B-?0*(\d{1,5})$/)?.[1]), bins = inv.locations.filter((l) => l.area && ((bn && l.no === bn) || l.name.toUpperCase() === up.replace(/^BIN\s+/, ""))); if (bins.length) { done(); return openBin(bins[0].id); }
+  const parts = scanFindPart(t), k = skey(t), cards = (kb?.cards ?? []).filter((x) => !x.old && k.length >= 4 && skey(x.part) === k);
+  if (parts.length === 1) { done(); return openInv(parts[0]); }
+  if (!parts.length && cards.length === 1) { done(); return openKb(cards[0]); }
+  if (parts.length + cards.length > 1) return fill($("scanFound"), el("h3", { textContent: "Which one?" }), ...parts.slice(0, 8).map((i) => el("button", { className: "card inv", onclick: () => { done(); openInv(i); } }, el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: `${invQty(i, i.on_hand)} in stock` })))),
+    ...cards.slice(0, 8).map((x) => el("button", { className: "card inv", onclick: () => { done(); openKb(x); } }, el("div", { className: "body" }, el("b", { textContent: x.name }), el("div", { className: "soft small", textContent: `Kanban card ${x.card}` })))));
+  $("scanMsg").textContent = `I don't know "${t.slice(0, 60)}". Try the kanban card or bin label${/^https?:/i.test(t) ? "" : ", or search for it in Inventory"}.`;
+}
+$("scanBtn").onclick = () => openScan();
+$("puScan").onclick = () => openScan("pull");
+$("scanClose").onclick = () => $("scanDlg").close();
+$("scanDlg").addEventListener("close", scanStop);
+document.addEventListener("visibilitychange", () => { if (document.hidden && $("scanDlg").open) $("scanDlg").close(); });
+$("scanText").onkeydown = (e) => { if (e.key !== "Enter") return; e.preventDefault(); const v = $("scanText").value; $("scanText").value = ""; scanGot(v).catch((x) => { $("scanMsg").textContent = x.message; }); };
+
+// ---------- Bins: what's in one, count it all, make new ones, print labels ----------
+const binLabel = (l) => ({ label: binNo(l), sub: l.name !== binNo(l) ? `was ${l.name}` : "", url: `${APP_URL}#bin=${l.id}` });
+const locWords = (a) => { const m = String(a).match(/ROW(\d+)-BAY(\d+)(?:-SF(\d+)-BIN(\d+))?/); return m ? `Row ${m[1]}, bay ${m[2]}${m[3] ? `, shelf ${m[3]}, bin spot ${m[4]}` : ""}` : a; };
+const locLabel = (a) => ({ label: atShort(a).replaceAll("-", " "), sub: a, url: `${APP_URL}#loc=${a}` });
+const locAll = (r, bay, sf) => { const out = [], n = (k) => Array.from({ length: k }, (_, i) => i + 1), base = `BLD${r.building}-${r.owner}-${r.kind}-ROW${r.row_no}-BAY`;
+  for (const b of bay ? [bay] : n(r.bays)) if (!r.shelves) out.push(base + b); else for (const s of sf ? [sf] : n(r.shelves)) for (const k of n(r.bins)) out.push(`${base}${b}-SF${s}-BIN${k}`); return out; };
+// Row, bay, shelf (and spot) pickers built from Tyler's rack layout
+function locPick(one, onchange) {
+  const rows = inv.rows ?? [], sel = (l) => el("select", { ariaLabel: l }), row = sel("Row"), bay = sel("Bay"), sf = sel("Shelf"), sp = sel("Bin spot"), cur = () => rows[Number(row.value)];
+  const opts = (s, n, w) => fill(s, one ? null : el("option", { value: "", textContent: `Every ${w}` }), ...Array.from({ length: n }, (_, i) => el("option", { value: i + 1, textContent: `${w[0].toUpperCase()}${w.slice(1)} ${i + 1}${w === "shelf" && i === 0 ? " (bottom)" : ""}` })));
+  const re = () => { const r = cur(); if (!r) return; opts(bay, r.bays, "bay"); opts(sf, r.shelves, "shelf"); opts(sp, r.bins, "bin spot"); sf.hidden = !r.shelves; sp.hidden = !one || !r.shelves || r.bins < 2; onchange?.(); };
+  fill(row, ...rows.map((r, i) => el("option", { value: i, textContent: `Row ${r.row_no}: ${r.place}` }))); row.onchange = re; bay.onchange = sf.onchange = sp.onchange = () => onchange?.();
+  return { ui: el("div", { className: "row loc-pick" }, row, bay, sf, sp), start: re, get: () => { const r = cur(); if (!r) return []; const l = locAll(r, Number(bay.value), Number(sf.value)); return one && r.shelves ? [l[Number(sp.value) - 1]] : l; } };
+}
+async function openLoc(a) {
+  a = a.toUpperCase(); await loadInventory(); if (!inv.can_see) throw new Error("You aren't set up to see inventory. Ask Tyler.");
+  const here = inv.locations.filter((l) => l.at === a); if (here.length === 1) return openBin(here[0].id);
+  binIt = null; binRows.clear(); $("binMsg").textContent = ""; $("binTitle").textContent = locWords(a);
+  fill($("binBody"), el("p", { className: "soft small", textContent: a }), here.length ? el("h3", { textContent: "Bins here" }) : el("p", { textContent: "No bin is here yet. Scan a bin, tap Change location, then scan this spot." }),
+    ...here.map((l) => el("button", { className: "card inv", onclick: () => openBin(l.id).catch((e) => toast(e.message)) }, el("div", { className: "body" }, el("b", { textContent: binNo(l) }), el("div", { className: "soft small", textContent: inv.items.filter((i) => (i.bins ?? []).some((b) => b.id === l.id)).map((i) => i.name).slice(0, 4).join(", ") || "Empty" })))));
+  if (!$("binDlg").open) $("binDlg").showModal();
+}
+const binRows = new Map(); // part id -> { v, id }: typed counts not saved yet
+async function openBin(id) {
+  await loadInventory(); if (!inv.can_see) throw new Error("You aren't set up to see inventory. Ask Tyler.");
+  const l = inv.locations.find((x) => x.id === id); if (!l) throw new Error("That bin wasn't found.");
+  if (binIt?.id !== id) binRows.clear(); binIt = l; $("binMsg").textContent = ""; $("binTitle").textContent = `Bin ${binNo(l)}`; binDraw(); if (!$("binDlg").open) $("binDlg").showModal();
+}
+function binDraw() {
+  const l = binIt, can = inv.can_enter, inBin = (i) => (i.bins ?? []).find((b) => b.id === l.id), here = inv.items.filter((i) => inBin(i)), added = [...binRows.keys()].map((k) => inv.items.find((i) => i.id === k)).filter((i) => i && !inBin(i));
+  const save = el("button", { className: "btn ok", textContent: "Save counts", onclick: () => binSave(save) }), upd = () => { save.disabled = ![...binRows.values()].some((r) => r.v !== ""); };
+  const row = (i) => { const have = Number(inBin(i)?.qty ?? 0), inp = el("input", { type: "number", min: "0", step: "any", inputMode: "decimal", placeholder: "Count", ariaLabel: `Count of ${i.name}`, value: binRows.get(i.id)?.v ?? "", oninput: () => { const r = binRows.get(i.id) ?? { id: crypto.randomUUID() }; r.v = inp.value; binRows.set(i.id, r); upd(); } });
+    return el("div", { className: "pu" }, el("button", { className: "body bin-name", onclick: () => invFor(i.id).catch((e) => toast(e.message)) }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: [i.part, `we have ${invQty(i, have)}`].filter(Boolean).join(" · ") })), can ? inp : el("b", { textContent: invN(have) })); };
+  const find = el("input", { placeholder: "Something else in this bin? Type its name or part number", autocomplete: "off" }), hits = el("div");
+  find.oninput = () => { const w = find.value.toLowerCase().split(/\s+/).filter(Boolean); fill(hits, ...(find.value.trim().length < 2 ? [] : inv.items.filter((i) => !inBin(i) && !binRows.has(i.id) && w.every((x) => `${i.name} ${i.part ?? ""} ${i.maker ?? ""}`.toLowerCase().includes(x))).slice(0, 8).map((i) => el("button", { className: "chip", textContent: i.name.slice(0, 70), onclick: () => { binRows.set(i.id, { v: "", id: crypto.randomUUID() }); binDraw(); [...$("binBody").querySelectorAll("input[type=number]")].at(-1)?.focus(); } })))); };
+  const spotUi = el("div", { hidden: true }), where = el("div", { className: "card" }, el("div", { className: "row between" }, el("div", {}, el("b", { textContent: l.at ? locWords(l.at) : "No location yet" }), el("div", { className: "soft small", textContent: [l.at, l.name !== binNo(l) && `Innergy calls it ${l.name}`].filter(Boolean).join(" · ") })),
+    can ? el("button", { className: "chip", textContent: l.at ? "Change location" : "Set location", onclick: () => { spotUi.hidden = !spotUi.hidden; } }) : null), spotUi);
+  const lp = locPick(true), put = (a) => rpc("bin_place", { p_bin: l.id, p_address: a }).then(() => openBin(l.id), (e) => { $("binMsg").textContent = e.message; });
+  fill(spotUi, el("div", { className: "row" }, el("button", { className: "btn", textContent: "Scan the shelf label", onclick: () => openScan("place") })), lp.ui, el("div", { className: "row" }, el("button", { className: "btn ok", textContent: "Put it here", onclick: () => put(lp.get()[0]) }), l.at ? el("button", { className: "link", textContent: "Take its location off", onclick: () => put(null) }) : null)); lp.start();
+  fill($("binBody"), where, el("p", { className: "soft small", textContent: `${can ? "Type what you count. Leave the rest blank and they won't change." : "Tap a part to open it."}` }),
+    ...(here.length + added.length ? [...here, ...added].map(row) : [el("p", { textContent: "Nothing is counted in this bin yet." })]), can ? find : null, can ? hits : null,
+    el("div", { className: "row between", style: "margin-top:14px" }, el("button", { className: "btn ghost", textContent: "Print this bin's label", onclick: () => showQr(`Bin ${binNo(l)}`, [binLabel(l)]).catch((e) => toast(e.message)) }), can ? save : null)); upd();
+}
+async function binSave(btn) {
+  const todo = [...binRows].filter(([, r]) => r.v !== ""); if (todo.some(([, r]) => !(Number(r.v) >= 0))) { $("binMsg").textContent = "Check the counts."; return; }
+  btn.disabled = true; $("binMsg").textContent = ""; let n = 0, same = 0, bad = null;
+  for (const [item, r] of todo) { try { const x = await rpc("inventory_save", { p: { id: r.id, item, op: "count", qty: Number(r.v), bin: binIt.id, note: `Counted bin ${binNo(binIt)}` } }); x.same ? same++ : n++; binRows.delete(item); } catch (e) { bad = e.message; break; } }
+  await loadInventory(); binDraw(); if (bad) $("binMsg").textContent = `${n + same} saved, then it stopped: ${bad}`; else toast(`${n} count${n === 1 ? "" : "s"} changed${same ? `, ${same} already right` : ""}.`);
+}
+$("binClose").onclick = () => $("binDlg").close();
+$("binsBtn").onclick = async () => {
+  if (!inv.locations.length) await loadInventory(); binIt = null; binRows.clear(); $("binMsg").textContent = ""; $("binTitle").textContent = "Bins and labels";
+  const bins = inv.locations.filter((l) => l.area), pick = new Set(), list = el("div", { className: "bin-pick" });
+  const print = el("button", { className: "btn ok", textContent: "Print labels", disabled: true, onclick: () => showQr("Bin labels", bins.filter((b) => pick.has(b.id)).map(binLabel)).catch((e) => toast(e.message)) });
+  const upd = () => { print.disabled = !pick.size; print.textContent = pick.size ? `Print ${pick.size} bin label${pick.size === 1 ? "" : "s"}` : "Print bin labels"; };
+  const draw = () => { fill(list, ...bins.slice().sort((a, b) => a.no - b.no).map((b) => el("div", {}, el("input", { type: "checkbox", ariaLabel: `Label for ${binNo(b)}`, checked: pick.has(b.id), onchange: (e) => { e.target.checked ? pick.add(b.id) : pick.delete(b.id); upd(); } }), el("button", { className: "link", onclick: () => openBin(b.id).catch((e) => toast(e.message)) }, binNo(b), el("div", { className: "soft small", textContent: b.at ? atShort(b.at) : b.name !== binNo(b) ? b.name : "no location" }))))); upd(); };
+  const count = el("input", { type: "number", min: 1, max: 60, value: 10, inputMode: "numeric", ariaLabel: "How many new bins", style: "width:90px" });
+  const add = el("button", { className: "btn", textContent: "Make new bins", onclick: async () => { add.disabled = true; $("binMsg").textContent = ""; try { const r = await rpc("bins_new", { p_count: Number(count.value) }); await loadInventory(); bins.splice(0, bins.length, ...inv.locations.filter((l) => l.area)); pick.clear(); r.ids.forEach((i) => pick.add(i)); draw(); toast(`Made ${r.ids.length}. They're checked to print.`); } catch (e) { $("binMsg").textContent = e.message; } add.disabled = false; } });
+  const locBtn = el("button", { className: "btn ok", onclick: () => showQr("Location labels", lp.get().map(locLabel)).catch((e) => toast(e.message)) }), lp = locPick(false, () => { const n = lp.get().length; locBtn.textContent = `Print ${n} location label${n === 1 ? "" : "s"}`; });
+  lp.start();
+  fill($("binBody"), el("h3", { textContent: "Location labels, for the shelves" }), el("p", { className: "soft small", textContent: "The spot itself. These stay on the rack." }), lp.ui, el("div", { className: "row" }, locBtn),
+    el("h3", { textContent: "Bin labels, for the bins" }), el("p", { className: "soft small", textContent: "The bin's own number. It stays with the bin wherever you put it." }), inv.can_enter ? el("div", { className: "row" }, count, add) : null,
+    el("div", { className: "row" }, el("button", { className: "link", textContent: "Check all", onclick: () => { bins.forEach((b) => pick.add(b.id)); draw(); } }), el("button", { className: "link", textContent: "Clear", onclick: () => { pick.clear(); draw(); } }), print), list);
+  draw(); $("binDlg").showModal();
 };
 
 // ---------- How long will it take? ----------
@@ -1290,6 +1441,9 @@ function openFromLink() {
   else if (location.hash === "#receiving") tab("receiving");
   else if (location.hash === "#inventory") tab("inventory");
   else if (location.hash === "#pulls") tab("pulls");
+  else if (p.get("loc")) openLoc(p.get("loc")).catch((e) => toast(e.message));
+  else if (p.get("bin")) openBin(p.get("bin")).catch((e) => toast(e.message));
+  else if (p.get("part")) invFor(p.get("part")).catch((e) => toast(e.message));
   else if (p.get("kanban")) tab("kanban").then(() => { const c = kb?.cards.find((x) => x.card === p.get("kanban")); if (c) openKb(c); });
   else if (location.hash === "#kanban") tab("kanban");
   if (location.hash) history.replaceState(null, "", location.pathname);
@@ -1300,7 +1454,7 @@ async function showQr(title, items) {
   QR = QR ?? (await import("https://esm.sh/qrcode@1.5.4")).default;
   $("qrTitle").textContent = title;
   $("qrBody").replaceChildren(...(await Promise.all(items.map(async (i) => el("div", { className: "qr" },
-    el("img", { src: await QR.toDataURL(i.url, { width: 260, margin: 1 }), alt: i.label }), el("div", { className: "qrlabel", textContent: i.label }))))));
+    el("img", { src: await QR.toDataURL(i.url, { width: 260, margin: 1 }), alt: i.label }), el("div", { className: "qrlabel", textContent: i.label }), i.sub ? el("div", { className: "qrsub", textContent: i.sub }) : null)))));
   $("qrDlg").showModal();
 }
 $("qrPrint").onclick = () => { document.body.classList.add("printing-qr"); window.print(); setTimeout(() => document.body.classList.remove("printing-qr"), 500); };

@@ -263,3 +263,4 @@ dialog.chart{width:99vw;max-width:99vw;height:97vh;max-height:97vh}.ch-head{flex
 #chNotes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:6px 24px}.nrow{display:flex;gap:10px;align-items:baseline;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);color:var(--ink);font:inherit;font-size:14px;padding:9px 2px;cursor:pointer}.nrow b{flex:0 0 52px}.nrow span:nth-last-child(1){margin-left:auto;white-space:nowrap}.nrow.missed b{color:light-dark(#a3161f,#ff8a8a)}
 .ch-head label[hidden],.ch-head button[hidden]{display:none}
 @media(max-width:760px){dialog.chart{width:100vw;max-width:100vw;height:100dvh;max-height:100dvh}#chScroll{height:58vh}}
+dialog.chart{overflow-x:hidden}#chNotes>div{min-width:0}.nrow span:first-of-type{min-width:0;overflow-wrap:anywhere}

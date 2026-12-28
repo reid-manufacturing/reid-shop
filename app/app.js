@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227i";
+const BUILD = "20261227j";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -774,7 +774,7 @@ function drawChart() {
   const col = (t, list, none) => el("div", {}, el("h3", { textContent: list.length ? `${t} (${list.length})` : t }), ...(list.length ? list.slice(0, 8).map(line) : [el("p", { className: "soft small", textContent: none })]), list.length > 8 ? el("button", { className: "link small", textContent: `Show ${list.length - 8} more`, onclick: (e) => e.target.replaceWith(...list.slice(8).map(line)) }) : null);
   const loose = shown.filter((t) => !t.due_on && !["done", "skipped"].includes(t.status));
   const bad = jobs.filter((x) => x.j.open).flatMap((x) => clashes(x, one ? page.pos : null, today)).sort((a, b) => a.day - b.day);
-  const bads = el("div", {}, el("h3", { textContent: bad.length ? `Doesn't line up (${bad.length})` : "Doesn't line up" }), ...(bad.length ? bad.slice(0, 12).map((b) => el("button", { className: "nrow missed", onclick: () => one ? woInfo(b.r) : openChart(b.j.id) }, el("b", { textContent: dFmt(b.day) }), el("span", { textContent: one ? b.text : `${jobTitle(b.j)}: ${b.text}` }), el("span"))) : [el("p", { className: "soft small", textContent: "Every section lines up with the next one." })]));
+  const bads = el("div", {}, el("h3", { textContent: bad.length ? `Doesn't line up (${bad.length})` : "Doesn't line up" }), ...(bad.length ? bad.slice(0, 12).map((b) => el("button", { className: "nrow missed", onclick: () => one ? woInfo(b.r) : openChart(b.j.id) }, el("b", { textContent: dFmt(b.day) }), el("span", { textContent: one ? b.text : `${jobTitle(b.j)}: ${b.text}` }), el("span"))) : [el("p", { className: "soft small", textContent: miss.length ? "Nothing coming up clashes, but some dates were already missed." : "Every section lines up with the next one." })]));
   const P = d.pace, say = (p, n) => p?.whole ? `${n}: ${p.whole} days start to finish, ${p.shop} in the shop${p.shop_real ? "" : " as planned"}` : null;
   $("chPace").textContent = P ? `Start-by dates count back from the day it's due, using how long our work really takes. ${[say(P.rehau, "Rehau orders"), say(P.custom, "Everything else")].filter(Boolean).join(". ")}.` : "";
   fill($("chNotes"), bads, col("Next notes to hit", next, "Nothing with a date is coming up."), col("Missed, still open", miss, "None. Right on time."),

@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227h";
+const BUILD = "20261227i";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -600,6 +600,202 @@ async function openJob(id, quiet = false) {
 }
 $("jClose").onclick = () => $("jobDlg").close();
 
+
+// ---------- Job chart (Tyler 12/27): every job is a river through time, drawn like the Adams Synchronological Chart, and led like a symphony:
+// work orders branch off, get cut into named blocks, and every date that has to be hit is a note. Solid = really happened, pale = planned, ? = we don't know. ----------
+const DAY = 864e5, dn = (s) => Math.round(Date.parse(`${s}T00:00Z`) / DAY), dd = (n) => new Date(n * DAY + DAY / 2), dFmt = (n, o = { month: "short", day: "numeric" }) => dd(n).toLocaleDateString([], { ...o, timeZone: "UTC" });
+const ST = { design: ["Drawings", "#8fb3bf"], eng: ["Engineering", "#e2c55f"], shop: ["In the shop", "#8aa85c"], stage: ["Staged to ship", "#dd9f8f"], sched: ["Waiting to install", "#c9b8d8"], install: ["Installing", "#cf7f45"], work: ["Engineering and build ?", "#cdbf78"], idle: ["Between work orders", "#e9dcbd"] };
+const STEP_COLORS = ["#8fb3bf", "#e2c55f", "#8aa85c", "#dd9f8f", "#c9b8d8", "#cf7f45"];
+let ch = null, chJob = null, chPpd = null, chPicks = false, chDone = false, chAt = null, chInfoOn = null;
+const woKind = (w) => /\dd$/.test(w.no) ? "d" : /\di$/.test(w.no) ? "i" : "p";
+const woStage = (k, n) => k === "d" ? "design" : k === "i" ? (n >= 24 ? "done" : n >= 23 ? "install" : "sched") : n >= 20 ? "done" : n >= 19 ? "stage" : n >= 18 ? "shop" : "eng";
+const woShort = (w) => (w.name ?? w.no).replace(/^\d{6}[ .-]*/, "").replace(/^(PWO|DWO|IWO)[ .-]*/i, (m) => ({ p: "Work order ", d: "Drawings ", i: "Install " })[m[0].toLowerCase()]).replace(/^(?=\d)/, "Work order ") || w.no;
+// One work order: what it was doing when. Uses real step moves first, then start and ship dates, then the plan.
+function woRiver(w, today, pace) {
+  const k = woKind(w), cur = woStage(k, w.n ?? 0), done = w.closed || cur === "done", hist = (w.hist ?? []).map(([n, step, at]) => [dn(at), woStage(k, n ?? 0), step]);
+  const endPlan = w.end ? dn(w.end) : null, fin = done ? dn((k === "p" ? w.ship ?? w.fin : k === "i" ? w.fin : null) ?? w.at ?? w.end ?? w.made) : null;
+  let start = w.made ? dn(w.made) : Math.min(hist[0]?.[0] ?? today, (endPlan ?? today) - 14); if (hist.length && hist[0][0] < start) start = hist[0][0];
+  const real = Math.max(start + 1, done ? fin : today + 1), order = k === "p" ? ["eng", "shop", "stage"] : k === "i" ? ["sched", "install"] : ["design"];
+  let pts = [[start, order[0], false]];
+  const work = k === "p" ? "shop" : "install"; if (w.began && k !== "d" && !hist.some((h) => h[1] === work) && dn(w.began) > start && dn(w.began) < real) pts.push([dn(w.began), work, false]);
+  for (const h of hist) if (h[1] !== "done" && h[0] < real) pts.push([h[0], h[1], true, h[2]]);
+  if (!done && !hist.some((h) => h[1] === cur) && w.at && dn(w.at) < real && dn(w.at) > start) pts.push([dn(w.at), cur, true, w.step]);
+  pts.sort((a, b) => a[0] - b[0]);
+  const segs = []; pts.forEach((p, i) => { const to = pts[i + 1]?.[0] ?? real; if (to <= p[0]) return; const last = segs.at(-1); if (last && last.st === p[1]) last.b = to; else segs.push({ a: p[0], b: to, st: p[1], step: p[3] }); });
+  if (k === "p" && done && !segs.some((s) => ["shop", "stage"].includes(s.st)) && segs.length && real - start > 1) segs[0].st = "work"; // nobody marked when the build started
+  const shopBy = k === "p" && endPlan != null ? Math.max(start, endPlan - (pace?.shop ?? 7)) : null;
+  if (!segs.length) segs.push({ a: start, b: real, st: done ? order.at(-1) : cur });
+  if (!done && endPlan != null && endPlan > real) { // what's left, spread up to the day it's due
+    const left = order.slice(Math.max(0, order.indexOf(segs.at(-1).st))); let a = real;
+    for (const st of left) { const b = st === left.at(-1) ? endPlan : st === "eng" ? shopBy : st === "shop" ? endPlan - 1 : w.plan && dn(w.plan) < endPlan ? dn(w.plan) : endPlan - 5; if (b > a) { segs.push({ a, b, st, plan: true }); a = b; } }
+  }
+  const notes = [], add = (what, day, hit) => day != null && notes.push({ what, day, hit, w, state: hit != null ? (hit <= day ? "hit" : "late") : day < today ? "missed" : "next" });
+  const inShop = segs.find((s) => !s.plan && ["shop", "stage"].includes(s.st))?.a ?? (done ? fin : null);
+  if (k === "p" && !done && (w.n ?? 0) < 16 && endPlan != null) add("Start engineering", Math.max(start, endPlan - (pace?.whole ?? 14)));
+  if (k === "p" && w.mat && !inShop) add("Material in", dn(w.mat));
+  if (k === "p" && !done && !inShop && shopBy != null) add("Start building", shopBy);
+  if (k === "i" && !done && w.plan && endPlan != null && dn(w.plan) < endPlan && (w.n ?? 0) < 23) add("Start install", dn(w.plan));
+  add(k === "p" ? "Out the door" : k === "i" ? "Install finished" : "Drawings finished", endPlan, fin);
+  return { w, k, done, segs, start, end: segs.at(-1).b, real, late: !done && endPlan != null && endPlan < today, endPlan, shopBy: inShop || done ? null : shopBy, notes, h: 15 + Math.min(17, 4 * Math.log2(1 + (w.qty ?? 0) / 4)) };
+}
+// A whole job as one river: as wide as the number of work orders running that day, colored by what most of them are doing.
+function jobRiver(rs, j, today) {
+  if (!rs.length) { const a = j.first_po ? dn(j.first_po) : dn(j.seen); return { segs: [{ a: Math.min(a, today), b: today + 1, st: "idle", h: 11, q: !j.first_po }], start: Math.min(a, today), end: today + 1, h: 11, q: !j.first_po }; }
+  const all = rs.flatMap((r) => r.segs), cuts = [...new Set(all.flatMap((s) => [s.a, s.b]).concat(j.open ? [today + 1] : []))].sort((a, b) => a - b), segs = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const on = all.filter((s) => s.a <= cuts[i] && s.b > cuts[i]); const c = {}; on.forEach((s) => (c[s.st] = (c[s.st] ?? 0) + 1));
+    const st = Object.entries(c).sort((x, y) => y[1] - x[1])[0]?.[0] ?? "idle", h = on.length ? 9 + 7 * Math.sqrt(on.length) : 7, plan = on.length > 0 && on.every((s) => s.plan), l = segs.at(-1);
+    if (l && l.st === st && l.h === h && !!l.plan === plan) l.b = cuts[i + 1]; else segs.push({ a: cuts[i], b: cuts[i + 1], st, h, plan, n: on.length });
+  }
+  return { segs, start: segs[0].a, end: segs.at(-1).b, h: Math.max(...segs.map((s) => s.h)) };
+}
+// Sections that don't line up: something finishes after the next section needs it.
+function clashes(x, pos, today) {
+  const out = [], open = x.rs.filter((r) => !r.done && r.endPlan != null), d = open.filter((r) => r.k === "d"), p = open.filter((r) => r.k === "p"), ins = open.filter((r) => r.k === "i");
+  const add = (day, text, r) => out.push({ day, text, r, j: x.j });
+  for (const r of p) if (r.w.mat && r.shopBy != null && dn(r.w.mat) > r.shopBy && r.endPlan >= today) add(r.shopBy, `${woShort(r.w)}: material is due ${dFmt(dn(r.w.mat))}, but building needs to start ${dFmt(r.shopBy)}`, r);
+  for (const i of ins) { const s = i.w.plan && dn(i.w.plan) <= i.endPlan ? dn(i.w.plan) : null; if (s != null && s >= today) for (const r of p) if (r.endPlan > s) add(s, `${woShort(i.w)} starts ${dFmt(s)}, but ${woShort(r.w)} isn't out until ${dFmt(r.endPlan)}`, i); }
+  for (const r of d) for (const q of p) if (q.shopBy != null && q.endPlan >= today && r.endPlan > q.shopBy) add(q.shopBy, `${woShort(r.w)} isn't done until ${dFmt(r.endPlan)}, but ${woShort(q.w)} needs to start building ${dFmt(q.shopBy)}`, r);
+  for (const o of pos ?? []) if (o.expected_at && !["received", "void", "cancelled", "draft"].includes(o.status)) { const e = dn(o.expected_at.slice(0, 10)), q = p.filter((r) => r.shopBy != null && r.endPlan >= today && r.shopBy < e).sort((a, b) => a.shopBy - b.shopBy)[0]; if (q) add(q.shopBy, `${o.po_number} from ${o.vendor} lands ${dFmt(e)}, but ${woShort(q.w)} needs to start building ${dFmt(q.shopBy)}`, q); }
+  return out;
+}
+// What one section has on its plate from today on, across every job.
+function sectionRiver(xs, st, today) {
+  const all = xs.flatMap((x) => x.rs.filter((r) => !r.done).flatMap((r) => r.segs.filter((s) => s.st === st && s.b > today).map((s) => ({ a: Math.max(s.a, today), b: s.b })))), cuts = [...new Set(all.flatMap((s) => [s.a, s.b]))].sort((a, b) => a - b), segs = [];
+  for (let i = 0; i < cuts.length - 1; i++) { const n = all.filter((s) => s.a <= cuts[i] && s.b > cuts[i]).length, l = segs.at(-1); if (l && l.n === n) l.b = cuts[i + 1]; else segs.push({ a: cuts[i], b: cuts[i + 1], n, st, h: n ? 9 + 7 * Math.sqrt(n) : 4, label: n ? String(n) : "", tip: `${ST[st][0]}: ${n} at once` }); }
+  return segs;
+}
+const NS = "http://www.w3.org/2000/svg";
+function sv(tag, at = {}, ...kids) { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(at)) { if (v == null) continue; if (k === "onclick") { n.addEventListener("click", v); n.style.cursor = "pointer"; } else if (k === "text") n.textContent = v; else n.setAttribute(k, v); } n.append(...kids.filter(Boolean)); return n; }
+// The river itself: a ribbon that swells and narrows, filled with colored blocks and outlined in ink.
+function ribbon(segs, y, X, o = {}) {
+  const g = sv("g"), id = `rv${ribbon.n = (ribbon.n ?? 0) + 1}`, H = (s) => (s.h ?? o.h) / 2, x0 = X(segs[0].a), x1 = X(segs.at(-1).b), tip = Math.min(12, (x1 - x0) / 3);
+  let top = `M${x0},${y} C${x0 + tip * .5},${y} ${x0 + tip * .5},${y - H(segs[0])} ${x0 + tip},${y - H(segs[0])}`, bot = "";
+  segs.forEach((s, i) => { const n = segs[i + 1]; if (!n) return; const x = X(s.b), k = Math.max(1, Math.min(14, (X(s.b) - X(s.a)) / 2 - (i ? 0 : tip / 2), (X(n.b) - X(n.a)) / 2));
+    top += ` L${x - k},${y - H(s)} C${x},${y - H(s)} ${x},${y - H(n)} ${x + k},${y - H(n)}`; bot = ` L${x + k},${y + H(n)} C${x},${y + H(n)} ${x},${y + H(s)} ${x - k},${y + H(s)}${bot}`; });
+  const e = segs.at(-1), d = `${top} L${x1},${y - H(e)} L${x1},${y + H(e)}${bot} L${x0 + tip},${y + H(segs[0])} C${x0 + tip * .5},${y + H(segs[0])} ${x0 + tip * .5},${y} ${x0},${y} Z`;
+  g.append(sv("clipPath", { id }, sv("path", { d })));
+  const inn = sv("g", { "clip-path": `url(#${id})` });
+  for (const s of segs) { const x = X(s.a), w = X(s.b) - x, hh = H(s) * 2 + 2, [nm, col] = s.color ? [s.name, s.color] : ST[s.st], t = s.label ?? nm;
+    inn.append(sv("rect", { x, y: y - 40, width: w + .5, height: 80, fill: col, opacity: s.plan ? .38 : 1 }, sv("title", { text: `${s.tip ?? t}: ${dFmt(s.a)} to ${dFmt(s.b)}${s.plan ? " (planned)" : ""}` })));
+    if (s.a !== segs[0].a) inn.append(sv("line", { x1: x, x2: x, y1: y - 40, y2: y + 40, stroke: "#2b2118", "stroke-width": .7, "stroke-dasharray": s.plan ? "2 2" : null }));
+    if (t && hh > 13 && w > t.length * 5.5 + 10) inn.append(sv("text", { x: x + w / 2, y: y + 3.500, class: "ct", "text-anchor": "middle", text: t })); }
+  g.append(inn, sv("path", { d, fill: "none", stroke: o.late ? "#a3161f" : "#2b2118", "stroke-width": o.late ? 2 : 1 }));
+  if (o.done) g.append(sv("rect", { x: x1 - 2, y: y - H(e) - 3, width: 4, height: H(e) * 2 + 6, fill: "#2b2118" }));
+  return g;
+}
+const NOTE = { hit: ["#2b2118", "#2b2118", "hit on time"], late: ["#2b2118", "#a3161f", "hit late"], missed: ["#a3161f", "#a3161f", "missed"], next: ["#fbf3dd", "#2b2118", "coming up"] };
+function noteMark(n, x, y, on) { const [f, s, w] = NOTE[n.state]; return sv("g", { class: "note", onclick: on }, sv("rect", { x: x - 8, y: y - 22, width: 20, height: 28, fill: "transparent" }), sv("line", { x1: x + 4, x2: x + 4, y1: y - 1, y2: y - 18, stroke: s, "stroke-width": 1.4 }), sv("path", { d: `M${x + 4},${y - 18} q6,3 4,9`, fill: "none", stroke: s, "stroke-width": 1.4 }), sv("ellipse", { cx: x, cy: y, rx: 4.6, ry: 3.4, transform: `rotate(-20 ${x} ${y})`, fill: f, stroke: s, "stroke-width": 1.4 }), sv("title", { text: `${n.what} by ${dFmt(n.day)}: ${w}` })); }
+const jobTitle = (j) => `${j.no.replace(/^P-/, "")} ${(j.name ?? "").trim()}`.trim();
+const isRehau = (j) => /^rehau/i.test(j.customer ?? "") && /^Rehau-PO/i.test(j.name ?? "");
+
+async function openChart(id = null, keep = false) {
+  let d, page = null; try { [d, page] = await Promise.all([rpc("job_chart", { p_job: id, p_done: !id && chDone }), id ? rpc("job_page", { p_job: id }) : null]); } catch (e) { return toast(e.message); }
+  if (!d.jobs.length) return toast("No jobs to show.");
+  chJob = id; ch = { d, page, today: dn(d.today), flows: [] };
+  if (page) { const run = page.tasks.filter((t) => t.workflow_id && !t.parent_id); ch.flows = await Promise.all(run.map((t) => rpc("workflow_run", { p_parent: t.id }).then((r) => ({ t, steps: r?.steps ?? [] })).catch(() => ({ t, steps: [] })))); if (chJob !== id) return; }
+  if (!keep) { chPpd = null; chAt = null; $("chScroll").scrollTop = 0; }
+  if (!$("chartDlg").open) $("chartDlg").showModal();
+  drawChart();
+}
+function drawChart() {
+  const { d, page, today } = ch, box = $("chScroll"), one = !!chJob, W = box.clientWidth || 900; hideInfo();
+  const jobs = d.jobs.map((j) => { const rs = j.wos.map((w) => woRiver(w, today, d.pace?.[isRehau(j) ? "rehau" : "custom"])); return { j, rs, river: jobRiver(rs, j, today) }; });
+  const J = one ? jobs[0] : null;
+  $("chTitle").textContent = one ? jobTitle(J.j) : "Every job, through time"; show("chBack", one); show("chOpen", one); show("chDoneL", !one);
+  $("chSub").textContent = one ? [J.j.customer?.split(" - ")[0], J.j.pm ? `PM ${J.j.pm}` : null, `${J.rs.filter((r) => !r.done).length} of ${J.rs.length} work orders still going`].filter(Boolean).join(" · ") : "Each river is a job. It gets wider when more work orders are running. Tap one to open it.";
+  // Tasks as scrolls above the line (only the ones with a date; the rest are listed below)
+  const tasks = one ? page.tasks.filter((t) => !t.workflow_id) : [], picks = tasks.filter((t) => t.status === "suggested"), shown = tasks.filter((t) => t.status !== "suggested" || chPicks);
+  show("chPicksL", one && picks.length > 0); $("chPicksN").textContent = `Claude's picks (${picks.length})`;
+  const scrolls = one ? [...shown.filter((t) => t.due_on).map((t) => ({ day: dn(t.due_on), text: t.title, col: ["done", "skipped"].includes(t.status) ? "#d9ceb0" : dn(t.due_on) < today ? "#d9534a" : "#f1d873", go: () => openTask(t.id), t })),
+    ...page.pos.filter((p) => !["void", "cancelled", "draft"].includes(p.status)).map((p) => ({ day: dn((p.expected_at ?? p.created_at ?? d.today).slice(0, 10)), text: `${p.po_number} ${p.vendor}`, col: p.status === "received" ? "#d9ceb0" : p.expected_at && dn(p.expected_at.slice(0, 10)) < today ? "#d9534a" : "#a9c5a0",
+      go: () => info(`${p.po_number} from ${p.vendor}`, `${p.status}${p.expected_at ? `, expected ${fmtDate(p.expected_at)}` : p.created_at ? `, made ${fmtDate(p.created_at.slice(0, 10))}` : ""}`) }))] : [];
+  const flowSteps = ch.flows.flatMap((f) => f.steps.filter((s) => s.due_on));
+  // How much time to show
+  const ends = jobs.flatMap((x) => [x.river.end, ...x.rs.map((r) => r.endPlan ?? 0)]).concat(scrolls.map((s) => s.day), flowSteps.map((s) => dn(s.due_on)));
+  const lo = Math.max(today - 400, Math.min(...jobs.map((x) => x.river.start), ...scrolls.map((s) => s.day), ...flowSteps.map((s) => dn(s.starts_on ?? s.due_on)))) - 5, hi = Math.min(today + (one ? 260 : 130), Math.max(today + 14, ...ends)) + 8;
+  if (!chPpd) chPpd = one ? Math.max(W < 700 ? 6 : 5, Math.min(16, (W - 20) / (hi - lo))) : 7;
+  const ppd = chPpd, X = (n) => 10 + (Math.max(lo, Math.min(hi, n)) - lo) * ppd, width = Math.max(W, X(hi) + 10);
+  ribbon.n = 0;
+  // Pack the scrolls into rows just above the line of time
+  const rows = []; scrolls.sort((a, b) => a.day - b.day).forEach((s) => { s.short = s.text.length > 34 ? `${s.text.slice(0, 33)}…` : s.text; s.w = s.short.length * 5.7 + 22; s.x = Math.min(X(s.day), width - s.w - 12); let r = rows.findIndex((e) => e < s.x - 6); if (r < 0) { r = rows.length; rows.push(0); } rows[r] = s.x + s.w; s.r = r; });
+  const upH = rows.length ? rows.length * 24 + 16 : 0, up = sv("svg", { width, height: upH, class: "ch-up" });
+  for (const s of scrolls) { const y = upH - 16 - s.r * 24; up.append(sv("line", { x1: X(s.day), x2: X(s.day), y1: y, y2: upH, stroke: "#7b6a4c", "stroke-width": .7 }), sv("g", { onclick: s.go }, sv("rect", { x: s.x, y: y - 17, width: s.w, height: 18, rx: 3, fill: s.col, stroke: "#2b2118", "stroke-width": .8, "stroke-dasharray": s.t?.status === "suggested" ? "3 2" : null }), sv("circle", { cx: s.x + 1, cy: y - 8, r: 5, fill: s.col, stroke: "#2b2118", "stroke-width": .8 }), sv("text", { x: s.x + 11, y: y - 4, class: "ct l", text: s.short }), sv("title", { text: `${s.text}\n${dFmt(s.day)}` }))); }
+  // The black line of time: a pillar for each month, ticks for weeks (days when zoomed in)
+  const tl = sv("svg", { width, height: 46, class: "ch-time" }); tl.append(sv("rect", { x: 0, y: 34, width, height: 5, fill: "#1d1610" }));
+  const grid = sv("g"), dayMode = ppd >= 14;
+  for (let n = Math.ceil(lo); n <= hi; n++) { const D = dd(n), x = X(n), mon = D.getUTCDay() === 1;
+    if (D.getUTCDate() === 1) { tl.append(sv("path", { d: `M${x - 5},34 L${x - 1.500},8 L${x + 1.500},8 L${x + 5},34 Z`, fill: "#1d1610" }), sv("text", { x: x + 7, y: 17, class: "cm", text: D.toLocaleDateString([], { month: "short", timeZone: "UTC" }).toUpperCase() + (D.getUTCMonth() === 0 || n < lo + 40 ? ` ${D.getUTCFullYear()}` : "") })); grid.append(sv("line", { x1: x, x2: x, y1: 0, y2: "100%", stroke: "#1d1610", "stroke-width": 1, opacity: .55 })); }
+    else if (mon || dayMode) { grid.append(sv("line", { x1: x, x2: x, y1: 0, y2: "100%", stroke: "#b5463c", "stroke-width": .6, opacity: mon ? .45 : .18 })); }
+    if ((mon && ppd >= 4) || dayMode) tl.append(sv("text", { x, y: 31, class: "cd", "text-anchor": "middle", text: D.getUTCDate() })); }
+  const tx = X(today) + ppd / 2; tl.append(sv("rect", { x: tx - 24, y: 0, width: 48, height: 15, rx: 3, fill: "#a3161f" }), sv("text", { x: tx, y: 11, class: "cn", "text-anchor": "middle", text: "TODAY" }), sv("line", { x1: tx, x2: tx, y1: 15, y2: 46, stroke: "#a3161f", "stroke-width": 2 }));
+  // Rivers
+  const main = sv("g"), pipes = sv("g"), names = []; let y = 14;
+  const name = (t, x0, x1, yy, on, cls = "") => { const n = sv("text", { x: x0, y: yy, class: `cr ${cls}`, text: t, onclick: on }); n.dataset.a = x0; n.dataset.b = Math.max(x0, x1 - t.length * 7.6); names.push(n); return n; };
+  const drawNotes = (r, yy) => r.notes.filter((n) => n.day >= lo && n.day <= hi ).map((n) => noteMark(n, X(n.day), yy, (e) => { e.stopPropagation(); noteInfo(n); }));
+  const allNotes = jobs.filter((x) => x.j.open).flatMap((x) => x.rs.filter((r) => !r.done).flatMap((r) => r.notes.map((n) => ({ ...n, j: x.j, go: () => one ? noteInfo(n) : openChart(x.j.id) }))));
+  if (!one) {
+    const secs = [["design", "DRAWINGS"], ["eng", "ENGINEERING"], ["shop", "THE SHOP"], ["install", "INSTALL"]].map(([st, t]) => [t, sectionRiver(jobs, st, today)]).filter(([, s]) => s.length);
+    if (secs.length) { for (const [t, segs] of secs) { const h = Math.max(...segs.map((s) => s.h)), n = sv("text", { x: X(today) - 8, y: y + h / 2 + 4, class: "cr", "text-anchor": "end", text: t }); main.append(n, ribbon(segs, y + h / 2, X)); y += h + 6; } y += 14; }
+    const big = jobs.filter((x) => !isRehau(x.j)).sort((a, b) => a.river.start - b.river.start), reh = jobs.filter((x) => isRehau(x.j)).sort((a, b) => a.river.start - b.river.start);
+    for (const x of big) { const h = x.river.h, go = () => openChart(x.j.id); y += 15; main.append(name(jobTitle(x.j) + (x.river.q ? " ?" : ""), X(x.river.start) + 4, X(x.river.end), y - 3, go)); y += h / 2 + 2;
+      const g = ribbon(x.river.segs, y, X, { late: x.rs.some((r) => r.late), done: !x.j.open }); g.addEventListener("click", go); g.style.cursor = "pointer"; main.append(g);
+      for (const r of x.rs) if (!r.done) main.append(...drawNotes(r, y)); y += h / 2 + 7; }
+    if (reh.length) { y += 24; main.append(name("REHAU ORDERS", X(Math.min(...reh.map((x) => x.river.start))), width, y - 6, null, "big")); const lanes = []; // one order after another, like rulers of the same land
+      for (const x of reh) { let l = lanes.findIndex((e) => e <= x.river.start); if (l < 0) { l = lanes.length; lanes.push(0); } lanes[l] = x.river.end + Math.ceil(3 / ppd); const yy = y + 12 + l * 27, r = x.rs[0];
+        const segs = (r?.segs ?? x.river.segs).map((s) => ({ ...s, h: 18 })); const longest = segs.reduce((a, b) => b.b - b.a > a.b - a.a ? b : a); longest.label = x.j.name.trim().replace(/^Rehau-PO\s*/i, "");
+        const g = ribbon(segs, yy, X, { late: x.rs.some((q) => q.late), done: x.rs.every((q) => q.done) }); g.addEventListener("click", () => openChart(x.j.id)); g.style.cursor = "pointer"; main.append(g); if (r && !r.done) main.append(...drawNotes(r, yy)); }
+      y += lanes.length * 27 + 8; }
+  } else {
+    const h = J.river.h; y += 18; main.append(name("THE WHOLE JOB", X(J.river.start) + 4, X(J.river.end), y - 3, null, "big")); y += h / 2 + 3; const ty = y; main.append(ribbon(J.river.segs, y, X, { late: J.rs.some((r) => r.late), done: !J.j.open })); y += h / 2 + 18;
+    const list = [...J.rs].sort((a, b) => "dpi".indexOf(a.k) - "dpi".indexOf(b.k) || a.start - b.start), inst = []; const at = new Map();
+    for (const r of list) { y += 14; r.y = y + r.h / 2 + 2; at.set(r, r.y); y += r.h + 8; if (r.k === "i") inst.push(r); }
+    for (const r of list) { const x = X(r.start) + 1, col = ST[r.segs[0].st][1]; // branches off the job...
+      for (const [c, w] of [["#2b2118", 7], [col, 5]]) pipes.append(sv("path", { d: `M${x - 9},${ty} L${x - 9},${r.y - 8} Q${x - 9},${r.y} ${x},${r.y}`, fill: "none", stroke: c, "stroke-width": w }));
+      if (r.k === "p" && inst.length) { const i = inst.find((q) => q.end > r.end) ?? inst.at(-1), e = X(r.end) - 1, j = Math.max(e, X(i.start) + 8); // ...and flows into the install
+        if (r.end <= i.end) for (const [c, w] of [["#2b2118", 5], [ST.stage[1], 3]]) pipes.append(sv("path", { d: `M${e},${r.y} L${j + 1},${r.y} Q${j + 6},${r.y} ${j + 6},${r.y + 6} L${j + 6},${i.y}`, fill: "none", stroke: c, "stroke-width": w, "stroke-dasharray": r.done ? null : "5 3" })); } }
+    for (const r of list) { const go = () => woInfo(r), g = ribbon(r.segs, r.y, X, { h: r.h, late: r.late, done: r.done }); g.addEventListener("click", go); g.style.cursor = "pointer"; main.append(g, name(woShort(r.w), X(r.start) + 6, X(r.end), r.y - r.h / 2 - 4, go), ...drawNotes(r, r.y)); }
+    if (!list.length) { main.append(sv("text", { x: X(J.river.start), y: y + 14, class: "ct l", text: "No work orders in Innergy yet, so there's nothing to branch off." })); y += 30; }
+    for (const f of ch.flows) { y += 26; main.append(name(`THE STEPS: ${f.t.title}`, X(lo) + 4, width, y - 6, () => openFlow(f.t.id, f.t.title), "big")); const lanes = [], phases = [...new Set(f.steps.map((s) => s.phase))];
+      for (const s of f.steps.filter((q) => q.due_on)) { const a = dn(s.starts_on ?? s.due_on), b = dn(s.due_on) + 1; let l = lanes.findIndex((e) => e <= a); if (l < 0) { l = lanes.length; lanes.push(0); } lanes[l] = b; const dn2 = ["done", "skipped"].includes(s.status);
+        const g = ribbon([{ a, b, name: s.title, color: STEP_COLORS[phases.indexOf(s.phase) % 6], plan: !dn2 && s.status === "waiting", h: 20 }], y + 14 + l * 27, X, { late: !dn2 && b <= today, done: dn2 }); g.addEventListener("click", () => openTask(s.id)); g.style.cursor = "pointer"; main.append(g); }
+      y += lanes.length * 27 + 10; }
+  }
+  const H = Math.max(y + 16, 160), body = sv("svg", { width, height: H, class: "ch-body" }, grid, pipes, main, sv("line", { x1: tx, x2: tx, y1: 0, y2: H, stroke: "#a3161f", "stroke-width": 2, "pointer-events": "none" }));
+  fill(box, el("div", { className: "ch-sheet", style: `width:${width}px` }, ...(upH ? [up] : []), tl, body));
+  box.scrollLeft = chAt != null ? X(chAt) - W / 2 : tx - W * (one ? .6 : .55);
+  const slide = () => { const l = box.scrollLeft + 8; for (const n of names) n.setAttribute("x", Math.max(+n.dataset.a, Math.min(+n.dataset.b, l))); }; box.onscroll = slide; slide();
+  ch.mid = () => lo + (box.scrollLeft + W / 2 - 10) / ppd;
+  // The baton: what was missed, what's next
+  const line = (n) => el("button", { className: `nrow ${n.state}`, onclick: n.go }, el("b", { textContent: dFmt(n.day) }), el("span", { textContent: `${n.what}: ${one ? woShort(n.w) : jobTitle(n.j)}` }), el("span", { className: "soft small", textContent: n.state === "missed" ? `${today - n.day} ${today - n.day === 1 ? "day" : "days"} late` : n.day === today ? "today" : `in ${n.day - today} ${n.day - today === 1 ? "day" : "days"}` }));
+  const taskN = shown.filter((t) => t.due_on && !["done", "skipped"].includes(t.status)).map((t) => ({ what: "Task", day: dn(t.due_on), w: { name: t.title, no: "" }, state: dn(t.due_on) < today ? "missed" : "next", go: () => openTask(t.id) }));
+  const passed = (n) => !["Out the door", "Install finished", "Drawings finished"].includes(n.what) && n.w.end && dn(n.w.end) < today; // if the whole order is late, one note says it
+  const open = [...allNotes.filter((n) => n.state !== "hit" && n.state !== "late" && !passed(n)), ...taskN].sort((a, b) => a.day - b.day), miss = open.filter((n) => n.state === "missed").reverse(), next = open.filter((n) => n.state === "next");
+  const col = (t, list, none) => el("div", {}, el("h3", { textContent: list.length ? `${t} (${list.length})` : t }), ...(list.length ? list.slice(0, 8).map(line) : [el("p", { className: "soft small", textContent: none })]), list.length > 8 ? el("button", { className: "link small", textContent: `Show ${list.length - 8} more`, onclick: (e) => e.target.replaceWith(...list.slice(8).map(line)) }) : null);
+  const loose = shown.filter((t) => !t.due_on && !["done", "skipped"].includes(t.status));
+  const bad = jobs.filter((x) => x.j.open).flatMap((x) => clashes(x, one ? page.pos : null, today)).sort((a, b) => a.day - b.day);
+  const bads = el("div", {}, el("h3", { textContent: bad.length ? `Doesn't line up (${bad.length})` : "Doesn't line up" }), ...(bad.length ? bad.slice(0, 12).map((b) => el("button", { className: "nrow missed", onclick: () => one ? woInfo(b.r) : openChart(b.j.id) }, el("b", { textContent: dFmt(b.day) }), el("span", { textContent: one ? b.text : `${jobTitle(b.j)}: ${b.text}` }), el("span"))) : [el("p", { className: "soft small", textContent: "Every section lines up with the next one." })]));
+  const P = d.pace, say = (p, n) => p?.whole ? `${n}: ${p.whole} days start to finish, ${p.shop} in the shop${p.shop_real ? "" : " as planned"}` : null;
+  $("chPace").textContent = P ? `Start-by dates count back from the day it's due, using how long our work really takes. ${[say(P.rehau, "Rehau orders"), say(P.custom, "Everything else")].filter(Boolean).join(". ")}.` : "";
+  fill($("chNotes"), bads, col("Next notes to hit", next, "Nothing with a date is coming up."), col("Missed, still open", miss, "None. Right on time."),
+    one ? el("div", {}, el("h3", { textContent: `Tasks with no date yet (${loose.length})` }), ...(loose.length ? loose.slice(0, 8).map((t) => el("button", { className: "nrow", onclick: () => openTask(t.id) }, el("span", { textContent: t.title }), el("span", { className: "soft small", textContent: t.assignee ?? t.suggested ?? "nobody yet" }))) : [el("p", { className: "soft small", textContent: picks.length && !chPicks ? `Claude found ${picks.length} in emails and chats that nobody has approved yet. Turn on Claude's picks to see them.` : "None." })]), loose.length > 8 ? el("p", { className: "soft small", textContent: `And ${loose.length - 8} more on the job page.` }) : null,
+      !ch.flows.length ? el("p", { className: "soft small", textContent: "No step-by-step workflow is running on this job. Start one from the job page and its steps show up as a river here." }) : null) : null);
+}
+const hideInfo = () => show("chInfo", false);
+function info(title, text, btn) { fill($("chInfo"), el("div", { style: "flex:1" }, el("b", { textContent: title }), el("div", { className: "small", textContent: text })), btn, el("button", { className: "link", textContent: "✕", ariaLabel: "Close", onclick: hideInfo })); show("chInfo"); }
+const noteInfo = (n) => info(`${n.what}: ${woShort(n.w)}`, `Due ${dFmt(n.day)}. ${n.state === "missed" ? `Missed: ${ch.today - n.day} days late and still open (${n.w.step}).` : n.state === "next" ? `Coming up in ${n.day - ch.today} days. ${n.w.step ? `Now at ${n.w.step}.` : ""}` : n.state === "hit" ? `Hit on time, ${dFmt(n.hit)}.` : `Hit ${n.hit - n.day} days late, ${dFmt(n.hit)}.`}`);
+const woInfo = (r) => info(`${r.w.no} ${r.w.name ?? ""}`, [r.w.step, r.w.made ? `made ${fmtDate(r.w.made)}` : null, r.w.mat ? `material by ${fmtDate(r.w.mat)}` : null, r.w.end ? `due out ${fmtDate(r.w.end)}` : null, r.done ? `finished ${dFmt(r.end)}` : r.late ? `${ch.today - r.endPlan} days late` : null].filter(Boolean).join(" · "));
+const chZoom = (f) => { chAt = ch.mid(); chPpd = Math.max(2, Math.min(40, chPpd * f)); drawChart(); };
+$("chIn").onclick = () => chZoom(1.5); $("chOut").onclick = () => chZoom(1 / 1.5); $("chToday").onclick = () => { chAt = null; drawChart(); };
+$("chBack").onclick = () => openChart(); $("chOpen").onclick = () => { const id = chJob; $("chartDlg").close(); openJob(id); }; $("chClose").onclick = () => $("chartDlg").close();
+$("chPicks").onchange = (e) => { chPicks = e.target.checked; chAt = ch.mid(); drawChart(); }; $("chDone").onchange = (e) => { chDone = e.target.checked; openChart(null, true); };
+$("jobsChart").onclick = () => openChart(); $("jChart").onclick = () => { $("jobDlg").close(); openChart(openJobId); };
+$("taskDlg").addEventListener("close", () => { if ($("chartDlg").open && chJob) { chAt = ch.mid(); openChart(chJob, true); } });
+{ let drag = null; const b = $("chScroll"); // drag it with the mouse like a paper scroll
+  b.addEventListener("pointerdown", (e) => { if (e.pointerType === "mouse" && e.button === 0) drag = { x: e.clientX, y: e.clientY, l: b.scrollLeft, t: b.scrollTop, on: false }; });
+  addEventListener("pointermove", (e) => { if (!drag) return; if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 5) drag.on = true; if (drag.on) { b.scrollLeft = drag.l - e.clientX + drag.x; b.scrollTop = drag.t - e.clientY + drag.y; } });
+  addEventListener("pointerup", () => { if (drag?.on) addEventListener("click", (e) => { if (b.contains(e.target)) { e.stopPropagation(); e.preventDefault(); } }, { capture: true, once: true }); setTimeout(() => (drag = null)); });
+  let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if ($("chartDlg").open) { chAt = ch.mid(); drawChart(); } }, 200); }); }
 
 // ---------- Clock switch on every task: clocking into one clocks you out of the other ----------
 function clockSwitch(t, big = false) {
@@ -1578,6 +1774,7 @@ function openFromLink() {
   else if (p.get("quick")) { const q = p.get("quick"); toast(`Clock in on "${q}"?`, { label: "Yes, clock in", run: () => quickGo(q) }); }
   else if (location.hash === "#needs") tab("needs");
   else if (location.hash === "#perms") tab("perms");
+  else if (location.hash === "#chart") openChart(); else if (p.get("chart")) openChart(p.get("chart"));
   else if (location.hash === "#buying") tab("buying");
   else if (location.hash === "#receiving") tab("receiving");
   else if (location.hash === "#inventory") tab("inventory");

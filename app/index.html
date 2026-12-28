@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261227h">
+<meta name="build" content="20261227i">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261227h">
+<link rel="stylesheet" href="app.css?v=20261227i">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -109,8 +109,9 @@
   </section>
 
   <section id="jobs" hidden>
-    <div class="row between"><h2>Jobs</h2>
-      <div class="row">
+    <div class="row between wrap"><h2>Jobs</h2>
+      <div class="row wrap">
+        <button id="jobsChart" class="btn">Job chart</button>
         <input id="jobFind" placeholder="Find a job, customer or PM" style="width:260px">
         <select id="jobShow" style="width:auto"><option value="active">Active</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="all">All, including done</option></select>
       </div></div>
@@ -356,6 +357,7 @@
       <h2 id="jTitle" style="margin:2px 0"></h2>
       <div id="jMeta" class="soft"></div>
     </div>
+    <button id="jChart" class="btn">Job chart</button>
     <button id="jClose" class="link">✕ Close</button>
   </div>
   <div class="prog wide"><div id="jBar"></div></div>
@@ -409,6 +411,20 @@
 </dialog>
 
 <!-- A running workflow: timeline or map -->
+<dialog id="chartDlg" class="page chart">
+  <div class="pagehead ch-head"><div style="flex:1 1 260px"><button id="chBack" class="link small" hidden>← Every job</button><h2 id="chTitle" style="margin:2px 0"></h2><div id="chSub" class="soft small"></div></div>
+    <label id="chDoneL" class="row small"><input type="checkbox" id="chDone" style="width:auto"> Finished lately too</label>
+    <label id="chPicksL" class="row small" hidden><input type="checkbox" id="chPicks" style="width:auto"> <span id="chPicksN"></span></label>
+    <button id="chOut" class="chip" title="Zoom out" aria-label="Zoom out">−</button><button id="chIn" class="chip" title="Zoom in" aria-label="Zoom in">+</button><button id="chToday" class="chip">Today</button>
+    <button id="chOpen" class="btn ghost" hidden>Job page</button><button id="chClose" class="link">✕ Close</button></div>
+  <div id="chScroll"></div>
+  <div class="ch-key small"><span><i style="background:#8fb3bf"></i>Drawings</span><span><i style="background:#e2c55f"></i>Engineering</span><span><i style="background:#8aa85c"></i>In the shop</span><span><i style="background:#dd9f8f"></i>Staged to ship</span><span><i style="background:#c9b8d8"></i>Waiting to install</span><span><i style="background:#cf7f45"></i>Installing</span><span><i style="background:#e9dcbd"></i>Nothing running</span>
+    <span>Pale = planned</span><span>Red edge = late</span><span>♪ black = hit, red = missed, open = coming up</span></div>
+  <p id="chPace" class="soft small" style="margin:4px 0"></p>
+  <div id="chInfo" hidden></div>
+  <div id="chNotes"></div>
+</dialog>
+
 <dialog id="flowDlg" class="page">
   <div class="pagehead"><div style="flex:1"><h2 id="flowTitle" style="margin:2px 0"></h2></div>
     <select id="flowView" style="width:auto"><option value="timeline">Timeline</option><option value="map">Map</option></select>
@@ -630,6 +646,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261227h"></script>
+<script type="module" src="app.js?v=20261227i"></script>
 </body>
 </html>

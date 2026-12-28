@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261228a";
+const BUILD = "20261228b";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1372,9 +1372,9 @@ $("invMore").onclick = () => { invMax += 120; drawInventory(); };
 $("invClose").onclick = () => $("invDlg").close();
 
 // ---------- Kanban (Tyler 12/27). Cards live in the kanban app; this shows them with stock and orders. No prices. ----------
-const KB_APP = "https://reid-kanban.fly.dev", kbPick = new Set();
+const KB_APP = "https://reidshop.com/kanban", KB_API = "https://xqwqdhlbdzmsuhrhnuml.supabase.co/functions/v1/kanban", kbPick = new Set();
 let kb = null, kbMode = "current", kbCat = "", kbMax = 60, kbIt = null, kbBusy = false, kbAsked = 0;
-const kbPhoto = (c) => c.photo ? `${KB_APP}/photos/${c.card}.jpg` : null;
+const kbPhoto = (c) => c.photo ? `${KB_API}/photos/${c.card}.jpg` : null;
 const kbImg = (src, cls = "") => el("img", { className: cls, src, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => e.target.remove() });
 const kbUrl = (list) => `${KB_APP}/#/print/${list.join(",")}`, kbOpenUrl = (u) => window.open(u, "_blank", "noopener");
 async function kbDo(body) {
@@ -1388,7 +1388,7 @@ async function kbLoad() { kb = await rpc("kanban_list"); kb.cards ??= []; if (cu
 let kbPage = "app", kbFrame = null, kbNames = null, kbAt = "/";
 async function kbWho() { // the name his app already knows this person by, so the history and stars line up
   const full = (state.me?.name ?? "").trim(), first = full.split(" ")[0];
-  try { kbNames ??= (await (await fetch(`${KB_APP}/api/config`, { signal: AbortSignal.timeout(4000) })).json()).names; } catch {}
+  try { kbNames ??= (await (await fetch(`${KB_API}/api/config`, { signal: AbortSignal.timeout(4000) })).json()).names; } catch {}
   return (kbNames ?? []).find((n) => [full, first].some((x) => x.toLowerCase() === n.toLowerCase())) ?? (kbNames ? full : first);
 }
 async function kbGo(path) { // open his app, at a page of it when one is given
@@ -1404,7 +1404,7 @@ function kbView() {
 }
 $("kbApp").onclick = () => { kbPage = "app"; kbView(); kbGo(); };
 $("kbStock").onclick = () => { kbPage = "stock"; kbView(); kbAsked = 0; loadKanban(true).catch((e) => toast(e.message)); };
-$("kbOwn").onclick = () => kbOpenUrl(KB_APP);
+$("kbOwn").onclick = () => kbOpenUrl(`${KB_APP}/`);
 const kbCard = (no) => { kbPage = "app"; tab("kanban"); return kbGo(`/card/${no}`); }; // a scanned card opens his card page
 async function loadKanban(now) {
   if (kbPage === "app") return kbGo();
@@ -1432,7 +1432,7 @@ function drawKanban() {
 }
 const kbAsk = (c) => c.ask === "needed" ? `Needs ordering${c.ask_at ? ` since ${fmtDate(c.ask_at.slice(0, 10))}` : ""}` : `Marked ordered${c.ask_at ? ` ${fmtDate(c.ask_at.slice(0, 10))}` : ""}`;
 function kbBar() { show("kbBar", kbPick.size > 0); $("kbPicked").textContent = `${kbPick.size} card${kbPick.size === 1 ? "" : "s"} picked`; }
-const kbSendUrl = (list) => `${KB_APP}/queue-print/${list.join(",")}?by=${encodeURIComponent(state.me.name.split(" ")[0])}`;
+const kbSendUrl = (list) => `${KB_APP}/#/queue-print/${list.join(",")}?by=${encodeURIComponent(state.me.name.split(" ")[0])}`;
 $("kbPrint").onclick = () => kbOpenUrl(kbUrl([...kbPick]));
 $("kbSend").onclick = () => kbOpenUrl(kbSendUrl([...kbPick]));
 $("kbClear").onclick = () => { kbPick.clear(); drawKanban(); };
@@ -1506,7 +1506,7 @@ async function openPull(o) {
 const puLeft = (l) => Math.max(0, Number(l.qty) - Number(l.pulled));
 function drawPull() {
   const can = pu.can_enter, open = puD.lines.filter((l) => puLeft(l) > 0), groups = [["", puD.lines.filter((l) => !PU_SMALL.test(l.name))], ["Screws and small stuff", puD.lines.filter((l) => PU_SMALL.test(l.name))]];
-  const row = (l) => { const left = puLeft(l), src = l.card_photo ? `${KB_APP}/photos/${l.card}.jpg` : /^https:\/\//i.test(l.photo ?? "") ? l.photo : null, short = l.on_hand != null && left > 0 && l.on_hand < left;
+  const row = (l) => { const left = puLeft(l), src = l.card_photo ? `${KB_API}/photos/${l.card}.jpg` : /^https:\/\//i.test(l.photo ?? "") ? l.photo : null, short = l.on_hand != null && left > 0 && l.on_hand < left;
     const n = el("input", { type: "number", min: "0", step: "any", inputMode: "decimal", className: "noprint", ariaLabel: `How many ${l.name}`, value: puQty.has(l.key) ? puQty.get(l.key) : left, disabled: !puQty.has(l.key), oninput: () => { puQty.set(l.key, n.value); puBtn(); } });
     return el("div", { className: `pu${left <= 0 ? " done" : ""}${l.key === puHit ? " hit" : ""}` },
       can && left > 0 ? el("input", { type: "checkbox", className: "noprint", ariaLabel: `Pulled ${l.name}`, checked: puQty.has(l.key), onchange: (e) => { if (e.target.checked) puQty.set(l.key, left); else puQty.delete(l.key); n.disabled = !e.target.checked; n.value = left; puBtn(); } }) : null,

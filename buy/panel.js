@@ -3109,8 +3109,14 @@ function renderCoding(body) {
     const inp = el("input", { placeholder: q.text_hint || "Or type your answer", hidden: !q.allow_text });
     inp.onkeydown = (e) => { if (e.key === "Enter" && inp.value.trim()) codeAnswer(inp.value.trim()); };
     wz.onFree = (t) => codeAnswer(t);
+    // Tyler/Claude 12/28: when the question is tools vs shop supplies, offer "Mix" so Claude asks which items are which
+    // (the booking already splits by line). Answer text goes to Claude as the buyer's words.
+    const lbl = q.options.map((o) => String(o.label)).join(" | ");
+    const mixOpt = /tools/i.test(lbl) && /suppl/i.test(lbl) && !/\bmix/i.test(lbl)
+      ? [opt("🔀", "A mix of both", "Some are tools, some are shop supplies. Ask me which", () => codeAnswer("A mix of tools and shop supplies. Ask me which items are which, or suggest which ones."))] : [];
     body.replaceChildren(
       ...q.options.map((o, i) => { const b = opt("", o.label, o.sub, () => codeAnswer(o.label)); if (i === 0) b.classList.add("best"); return b; }),
+      ...mixOpt,
       ...(q.allow_text ? [inp] : []),
       manual);
     return;

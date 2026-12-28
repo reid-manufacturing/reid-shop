@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261227q">
+<meta name="build" content="20261228a">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261227q">
+<link rel="stylesheet" href="app.css?v=20261228a">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -64,6 +64,7 @@
   </div>
   <div class="grp" id="offGrp" data-grp="office"><button class="gname" title="See everything in Office"><span>Office</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-office" aria-label="Fold Office"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-office">
+  <button data-tab="cabinet" title="File cabinet"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM5 9h14M5 15h14M10 6h4M10 12h4M10 18h4"/></svg><span class="lbl">File cabinet</span></button>
   <button data-tab="lead" id="leadTab" hidden title="Lead"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg><span class="lbl">Lead</span></button>
   </div>
   <div class="grp" data-grp="me"><button class="gname" title="See everything in Me"><span>Me</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-me" aria-label="Fold Me"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
@@ -220,6 +221,8 @@
     <div id="invList"></div>
     <button id="invMore" class="btn ghost" hidden>Show more</button>
   </section>
+
+  <section id="cabinet" hidden></section>
 
   <section id="kanban" hidden>
     <div class="row between kb-top"><div class="chips"><button id="kbApp" class="chip on">Kanban app</button><button id="kbStock" class="chip">Stock counts</button></div><button id="kbOwn" class="link small">Own window</button></div>
@@ -691,6 +694,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261227q"></script>
+<script type="module" src="app.js?v=20261228a"></script>
 </body>
 </html>

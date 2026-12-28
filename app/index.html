@@ -137,6 +137,7 @@
     <h2>Receiving</h2>
     <p class="soft small">Find the PO number on the box or packing slip, tap it, and count what came in.</p>
     <input id="rcvFind" placeholder="PO number, vendor, job, order # or item" autocomplete="off">
+    <button id="rcvTell" class="btn ghost" hidden>✦ Tell Claude what came in</button>
     <h3 id="rcvOpenH">Waiting to come in</h3>
     <div id="rcvOpen"></div>
     <h3>Came in lately</h3>
@@ -365,8 +366,9 @@
 <aside id="cbPanel" class="cb-panel" hidden>
   <div class="cb-head"><b>✦ Ask or tell Claude</b> <span id="cbWhere" class="soft small"></span> <button id="cbClose" class="link">Close</button></div>
   <div id="cbLog" class="cb-log">
-    <p class="soft small">Ask anything you're allowed to see: "When does the maple for 1530 ship?" "What's Glen working on?" "Which jobs are late?"<br>
-    Or tell it something to remember: "Rugby says the maple ships Thursday." "The GC moved install to the 20th." It's saved to the job for everyone.</p>
+    <p class="soft small">Ask anything you're allowed to see: "When does the maple for 1530 ship?" "What's Glen working on?" "Which jobs are late?" "What orders are late?"<br>
+    Or tell it something to remember: "Rugby says the maple ships Thursday." "The GC moved install to the 20th." It's saved to the job for everyone.<br>
+    If you do receiving, just say what came in: "The Richelieu order came in, 2 are damaged." Claude fills in the counts and you save it.</p>
   </div>
   <div class="cb-in"><textarea id="cbSaid" rows="2" placeholder="Ask or tell Claude…"></textarea>
     <div class="row"><button id="cbMic" class="btn ghost" type="button">🎤</button><button id="cbGo" class="btn" type="button">Send</button></div></div>

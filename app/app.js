@@ -844,6 +844,7 @@ function drawBuying() {
 async function openPO(p) {
   $("poTitle").textContent = `${p.po_number} · ${p.vendor ?? ""}`;
   $("poBody").replaceChildren(el("p", { className: "soft", textContent: "Loading…" }));
+  $("poDlg").dataset.po = p.po_number ?? "";
   if (!$("poDlg").open) $("poDlg").showModal();
   try {
     const [l, r] = await Promise.all([
@@ -885,7 +886,7 @@ $("poClose").onclick = () => $("poDlg").close();
 // ---------- Receiving: count deliveries in (Tyler 12/27). No prices here, so shop people can use it. ----------
 let rcv = { open: [], recent: [] }, rcvPO = null, rcvId = null, rcvSaving = false;
 const qtyTxt = (n, u) => `${Number(n)} ${u ?? ""}`.trim();
-async function loadReceiving() { rcv = await rpc("receiving_list"); rcv.open ??= []; rcv.recent ??= []; drawReceiving(); }
+async function loadReceiving() { rcv = await rpc("receiving_list"); rcv.open ??= []; rcv.recent ??= []; show("rcvTell", !!rcv.can_enter); drawReceiving(); }
 function drawReceiving() {
   const q = $("rcvFind").value.trim().toLowerCase(), today = ymd(new Date());
   const hit = (p) => !q || [p.po_number, p.vendor, p.job, p.job_name, p.buyer, p.vendor_order_number, ...p.lines.flatMap((l) => [l.description, l.part])].join(" ").toLowerCase().includes(q);
@@ -906,7 +907,7 @@ function drawReceiving() {
         if (!confirm(`Undo receiving ${r.po_number}? The counts go back to zero.`)) return; e.target.disabled = true;
         try { await rpc("receiving_undo", { p_receipt: r.id }); toast("Undone."); } catch (er) { toast(er.message); } loadReceiving(); } }) : null)));
 }
-function openReceive(p) {
+function openReceive(p, filled) {
   rcvPO = p; rcvId = crypto.randomUUID();
   $("rcvTitle").textContent = `${p.po_number} · ${p.vendor}`;
   $("rcvInfo").textContent = [p.job && `Job ${p.job}${p.job_name ? ` ${p.job_name}` : ""}`, p.buyer && `Bought by ${p.buyer}`, p.vendor_order_number && `Vendor's order # ${p.vendor_order_number}`].filter(Boolean).join(" · ");
@@ -924,6 +925,10 @@ function openReceive(p) {
   if (!p.lines.length) $("rcvMsg").textContent = "No items are listed on this order yet, so there's nothing to count. Tell the buyer.";
   else if (!rcv.can_enter) $("rcvMsg").textContent = "You can look, but you aren't set up to receive. Ask Tyler.";
   show("rcvAll", can); show("rcvSave", can);
+  if (filled && can) {
+    for (const n of $("rcvLines").querySelectorAll(".rcv-n")) { const f = filled.items.find((i) => i.line === n.dataset.line); if (f) { n.querySelector(".rq").value = f.qty; if (f.damaged) n.querySelector(".rd").value = f.damaged; } }
+    $("rcvSlip").value = filled.slip || ""; $("rcvNotes").value = filled.note || "";
+  }
   $("rcvDlg").showModal();
 }
 $("rcvAll").onclick = () => { $("rcvMsg").textContent = ""; $("rcvLines").querySelectorAll(".rcv-n").forEach((n) => { n.querySelector(".rq").value = Number(n.dataset.left); }); };
@@ -1094,9 +1099,17 @@ document.querySelectorAll("#bellDlg [data-pref]").forEach((c) => (c.onchange = a
 
 // ---------- Ask or tell Claude ----------
 const cbHist = [];
-function cbWhere() { const t = $("taskDlg").open ? openId : null, j = $("jobDlg").open ? openJobId : null; return { task_id: t, job_id: j }; }
+function cbWhere() { const t = $("taskDlg").open ? openId : null, j = $("jobDlg").open ? openJobId : null; return { task_id: t, job_id: j, po_number: $("rcvDlg").open ? rcvPO?.po_number : $("poDlg").open ? $("poDlg").dataset.po : null, tab: curTab }; }
+// An open window (dialog) blocks everything behind it, so Claude moves into whichever window is on top.
+const cbStack = [];
+new MutationObserver((ms) => {
+  for (const { target: d } of ms) { if (d.tagName !== "DIALOG") continue; const i = cbStack.indexOf(d); if (i >= 0) cbStack.splice(i, 1); if (d.open) cbStack.push(d); }
+  const home = cbStack.at(-1) ?? document.body;
+  if ($("cbOpen").parentNode !== home) home.append($("cbOpen"), $("cbPanel"));
+}).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
+function cbStart(text) { if ($("cbPanel").hidden) $("cbOpen").click(); $("cbSaid").value = text; $("cbSaid").focus(); }
 $("cbOpen").onclick = () => { show("cbPanel", true); show("cbOpen", false); const w = cbWhere();
-  $("cbWhere").textContent = w.task_id ? "· about this task" : w.job_id ? "· about this job" : ""; $("cbSaid").focus(); };
+  $("cbWhere").textContent = w.task_id ? "· about this task" : w.job_id ? "· about this job" : w.po_number ? `· about ${w.po_number}` : ""; $("cbSaid").focus(); };
 $("cbClose").onclick = () => { show("cbPanel", false); show("cbOpen", true); };
 function cbAdd(who, node) { const b = el("div", { className: `cb-msg ${who}` }, node); $("cbLog").append(b); $("cbLog").scrollTop = $("cbLog").scrollHeight; return b; }
 async function cbSend() {
@@ -1117,11 +1130,24 @@ async function cbSend() {
       ...(data.proposals ?? []).map((p) => el("div", { className: "card small" }, el("b", { textContent: "Make this a task? " }), p.title, p.job_number ? ` (${p.job_number})` : "",
         el("button", { className: "btn ok", textContent: "Make task", onclick: async (e) => {
           try { await rpc("task_create", { p: { title: p.title, details: p.details ?? "", job_number: p.job_number ?? "", due_on: p.due_on ?? "", priority: "normal", assignee_id: "", starts_on: "", visibility: "everyone" } });
-            e.target.disabled = true; e.target.textContent = "Made ✓"; refresh(); } catch (er) { toast(er.message); } } }))));
+            e.target.disabled = true; e.target.textContent = "Made ✓"; refresh(); } catch (er) { toast(er.message); } } }))),
+      ...(data.receive ?? []).map((r) => el("div", { className: "card small" }, el("b", { textContent: `${r.po_number} ${r.vendor}` }),
+        el("div", { textContent: r.items.length ? `${r.items.length} item${r.items.length > 1 ? "s" : ""} counted. Not saved yet.` : "Count what came in." }),
+        el("button", { className: "btn ok", textContent: "Check and save", onclick: () => cbReceive(r) }))));
     if ((data.saved ?? []).length && $("jobDlg").open) jobNotes(openJobId);
   } catch (e) { wait.replaceChildren(el("span", { className: "warn", textContent: e.message })); }
   finally { $("cbGo").disabled = false; }
 }
+async function cbReceive(r) {
+  try {
+    document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+    show("cbPanel", false); show("cbOpen", true);
+    await tab("receiving");
+    const p = rcv.open.find((x) => x.id === r.po); if (!p) { toast(`${r.po_number} is already received.`); return; }
+    openReceive(p, r);
+  } catch (e) { toast(e.message); }
+}
+$("rcvTell").onclick = () => cbStart("This came in: ");
 $("cbGo").onclick = cbSend;
 $("cbSaid").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); cbSend(); } };
 let cbMicOn = null;

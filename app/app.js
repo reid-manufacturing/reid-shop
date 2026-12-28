@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227o";
+const BUILD = "20261227p";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -128,7 +128,7 @@ function tab(t) {
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", t !== "cat" && t !== "mine" && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
   ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash"].includes(t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash"].includes(t)); kbView();
   if (sideNarrow()) sideOpen(false);
   if (t === "lead") loadMailAccess();
   return refresh();
@@ -1382,10 +1382,34 @@ async function kbDo(body) {
   if (error) { let m = null; try { m = (await error.context.json()).error; } catch {} throw new Error(m ?? "Couldn't reach the kanban app. Try again."); }
   if (data?.error) throw new Error(data.error); return data;
 }
-async function kbLoad() { kb = await rpc("kanban_list"); kb.cards ??= []; if (curTab === "kanban") drawKanban(); if ($("kbDlg").open && kbIt) { kbIt = kb.cards.find((c) => c.card === kbIt.card) ?? kbIt; kbDraw(); } }
-async function loadKanban() {
+async function kbLoad() { kb = await rpc("kanban_list"); kb.cards ??= []; if (curTab === "kanban" && kbPage === "stock") drawKanban(); if ($("kbDlg").open && kbIt) { kbIt = kb.cards.find((c) => c.card === kbIt.card) ?? kbIt; kbDraw(); } }
+// The Kanban page is Tyler's own kanban app, shown here as it is (12/27). The frame's name tells it who is signed in.
+// "Stock counts" is the list with what we have on hand, which his app doesn't know.
+let kbPage = "app", kbFrame = null, kbNames = null, kbAt = "/";
+async function kbWho() { // the name his app already knows this person by, so the history and stars line up
+  const full = (state.me?.name ?? "").trim(), first = full.split(" ")[0];
+  try { kbNames ??= (await (await fetch(`${KB_APP}/api/config`, { signal: AbortSignal.timeout(4000) })).json()).names; } catch {}
+  return (kbNames ?? []).find((n) => [full, first].some((x) => x.toLowerCase() === n.toLowerCase())) ?? (kbNames ? full : first);
+}
+async function kbGo(path) { // open his app, at a page of it when one is given
+  if (path) kbAt = path;
+  if (!kbFrame) {
+    kbFrame = el("iframe", { title: "Kanban app", allow: "clipboard-write; camera; fullscreen" }); // no await between the check and this line
+    kbFrame.name = `reid-who:${await kbWho()}`; kbFrame.src = `${KB_APP}/#${kbAt}`; $("kbHost").replaceChildren(kbFrame);
+  } else if (path && kbFrame.isConnected) kbFrame.src = `${KB_APP}/#${path}`;
+}
+function kbView() {
+  const app = kbPage === "app"; document.body.classList.toggle("kbapp", curTab === "kanban" && app);
+  show("kbHost", app); show("kbOwn", app); show("kbStockBox", !app); $("kbApp").classList.toggle("on", app); $("kbStock").classList.toggle("on", !app);
+}
+$("kbApp").onclick = () => { kbPage = "app"; kbView(); kbGo(); };
+$("kbStock").onclick = () => { kbPage = "stock"; kbView(); kbAsked = 0; loadKanban(true).catch((e) => toast(e.message)); };
+$("kbOwn").onclick = () => kbOpenUrl(KB_APP);
+const kbCard = (no) => { kbPage = "app"; tab("kanban"); return kbGo(`/card/${no}`); }; // a scanned card opens his card page
+async function loadKanban(now) {
+  if (kbPage === "app") return kbGo();
   await kbLoad();
-  if (Date.now() - new Date(kb.as_of ?? 0) > 6e5 && Date.now() - kbAsked > 6e5) { kbAsked = Date.now(); kbDo({ op: "refresh" }).then(kbLoad).catch(() => {}); } // older than 10 minutes: get the newest quietly
+  if (Date.now() - new Date(kb.as_of ?? 0) > (now ? 6e4 : 6e5) && Date.now() - kbAsked > 6e5) { kbAsked = Date.now(); kbDo({ op: "refresh" }).then(kbLoad).catch(() => {}); } // older than 10 minutes: get the newest quietly
 }
 const KB_MODES = { current: ["Cards", (c) => !c.old], needed: ["Needs ordering", (c) => c.ask === "needed"], ordered: ["Marked ordered", (c) => !c.old && c.ask === "ordered"], out: ["Out of stock", (c) => !c.old && c.on_hand != null && c.on_hand <= 0], old: ["Retired", (c) => c.old] };
 function drawKanban() {
@@ -1428,7 +1452,7 @@ function kbDraw() {
       c.old || !c.photo ? null : el("button", { className: "btn ghost", textContent: "Send to production printer", onclick: () => kbOpenUrl(kbSendUrl([c.card])) }),
       c.old ? null : c.ask === "needed" ? el("button", { className: "btn ghost", textContent: "Take off the needs-ordering list", onclick: () => kbLow("not_low") }) : el("button", { className: "btn", textContent: "We're low, order more", onclick: () => kbLow("low") })),
     c.item && kb.stock && !c.old ? el("div", { className: "chips" }, ...[["used", "Used some"], ["count", "Count it"], ["move", "Move it"]].map(([op, t]) => el("button", { className: "chip", textContent: t, onclick: () => invFor(c.item, op).catch((e) => toast(e.message)) }))) : null,
-    el("div", { className: "row small" }, el("button", { className: "link", textContent: "Open or change it in the kanban app", onclick: () => kbOpenUrl(`${KB_APP}/#/card/${c.card}`) }),
+    el("div", { className: "row small" }, el("button", { className: "link", textContent: "Open or change it in the kanban app", onclick: () => { $("kbDlg").close(); kbCard(c.card); } }),
       c.item && kb.stock ? el("button", { className: "link", textContent: "See this part in Inventory", onclick: async () => { try { if (!inv) await loadInventory(); const i = inv.items.find((x) => x.id === c.item); if (i) { $("kbDlg").close(); openInv(i); } } catch (e) { toast(e.message); } } }) : null,
       /^https:\/\//i.test(c.page ?? "") ? el("button", { className: "link", textContent: "Supplier's page", onclick: () => kbOpenUrl(c.page) }) : null), orders);
   rpc("kanban_card", { p_card: c.card }).then((d) => { if (kbIt?.card !== c.card || !d.orders.length) return;
@@ -1443,7 +1467,7 @@ async function kbLow(op) {
 async function invCard() {
   const i = invIt; $("invCard").replaceChildren(); try { if (!kb) await kbLoad(); } catch { return; } if (invIt?.id !== i.id) return;
   const c = kb.cards.find((x) => x.item === i.id && !x.old);
-  if (c) return fill($("invCard"), el("button", { className: "card inv", onclick: () => { $("invDlg").close(); openKb(c); } }, c.photo ? kbImg(kbPhoto(c)) : null, el("div", { className: "body" }, el("b", { textContent: "Kanban card" }), el("div", { className: "soft small", textContent: `${c.card} · ${c.name}` }))));
+  if (c) return fill($("invCard"), el("button", { className: "card inv", onclick: () => { $("invDlg").close(); kbCard(c.card); } }, c.photo ? kbImg(kbPhoto(c)) : null, el("div", { className: "body" }, el("b", { textContent: "Kanban card" }), el("div", { className: "soft small", textContent: `${c.card} · ${c.name}` }))));
   if (!kb.can_make) return;
   const url = el("input", { placeholder: "Link to a picture of the part (https://…)", autocomplete: "off" }), has = /^https:\/\//i.test(i.photo ?? "");
   const go = el("button", { className: "btn ghost", textContent: "Make a kanban card", onclick: async () => {
@@ -1580,7 +1604,7 @@ async function scanGot(raw) {
     $("puLines").querySelector(".hit")?.scrollIntoView({ block: "center" });
     fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `✓ ${l.name}` }), el("div", { textContent: `Take ${invN(puQty.get(l.key))}${l.bins ? ` from ${l.bins}` : ""}. ${puQty.size} checked. Scan the next one, or close to finish.` }))); return;
   }
-  if (card) { if (!c) { $("scanMsg").textContent = `Card ${card} isn't in the list.`; return; } done(); return openKb(c); }
+  if (card) { if (!c) { $("scanMsg").textContent = `Card ${card} isn't in the list.`; return; } done(); return kbCard(c.card); }
   if (binId) {
     const box = (await rpc("box_labels", { p_receipt: null, p_bin: binId }).catch(() => []))[0];
     if (box && (!box.full || !box.active)) { $("scanMsg").textContent = `${binNo(box)} is empty. Peel the label off.`; return; }
@@ -1596,9 +1620,9 @@ async function scanGot(raw) {
   const bins = inv.locations.filter((l) => l.area && l.name.toUpperCase() === up.replace(/^BIN\s+/, "")); if (bins.length) { done(); return openBin(bins[0].id); }
   const parts = scanFindPart(t), k = skey(t), cards = (kb?.cards ?? []).filter((x) => !x.old && k.length >= 4 && skey(x.part) === k);
   if (parts.length === 1) { done(); return openInv(parts[0]); }
-  if (!parts.length && cards.length === 1) { done(); return openKb(cards[0]); }
+  if (!parts.length && cards.length === 1) { done(); return kbCard(cards[0].card); }
   if (parts.length + cards.length > 1) return fill($("scanFound"), el("h3", { textContent: "Which one?" }), ...parts.slice(0, 8).map((i) => el("button", { className: "card inv", onclick: () => { done(); openInv(i); } }, el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: `${invQty(i, i.on_hand)} in stock` })))),
-    ...cards.slice(0, 8).map((x) => el("button", { className: "card inv", onclick: () => { done(); openKb(x); } }, el("div", { className: "body" }, el("b", { textContent: x.name }), el("div", { className: "soft small", textContent: `Kanban card ${x.card}` })))));
+    ...cards.slice(0, 8).map((x) => el("button", { className: "card inv", onclick: () => { done(); kbCard(x.card); } }, el("div", { className: "body" }, el("b", { textContent: x.name }), el("div", { className: "soft small", textContent: `Kanban card ${x.card}` })))));
   $("scanMsg").textContent = `I don't know "${t.slice(0, 60)}". Try the kanban card or bin label${/^https?:/i.test(t) ? "" : ", or search for it in Inventory"}.`;
 }
 $("scanBtn").onclick = () => openScan();
@@ -1847,7 +1871,7 @@ function openFromLink() {
   else if (p.get("loc")) openLoc(p.get("loc")).catch((e) => toast(e.message));
   else if (p.get("bin")) openBin(p.get("bin")).catch((e) => toast(e.message));
   else if (p.get("part")) invFor(p.get("part")).catch((e) => toast(e.message));
-  else if (p.get("kanban")) tab("kanban").then(() => { const c = kb?.cards.find((x) => x.card === p.get("kanban")); if (c) openKb(c); });
+  else if (p.get("kanban")) { const c = p.get("kanban").toUpperCase(); if (/^[A-Z]{2}\d{3,}$/.test(c)) kbCard(c); else tab("kanban"); }
   else if (location.hash === "#kanban") tab("kanban");
   else if (["#money", "#owed", "#bills", "#bank", "#profit", "#pay", "#checks", "#cash", "#ledger", "#dcheck", "#comm"].includes(location.hash)) tab(location.hash.slice(1));
   else if (p.get("txn")) openTxn(p.get("txn"));

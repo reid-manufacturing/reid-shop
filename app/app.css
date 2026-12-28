@@ -294,3 +294,13 @@ a.chip{text-decoration:none}.owe-row.tap{width:100%;background:none;border:0;bor
 .lg-d{width:56px;flex:none}.ch-plot{position:relative}.ch-plot svg{display:block;max-width:100%}.ch-one .rv-leg{padding:0 0 6px}.ch-one h3{margin-bottom:0}.ch-one .soft{margin:2px 0 6px}.s1{fill:var(--k-customer);--k:var(--k-customer)}.s2{fill:var(--k-bill);--k:var(--k-bill)}.sbad{fill:var(--k-bad)}.ch-one .sw{border-radius:3px}.bg:hover .hit{fill:light-dark(#0000000a,#ffffff0d)!important}
 @media (max-width:700px){.pay-bar{gap:8px 18px;top:56px}.pay-bar label{width:130px}.pay-bar>.row{margin-left:0}.rv-head{gap:4px 20px}.rv-head>div{min-width:0!important}.rv-day,.rv-cash{font-size:1.35em}}
 @media print{body.printing-chk>*:not(main),body.printing-chk #checks>*:not(h2):not(.chks),body.printing-chk #crumb{display:none!important}}
+
+/* Kanban: Tyler's own app fills the page */
+.kb-top{align-items:center;flex-wrap:nowrap;padding:6px 0}#kbOwn{white-space:nowrap}.kb-top .chips{margin:0}#kbHost iframe{display:block;width:100%;height:100%;border:0;background:#fff}
+body.kbapp main{display:flex;flex-direction:column;max-width:none!important;height:calc(100dvh - 56px);padding:0;margin-right:0}
+body.kbapp main>section:not(#kanban){display:none}body.kbapp #kanban{flex:1;display:flex;flex-direction:column;min-height:0}body.kbapp #kbHost{flex:1;min-height:0}body.kbapp .kb-top{padding:6px 12px}
+body.kbapp #crumb{align-self:flex-start;padding:6px 12px 0}
+@media (min-width:901px){body.has-side.kbapp main{margin-left:216px!important}body.has-side.side-min.kbapp main{margin-left:62px!important}}
+@media (max-width:900px){body.kbapp main{margin-left:0}body.kbapp #crumb{display:none}}
+/* keep the Claude button off his app's bottom print bar */
+body.kbapp .cb-fab{bottom:84px}

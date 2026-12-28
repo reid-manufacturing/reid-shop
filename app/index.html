@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261227o">
+<meta name="build" content="20261227p">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261227o">
+<link rel="stylesheet" href="app.css?v=20261227p">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -222,7 +222,10 @@
   </section>
 
   <section id="kanban" hidden>
-    <h2>Kanban</h2>
+    <div class="row between kb-top"><div class="chips"><button id="kbApp" class="chip on">Kanban app</button><button id="kbStock" class="chip">Stock counts</button></div><button id="kbOwn" class="link small">Own window</button></div>
+    <div id="kbHost"></div>
+    <div id="kbStockBox" hidden>
+    <h2>Kanban cards with stock counts</h2>
     <p id="kbAsOf" class="soft small"></p>
     <input id="kbFind" placeholder="Part, card number, supplier or part number" autocomplete="off">
     <div id="kbShow" class="chips"></div>
@@ -230,6 +233,7 @@
     <div id="kbList" class="kb-grid"></div>
     <button id="kbMore" class="btn ghost" hidden>Show more</button>
     <div id="kbBar" class="kb-bar card" hidden><b id="kbPicked"></b><button id="kbPrint" class="btn ok">Print</button><button id="kbSend" class="btn ghost">Send to production printer</button><button id="kbClear" class="link">Clear</button></div>
+    </div>
   </section>
 
   <section id="pulls" hidden>
@@ -687,6 +691,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261227o"></script>
+<script type="module" src="app.js?v=20261227p"></script>
 </body>
 </html>

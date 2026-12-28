@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227j";
+const BUILD = "20261227k";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -96,7 +96,7 @@ $("menuBtn").onclick = () => {
 $("sideShade").onclick = () => sideOpen(false);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("side-open")) { sideOpen(false); $("menuBtn").focus(); } });
 matchMedia("(max-width:900px)").addEventListener("change", () => sideOpen(false));
-document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(b.dataset.tab)));
+document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => b.id === "chartTab" ? (sideOpen(false), openChart()) : tab(b.dataset.tab)));
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));

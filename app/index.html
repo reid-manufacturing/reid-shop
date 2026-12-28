@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261227g">
+<meta name="build" content="20261227h">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261227g">
+<link rel="stylesheet" href="app.css?v=20261227h">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -44,6 +44,8 @@
   <div class="grp" id="offGrp">Office</div>
   <button data-tab="money" id="moneyTab" hidden title="Money"><svg viewBox="0 0 24 24"><path d="M12 3v18M16.500 7c-1-1.300-2.500-2-4.500-2-2.500 0-4.500 1.200-4.500 3.300 0 4.700 9.500 2.300 9.500 7 0 2.200-2 3.700-5 3.700-2.300 0-4-.8-5-2.300"/></svg><span class="lbl">Money</span></button>
   <button data-tab="lead" id="leadTab" hidden title="Lead"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg><span class="lbl">Lead</span></button>
+  <div class="grp">Me</div>
+  <button data-tab="perms" id="permsTab" title="Permissions"><svg viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.500 11V7.500a3.500 3.500 0 0 1 7 0V11M12 14.500v2"/></svg><span class="lbl">Permissions</span></button>
 </nav>
 <div id="sideShade" class="side-shade" hidden></div>
 
@@ -73,7 +75,16 @@
     <div id="comingList"></div>
   </section>
 
+  <section id="perms" hidden>
+    <h2>Permissions</h2>
+    <p id="pmSay" class="soft"></p>
+    <div id="pmViews" class="row wrap" hidden></div>
+    <input id="pmFind" placeholder="Find a person" autocomplete="off" hidden>
+    <div id="pmBody"></div>
+  </section>
+
   <section id="needs" hidden>
+    <div id="needPermsWrap" hidden><h2>Asking for permission</h2><div id="needPerms"></div></div>
     <h2>Questions waiting on you</h2><div id="needAsks"></div>
     <h2>New to you</h2><div id="needNew"></div>
     <div id="needApproveWrap"><h2>Claude's picks to approve</h2><div id="needApprove"></div></div>
@@ -619,6 +630,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261227g"></script>
+<script type="module" src="app.js?v=20261227h"></script>
 </body>
 </html>

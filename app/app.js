@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227g";
+const BUILD = "20261227h";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -20,7 +20,7 @@ const show = (id, on = true) => { $(id).hidden = !on; };
 const toast = (t, act = null) => { const n = $("toast"); n.replaceChildren(document.createTextNode(t));
   if (act) { const b = document.createElement("button"); b.className = "link toast-act"; b.textContent = act.label; b.onclick = () => { n.hidden = true; act.run(); }; n.append(" ", b); }
   n.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (n.hidden = true), act ? 8000 : 4000); };
-const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(error.message); return data; };
+const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(/^You aren't set up/.test(error.message) ? error.message.replace("Ask Tyler.", "You can ask for it on the Permissions page.") : error.message); return data; };
 const fmtDate = (d) => d ? new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString([], { month: "short", day: "numeric" }) : "";
 const STATUS = { suggested: "waiting for a lead", open: "to do", in_progress: "being worked on", blocked: "waiting", waiting: "waiting on earlier steps", done: "done", cancelled: "cancelled", skipped: "not needed" };
 const LEVELS = { everyone: "Everyone", office: "Office", accounting: "Accounting", owners: "Owners" };
@@ -47,12 +47,7 @@ async function start() {
   if (!state.me) { show("signin"); $("signinMsg").textContent = "You're signed in, but your account isn't set up in Reid's system yet. Ask Tyler."; show("signOut"); return; }
   $("whoName").textContent = state.me.name; show("signOut"); show("tabs"); show("menuBtn"); document.body.classList.add("has-side"); sideStart();
   show("leadTab", !!state.me.lead);
-  show("moneyTab", (state.me.levels ?? []).includes("accounting"));
-  rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
-  rpc("receiving_list").then((r) => show("receivingTab", !!r?.can_see)).catch(() => {});
-  rpc("inventory_list").then((r) => show("inventoryTab", !!r?.can_see)).catch(() => {});
-  rpc("kanban_list").then((r) => { if (r?.can_see) kb = r; show("kanbanTab", !!r?.can_see); }).catch(() => {});
-  rpc("pull_list").then((r) => show("pullsTab", !!r?.can_see)).catch(() => {});
+  myTabs();
   state.people = await rpc("people_list");
   fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("hWho"), true);
   fillPeople($("pPersonWho")); fillPeople($("pAsk")); fillPeople($("pStepWho")); fillPeople($("calWho"), true, 2); $("calWho").value = "";
@@ -65,6 +60,16 @@ async function start() {
   const go = sessionStorage.getItem("reidGo"); sessionStorage.removeItem("reidGo"); if (go && location.hash.length < 2) history.replaceState(null, "", location.pathname + go);
   openFromLink(); show("scanBtn");
   show("cbOpen", true);
+}
+
+// The menu shows only what this person can use. It runs again on the Permissions page, so something just allowed shows up right away.
+function myTabs() {
+  rpc("perms_page").then((p) => { pm = p; show("moneyTab", p.mine.money === "on"); }).catch(() => {});
+  rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
+  rpc("receiving_list").then((r) => show("receivingTab", !!r?.can_see)).catch(() => {});
+  rpc("inventory_list").then((r) => show("inventoryTab", !!r?.can_see)).catch(() => {});
+  rpc("kanban_list").then((r) => { if (r?.can_see) kb = r; show("kanbanTab", !!r?.can_see); }).catch(() => {});
+  rpc("pull_list").then((r) => show("pullsTab", !!r?.can_see)).catch(() => {});
 }
 
 function fillPeople(sel, keepFirst = false, keepN = 1) {
@@ -95,13 +100,13 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead"].forEach((x) => show(x, x === t));
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead", "perms"].forEach((x) => show(x, x === t));
   document.body.classList.toggle("wide", ["inventory", "kanban", "pulls"].includes(t));
   if (sideNarrow()) sideOpen(false);
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -115,7 +120,6 @@ async function loadMine() {
   const d = await rpc("tasks_mine");
   Object.assign(state, { tasks: d.tasks ?? [], clock: d.clock, kinds: d.kinds ?? [] });
   state.me = { ...state.me, ...(d.me ?? {}) };
-  show("moneyTab", (state.me.levels ?? []).includes("accounting"));
   setNeeds(d.needs);
   const c = state.clock;
   $("clockBar").replaceChildren(
@@ -444,7 +448,7 @@ $("sGo").onclick = async () => {
 // ---------- Needs you ----------
 function setNeeds(n) {
   if (!n) return;
-  const c = (n.asks?.length ?? 0) + (n.new?.length ?? 0) + (n.approve?.length ?? 0);
+  const c = (n.asks?.length ?? 0) + (n.new?.length ?? 0) + (n.approve?.length ?? 0) + (n.perms?.length ?? 0);
   $("needsN").textContent = c; show("needsN", c > 0);
 }
 async function loadNeeds() {
@@ -453,9 +457,67 @@ async function loadNeeds() {
     el("div", { className: "title", textContent: `${a.from ?? "Someone"} asks: ${a.question}` }),
     el("div", { className: "meta", textContent: `on "${a.task}" · ${when(a.at)}` }))) : [el("p", { className: "soft", textContent: "No questions waiting on you." })]));
   $("needNew").replaceChildren(...(n.new.length ? n.new.map((t) => taskCard(t)) : [el("p", { className: "soft", textContent: "Nothing new." })]));
+  show("needPermsWrap", !!n.perms?.length); fill($("needPerms"), ...(n.perms ?? []).map((a) => pmAsk(a, loadNeeds)));
   show("needApproveWrap", !!state.me.lead);
   $("needApprove").replaceChildren(...(n.approve.length ? n.approve.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft", textContent: "None waiting." })]));
 }
+
+// ---------- Permissions (Tyler 12/27): what I can use, what's blocked, ask for it; owners allow it or say no. ----------
+let pm = null, pmView = "", pmWho = null, pmItem = null, pmAsking = null, pmBusy = false;
+const orList = (a) => a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} or ${a.at(-1)}`;
+async function loadPerms() {
+  pm = await rpc("perms_page"); show("moneyTab", pm.mine.money === "on"); if (!pm.admin) myTabs();
+  if (pm.admin && !pmView) pmView = pm.waiting.length ? "ask" : "who"; drawPerms();
+}
+async function pmDo(run, said) { if (pmBusy) return; pmBusy = true; try { const r = await run(); if (said) toast(typeof said === "function" ? said(r) : said); } catch (e) { toast(e.message); } finally { pmBusy = false; } await loadPerms().catch((e) => toast(e.message)); }
+function pmSwitch(on, label, go) { return el("button", { className: `psw${on ? " on" : ""}`, role: "switch", ariaChecked: String(!!on), ariaLabel: label, onclick: () => go(!on) }, el("i"), el("span", { textContent: on ? "Allowed" : "Blocked" })); }
+// One request, for an owner. Also shown under Needs you.
+function pmAsk(a, after) {
+  const no = el("div", { hidden: true }, el("label", { textContent: "Why not? They'll see this. (optional) " }, el("input", { maxLength: 500, autocomplete: "off" })), el("div", { className: "row end" }, el("button", { className: "btn", textContent: "Send no", onclick: (e) => go(e, false) })));
+  const go = async (e, ok) => { card.querySelectorAll("button").forEach((b) => (b.disabled = true));
+    try { const r = await rpc("perm_decide", { p_id: a.id, p_ok: ok, p_note: no.querySelector("input").value }); toast(r.already ? `${r.by ?? "Someone"} already said ${r.ok ? "yes" : "no"}.` : ok ? `${a.name} can use ${a.item_name} now.` : `Told ${a.name} no.`); } catch (er) { toast(er.message); } after().catch((er) => toast(er.message)); };
+  const card = el("div", { className: "card ask" }, el("div", { className: "title", textContent: `${a.name} asks for ${a.item_name}` }), el("div", { className: "small", textContent: a.why ? `"${a.why}"` : "No reason given." }), el("div", { className: "soft small", textContent: `${a.what} · asked ${when(a.at)}` }),
+    el("div", { className: "row" }, el("button", { className: "btn ok", textContent: "Allow", onclick: (e) => go(e, true) }), el("button", { className: "btn ghost", textContent: "No", onclick: () => { no.hidden = !no.hidden; if (!no.hidden) no.querySelector("input").focus(); } })), no);
+  return card;
+}
+// The two lists everyone sees: what you can use, and what's blocked.
+function pmLists(have, right) {
+  const row = (i) => el("div", { className: `card pm${have[i.key] === "off" ? " off" : ""}` }, el("div", { className: "pm-i", textContent: have[i.key] === "off" ? "🔒" : "✓" }), el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: i.what })), right(i));
+  const on = pm.items.filter((i) => have[i.key] !== "off"), off = pm.items.filter((i) => have[i.key] === "off");
+  return [el("h3", { textContent: `Can use (${on.length})` }), ...on.map(row), el("h3", { textContent: `Blocked (${off.length})` }), ...(off.length ? off.map(row) : [el("p", { className: "soft", textContent: "Nothing is blocked." })])];
+}
+function pmMine(i) {
+  const s = pm.mine[i.key], a = pm.asks[i.key]; if (s === "on") return null;
+  if (i.who === "owners") return el("span", { className: "soft small", textContent: "Owners only" });
+  if (a && !a.done) return el("div", { className: "pm-r" }, el("span", { className: "pill", textContent: "Asked" }), el("button", { className: "link small", textContent: "Take it back", onclick: () => pmDo(() => rpc("perm_take_back", { p_id: a.id }), "Taken back.") }));
+  if (pmAsking?.key === i.key) return el("div", { className: "pm-form" }, el("label", { textContent: "What do you need it for? (optional) " }, el("input", { id: "pmWhy", maxLength: 500, autocomplete: "off" })), el("div", { className: "row end" }, el("button", { className: "btn ghost", textContent: "Cancel", onclick: () => { pmAsking = null; drawPerms(); } }),
+    el("button", { className: "btn ok", textContent: "Send", onclick: () => { const why = $("pmWhy").value, id = pmAsking.id; pmDo(async () => { await rpc("perm_ask", { p_id: id, p_item: i.key, p_why: why }); pmAsking = null; }, `Sent to ${orList(pm.owners)}.`); } })));
+  return el("div", { className: "pm-r" }, s === "look" ? el("span", { className: "pill", textContent: "Look only" }) : null, a?.done && a.ok === false ? el("span", { className: "soft small", textContent: `${a.by ?? "They"} said no ${fmtDate(ymd(new Date(a.done)))}${a.note ? `: ${a.note}` : ""}` }) : null,
+    el("button", { className: "btn", textContent: a?.done && a.ok === false ? "Ask again" : "Ask for it", onclick: () => { pmAsking = { key: i.key, id: crypto.randomUUID() }; drawPerms(); $("pmWhy").focus(); } }));
+}
+function drawPerms() {
+  const box = $("pmBody"); show("pmViews", pm.admin); show("pmFind", pm.admin && pmView !== "ask");
+  $("pmSay").textContent = pm.admin ? "Tap a switch to allow or block. It works right away, and every change is logged." : `Need something that's blocked? Tap Ask for it. ${orList(pm.owners)} will say yes or no.`;
+  if (!pm.admin) return fill(box, ...pmLists(pm.mine, pmMine));
+  fill($("pmViews"), ...[["ask", `Asking (${pm.waiting.length})`], ["who", "By person"], ["what", "By section"]].map(([k, t]) => el("button", { className: `chip${pmView === k ? " on" : ""}`, textContent: t, onclick: () => { pmView = k; pmWho = pmItem = null; $("pmFind").value = ""; drawPerms(); } })));
+  const q = $("pmFind").value.trim().toLowerCase(), folks = pm.people.filter((p) => !p.owner), dupe = (p) => pm.people.filter((x) => x.name === p.name).length > 1, nm = (p) => dupe(p) ? `${p.name} (${p.email})` : p.name;
+  if (pmView === "ask") return fill(box, ...(pm.waiting.length ? pm.waiting.map((a) => pmAsk(a, loadPerms)) : [el("p", { className: "soft", textContent: "Nobody is waiting on you." })]));
+  const ask = pm.items.filter((i) => i.who === "ask");
+  if (pmView === "who") {
+    const p = pmWho && pm.people.find((x) => x.id === pmWho); show("pmFind", !p);
+    if (p) return fill(box, el("button", { className: "link", textContent: "← Everyone", onclick: () => { pmWho = null; drawPerms(); } }), el("h2", { textContent: nm(p) }), el("p", { className: "soft small", textContent: p.owner ? "Owners always have everything." : p.signed_in ? `${p.role}. This is what they see on their own page.` : `${p.role}. Hasn't signed in to the app yet.` }),
+      ...pmLists(p.have, (i) => p.owner || i.who === "all" ? null : i.who === "owners" ? el("span", { className: "soft small", textContent: "Owners only" }) : pmSwitch(p.have[i.key] === "on", `${i.name} for ${p.name}`, (on) => pmDo(() => rpc("perm_set", { p_person: p.id, p_item: i.key, p_on: on }), `${i.name} is ${on ? "on" : "off"} for ${p.name}.`))));
+    const list = pm.people.filter((x) => !q || `${x.name} ${x.email}`.toLowerCase().includes(q));
+    return fill(box, ...(list.length ? list.map((x) => el("button", { className: "card inv", onclick: () => { pmWho = x.id; drawPerms(); scrollTo(0, 0); } }, el("div", { className: "body" }, el("b", { textContent: nm(x) }), el("div", { className: "soft small", textContent: x.owner ? "Owner. Has everything." : ask.filter((i) => x.have[i.key] !== "off").map((i) => i.name).join(", ") || "Just the basics" })), x.signed_in ? null : el("span", { className: "pill", textContent: "not signed in yet" }))) : [el("p", { className: "soft", textContent: "Nobody by that name." })]));
+  }
+  const it = pmItem && ask.find((i) => i.key === pmItem);
+  if (!it) { show("pmFind", false); return fill(box, ...ask.map((i) => { const n = folks.filter((p) => p.have[i.key] === "on").length; return el("button", { className: "card inv", onclick: () => { pmItem = i.key; drawPerms(); scrollTo(0, 0); } }, el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: i.what })), el("span", { className: "pill", textContent: n === folks.length ? "everyone" : n ? `${n} ${n === 1 ? "person" : "people"}` : "owners only" })); })); }
+  const all = pm.everyone[it.key], canAll = !["money", "accounting", "office", "lead", "buying_ok"].includes(it.key);
+  fill(box, el("button", { className: "link", textContent: "← All sections", onclick: () => { pmItem = null; drawPerms(); } }), el("h2", { textContent: it.name }), el("p", { className: "soft small", textContent: `${it.what} Owners always have it.` }),
+    canAll ? el("div", { className: "card pm all" }, el("div", { className: "body" }, el("b", { textContent: "Everyone on staff" }), el("div", { className: "soft small", textContent: "New people get it too." })), pmSwitch(all, `${it.name} for everyone`, (on) => { if (confirm(on ? `Turn on ${it.name} for everyone on staff? That includes anyone you blocked one by one.` : `Turn off ${it.name} for everyone on staff? Anyone you allowed by name keeps it.`)) pmDo(() => rpc("perm_everyone", { p_item: it.key, p_on: on }), `${it.name} is ${on ? "on" : "off"} for everyone.`); })) : null,
+    ...folks.filter((p) => !q || `${p.name} ${p.email}`.toLowerCase().includes(q)).map((p) => el("div", { className: "card pm" }, el("div", { className: "body" }, el("b", { textContent: nm(p) }), p.have[it.key] === "look" ? el("div", { className: "soft small", textContent: "Can look, can't change" }) : null), pmSwitch(p.have[it.key] === "on", `${it.name} for ${p.name}`, (on) => pmDo(() => rpc("perm_set", { p_person: p.id, p_item: it.key, p_on: on }), `${it.name} is ${on ? "on" : "off"} for ${p.name}.`)))));
+}
+$("pmFind").oninput = drawPerms;
 
 // ---------- Everyone (the master list) ----------
 let allWho = "";
@@ -1515,6 +1577,7 @@ function openFromLink() {
   else if (p.get("job")) { tab("jobs"); openJob(p.get("job")); }
   else if (p.get("quick")) { const q = p.get("quick"); toast(`Clock in on "${q}"?`, { label: "Yes, clock in", run: () => quickGo(q) }); }
   else if (location.hash === "#needs") tab("needs");
+  else if (location.hash === "#perms") tab("perms");
   else if (location.hash === "#buying") tab("buying");
   else if (location.hash === "#receiving") tab("receiving");
   else if (location.hash === "#inventory") tab("inventory");

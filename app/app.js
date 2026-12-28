@@ -2,6 +2,13 @@
 // The publishable key is meant to be public; every call runs as the signed-in person and the database's
 // rules (row-level security + permission checks in each function) decide what they can see and do.
 
+// Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
+// Change this together with the "build" tag and both ?v= in index.html on every push.
+const BUILD = "20261227d";
+if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
+  if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
+}
+
 const SB_URL = "https://xqwqdhlbdzmsuhrhnuml.supabase.co";
 const SB_KEY = "sb_publishable_CoGJIaDSV7QQzuokGwvN5A_2JNGETj1";
 export const sb = window.__sb ?? (await import("https://esm.sh/@supabase/supabase-js@2")).createClient(SB_URL, SB_KEY, { auth: { persistSession: true, detectSessionInUrl: true, flowType: "pkce" } });

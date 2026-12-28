@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227m";
+const BUILD = "20261227n";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -63,7 +63,9 @@ async function start() {
 }
 
 // The menu shows only what this person can use. It runs again on the Permissions page, so something just allowed shows up right away.
-const acctTabs = () => rpc("acct_home").then((r) => { for (const t of ["money", "owed", "bills"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit"]) show(`${t}Tab`, !!r?.books); }).catch(() => {});
+let acctLinks = [];
+const acctTabs = () => rpc("acct_home").then((r) => { for (const t of ["money", "owed", "bills", "pay", "checks"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("commTab", !!r?.owner);
+  acctLinks = r?.links ?? []; if (r?.comm) { $("commTab").querySelector(".lbl").textContent = r.comm; $("commTab").title = r.comm; } const n = $("dcheckTab").querySelector(".count"); n.textContent = r?.flags ?? 0; n.hidden = !r?.flags; if (curTab === "cat") drawCat(); }).catch(() => {});
 function myTabs() {
   acctTabs();
   rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
@@ -95,12 +97,13 @@ document.querySelectorAll("#tabs .grp").forEach((g) => { const k = g.dataset.grp
 let curCat = null;
 const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", jobs: "Every job and where it stands", chart: "All jobs on one time line", all: "Who is working on what",
   buying: "Orders and shopping lists", receiving: "Count deliveries in", inventory: "What we have and where it is", kanban: "Reorder cards, find and print", pulls: "Hardware to pull for jobs",
-  money: "What each job costs and makes", owed: "Invoices customers haven't paid", bills: "What we owe and when it's due", bank: "Balances, charges and deposits", profit: "Is the company making money", lead: "Workflows, rules and settings", perms: "See what you can use, or ask" };
+  money: "What each job costs and makes", owed: "Invoices customers haven't paid", bills: "What we owe and when it's due", bank: "Balances, charges and deposits", profit: "Is the company making money", pay: "Pick what to pay this week", checks: "Checks from the approved list", cash: "Watch money come in and bills come due", ledger: "Every account and every entry", dcheck: "Mistakes and odd things, found for you", comm: "What was earned and what we owe", lead: "Workflows, rules and settings", perms: "See what you can use, or ask" };
 const catName = (k) => document.querySelector(`#tabs .grp[data-grp="${k}"] .gname span`).textContent;
 const openCat = (k) => { curCat = k; tab("cat"); scrollTo(0, 0); };
 function drawCat() {
   const all = [...$(`gb-${curCat}`).querySelectorAll("button:not([hidden])")]; $("catName").textContent = catName(curCat); $("catApps").dataset.cat = curCat;
   fill($("catApps"), ...all.map((b) => { const n = b.querySelector(".count:not([hidden])"); return el("button", { className: "app", onclick: () => b.click() }, el("span", { className: "ico" }, b.querySelector("svg").cloneNode(true)), el("b", { textContent: b.querySelector(".lbl").textContent }), el("span", { className: "soft small", textContent: ABOUT[b.dataset.tab ?? "chart"] ?? "" }), n ? el("span", { className: "count", textContent: n.textContent }) : null); }));
+  const L = curCat === "accounting" ? acctLinks : []; $("catLinks").hidden = !L.length; fill($("catLinks"), L.length ? el("h3", { textContent: "More things we use" }) : null, el("div", { className: "chips" }, ...L.map((x) => el("a", { className: "chip", href: x.u, target: "_blank", rel: "noopener", textContent: x.n, title: x.w ?? "" }))));
   if (!all.length) $("catApps").textContent = "Nothing here is turned on for you yet.";
 }
 $("catAsk").onclick = () => tab("perms");
@@ -124,13 +127,13 @@ function tab(t) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", t !== "cat" && t !== "mine" && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls"].includes(t));
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash"].includes(t));
   if (sideNarrow()) sideOpen(false);
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -1795,30 +1798,33 @@ const aDay = (s) => s ? new Date(`${s}T12:00`).toLocaleDateString([], { month: "
 const aTile = (k, v, cls = "") => el("div", { className: `card tile ${cls}` }, el("div", { className: "soft small", textContent: k }), el("div", { className: "big-n", textContent: v }));
 const aFresh = (at) => el("p", { className: "soft small", textContent: `Copied from QuickBooks ${when(at)}. It copies again every workday at 5:30 PM. Nothing here changes QuickBooks.` });
 const aSection = (id, title, ...kids) => fill($(id), el("h2", { textContent: title }), ...kids);
+let acctMod = null; // the bigger accounting pages load the first time one is opened
+const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, goTab: tab })).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
+const openTxn = (k) => acct().then((a) => a.openTxn(k));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }
   const box = el("div"), q = el("input", { placeholder: us ? "Find a customer or invoice" : "Find a vendor or bill", ariaLabel: "Find", oninput: () => draw() });
   const draw = () => { const f = q.value.trim().toLowerCase(), gs = d.groups.filter((g) => !f || `${g.who} ${g.docs.map((x) => `${x.no} ${x.job ?? ""}`).join(" ")}`.toLowerCase().includes(f));
     fill(box, ...(gs.length ? gs.map((g) => el("details", { className: "card owe", open: !!f && gs.length < 4 }, el("summary", {}, el("span", { className: "body" }, el("b", { textContent: g.who }), el("span", { className: "soft small", textContent: ` ${g.docs.length} ${us ? "invoice" : "bill"}${g.docs.length > 1 ? "s" : ""}` })), el("span", { className: "amt" }, el("b", { textContent: money2(g.bal) }), g.late > 0 ? el("span", { className: "neg small", textContent: g.late === g.bal ? "past due" : `${money2(g.late)} past due` }) : null)),
-      ...g.docs.map((x) => el("div", { className: "owe-row" }, el("span", { className: "body" }, `${us ? "Invoice" : "Bill"} ${x.no ?? "(no number)"}`, el("span", { className: "soft small", textContent: [x.job, `${aDay(x.dt)}`, x.days > 0 ? `${x.days} day${x.days > 1 ? "s" : ""} past due` : `due ${aDay(x.due)}`, x.bal < x.total ? `of ${money2(x.total)}` : null].filter(Boolean).join(" · ") })), x.job_id ? el("button", { className: "link", textContent: "Open job", onclick: () => openJob(x.job_id) }) : null, el("b", { textContent: money2(x.bal) }))))) : [el("p", { className: "soft", textContent: f ? "Nothing matches." : "Nothing open." })])); };
-  aSection(id, title, el("div", { className: "tiles" }, aTile(us ? "Open invoices" : "Open bills", money(d.total)), aTile("Past due", money(d.late), d.late > 0 ? "warn" : ""), us ? aTile("Over 90 days late", money(d.old), d.old > 0 ? "neg" : "") : aTile("Due in the next 7 days", money(d.week)), d.loose > 0 ? aTile(us ? "After payments not matched yet" : "After vendor credits", money(d.total - d.loose)) : null),
+      ...g.docs.map((x) => el("div", { className: "owe-row" }, el("span", { className: "body" }, x.k ? el("button", { className: "link", textContent: `${us ? "Invoice" : "Bill"} ${x.no ?? "(no number)"}`, onclick: () => openTxn(x.k) }) : `${us ? "Invoice" : "Bill"} ${x.no ?? "(no number)"}`, el("span", { className: "soft small", textContent: [x.job, `${aDay(x.dt)}`, x.days > 0 ? `${x.days} day${x.days > 1 ? "s" : ""} past due` : `due ${aDay(x.due)}`, x.bal < x.total ? `of ${money2(x.total)}` : null].filter(Boolean).join(" · ") })), x.job_id ? el("button", { className: "link", textContent: "Open job", onclick: () => openJob(x.job_id) }) : null, el("b", { textContent: money2(x.bal) }))))) : [el("p", { className: "soft", textContent: f ? "Nothing matches." : "Nothing open." })])); };
+  aSection(id, title, us ? null : (await acct()).billTabs("bills"), el("div", { className: "tiles" }, aTile(us ? "Open invoices" : "Open bills", money(d.total)), aTile("Past due", money(d.late), d.late > 0 ? "warn" : ""), us ? aTile("Over 90 days late", money(d.old), d.old > 0 ? "neg" : "") : aTile("Due in the next 7 days", money(d.week)), d.loose > 0 ? aTile(us ? "After payments not matched yet" : "After vendor credits", money(d.total - d.loose)) : null),
     d.loose > 0 ? el("p", { className: "small", textContent: us ? `${money2(d.loose)} came in from customers but isn't matched to an invoice in QuickBooks yet.` : `Vendors owe us ${money2(d.loose)} in credits.` }) : null, aFresh(d.as_of), el("div", { className: "row" }, q), box); draw();
 }
 let bkAcct = null, bkRun = 0;
 async function loadBank() {
-  const box = el("div"), cards = el("div", { className: "tiles" }), q = el("input", { placeholder: "Find a store, check number or amount", ariaLabel: "Find", oninput: () => { clearTimeout(q.t); q.t = setTimeout(go, 300); } });
+  const books = el("div"), box = el("div"), cards = el("div", { className: "tiles" }), q = el("input", { placeholder: "Find a store, check number or amount", ariaLabel: "Find", oninput: () => { clearTimeout(q.t); q.t = setTimeout(go, 300); } });
   const go = async () => { const n = ++bkRun; let d; try { d = await rpc("acct_bank", { p_account: bkAcct, p_find: q.value }); } catch (e) { return fill(box, el("p", { className: "soft", textContent: e.message })); } if (n !== bkRun) return;
     fill(cards, ...d.accounts.map((a) => el("button", { className: `card tile pick${bkAcct === a.id ? " on" : ""}`, ariaPressed: String(bkAcct === a.id), onclick: () => { bkAcct = bkAcct === a.id ? null : a.id; go(); } }, el("div", { className: "soft small", textContent: `${a.bank} ${a.card ? "card" : "checking"} ${a.mask}` }), el("div", { className: "big-n", textContent: money2(a.bal) }), el("div", { className: "soft small", textContent: a.card ? `owed · ${money(a.avail)} left to spend` : "in the bank" }), el("div", { className: `small ${a.ok ? "soft" : "neg"}`, textContent: a.ok ? `as of ${when(a.at)}` : "needs to be connected again" }))));
     let last = null; fill(box, ...(d.rows.length ? d.rows.flatMap((r) => { const head = r.dt !== last ? el("div", { className: "soft small bk-day", textContent: aDay(last = r.dt) }) : null;
-      return [head, el("div", { className: "owe-row" }, el("span", { className: "body" }, r.who, el("span", { className: "soft small", textContent: [r.chk ? `check ${r.chk}` : null, `${r.card ? "card" : "checking"} ${r.mask}`, r.pending ? "still pending" : null, r.full_name !== r.who ? r.full_name : null].filter(Boolean).join(" · ") })), el("b", { className: r.amt < 0 ? "pos" : "", textContent: `${r.amt < 0 ? "+" : "-"}${money2(Math.abs(r.amt))}` }))].filter(Boolean); }) : [el("p", { className: "soft", textContent: "Nothing matches." })]), d.rows.length === 200 ? el("p", { className: "soft small", textContent: "Showing the newest 200. Use the search box to find older ones." }) : null); };
-  aSection("bank", "Bank and cards", cards, el("p", { className: "soft small", textContent: "Tap an account to see just that one. This only reads the bank. It can't move money. Citi and Mabrey aren't connected yet." }), el("div", { className: "row" }, q), box); await go();
+      return [head, el("button", { className: "owe-row tap", onclick: () => openTxn(r.k) }, el("span", { className: "body" }, r.who, r.flag ? el("span", { className: `fl ${r.flag}`, title: "Worth a look", textContent: r.flag === "bad" ? "!" : "?" }) : null, el("span", { className: "soft small", textContent: [r.chk ? `check ${r.chk}` : null, `${r.card ? "card" : "checking"} ${r.mask}`, r.pending ? "still pending" : null, r.full_name !== r.who ? r.full_name : null].filter(Boolean).join(" · ") })), el("b", { className: r.amt < 0 ? "pos" : "", textContent: `${r.amt < 0 ? "+" : "-"}${money2(Math.abs(r.amt))}` }))].filter(Boolean); }) : [el("p", { className: "soft", textContent: "Nothing matches." })]), d.rows.length === 200 ? el("p", { className: "soft small", textContent: "Showing the newest 200. Use the search box to find older ones." }) : null); };
+  aSection("bank", "Bank and cards", cards, el("p", { className: "soft small", textContent: "Tap an account to see just that one. This only reads the bank. It can't move money. Citi and Mabrey aren't connected yet." }), books, el("h3", { textContent: "Charges and deposits" }), el("div", { className: "row" }, q), box); acct().then((a) => a.bookTiles()).then((n) => n && fill(books, n)).catch(() => {}); await go();
 }
 let plPick = "year";
 async function loadProfit() {
   const y = new Date().getFullYear(), m = new Date().getMonth(), iso = (a, b, c) => { const x = new Date(a, b, c, 12); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
   const R = { month: ["This month", iso(y, m, 1), iso(y, m + 1, 0)], last: ["Last month", iso(y, m - 1, 1), iso(y, m, 0)], year: ["This year", iso(y, 0, 1), iso(y, 11, 31)], prior: ["Last year", iso(y - 1, 0, 1), iso(y - 1, 11, 31)] }, body = el("div");
-  aSection("profit", "Profit and loss", el("div", { className: "chips" }, ...Object.entries(R).map(([k, v]) => el("button", { className: `chip${plPick === k ? " on" : ""}`, textContent: v[0], onclick: () => { plPick = k; loadProfit(); } }))), body);
-  const pick = plPick; let d; try { d = await rpc("acct_profit", { p_from: R[pick][1], p_to: R[pick][2] }); } catch (e) { return fill(body, el("p", { className: "soft", textContent: e.message })); } if (pick !== plPick) return;
+  const chBox = el("div"); aSection("profit", "Profit and loss", chBox, el("div", { className: "chips" }, ...Object.entries(R).map(([k, v]) => el("button", { className: `chip${plPick === k ? " on" : ""}`, textContent: v[0], onclick: () => { plPick = k; loadProfit(); } }))), body);
+  acct().then((a) => a.loadCharts(chBox)).catch(() => {}); const pick = plPick; let d; try { d = await rpc("acct_profit", { p_from: R[pick][1], p_to: R[pick][2] }); } catch (e) { return fill(body, el("p", { className: "soft", textContent: e.message })); } if (pick !== plPick) return;
   const N = { Income: "Sales", CostOfGoodsSold: "Materials, labor and other job costs", Expense: "Running the company", OtherIncome: "Other money in", OtherExpense: "Other costs" }, P = d.parts, neg = (n) => n < 0 ? `-${money2(-n)}` : money2(n), neg0 = (n) => n < 0 ? `-${money(-n)}` : money(n);
   fill(body, el("div", { className: "tiles" }, aTile("Sales", neg0(P.Income?.total ?? 0)), aTile("Left after job costs", neg0(d.gross), d.gross < 0 ? "neg" : ""), aTile("Running the company", neg0(P.Expense?.total ?? 0)), aTile(d.net < 0 ? "Loss" : "Profit", neg0(d.net), d.net < 0 ? "neg" : "pos")),
     P.OtherIncome && Math.abs(P.OtherIncome.total) > Math.abs(P.Income?.total ?? 0) * .1 ? el("p", { className: "small", textContent: `The bottom line includes ${neg0(P.OtherIncome.total)} of other money in that isn't from sales. Without it and other costs, it would be ${neg0(d.gross - (P.Expense?.total ?? 0))}.` }) : null,
@@ -1843,7 +1849,8 @@ function openFromLink() {
   else if (p.get("part")) invFor(p.get("part")).catch((e) => toast(e.message));
   else if (p.get("kanban")) tab("kanban").then(() => { const c = kb?.cards.find((x) => x.card === p.get("kanban")); if (c) openKb(c); });
   else if (location.hash === "#kanban") tab("kanban");
-  else if (["#money", "#owed", "#bills", "#bank", "#profit"].includes(location.hash)) tab(location.hash.slice(1));
+  else if (["#money", "#owed", "#bills", "#bank", "#profit", "#pay", "#checks", "#cash", "#ledger", "#dcheck", "#comm"].includes(location.hash)) tab(location.hash.slice(1));
+  else if (p.get("txn")) openTxn(p.get("txn"));
   else if (p.get("cat") && $(`gb-${p.get("cat")}`)) openCat(p.get("cat"));
   if (location.hash) history.replaceState(null, "", location.pathname);
 }

@@ -2883,7 +2883,7 @@ function wzRender() {
     wz.onVoice = (t) => { if (!inp.value.includes(t)) inp.value = [inp.value.trim(), t].filter(Boolean).join(" "); heardItems(t); };
     loadCatalog().then(() => { if (chatLive()?.querySelector("#wizBody") === body) { drawPicks(); wizFit(); } }).catch((e) => { pickHead.textContent = `Couldn't load the item list: ${e.message}`; });
     drawPicks();
-    body.replaceChildren(cardMic(inp, heardItems, { quietMs: 2500, maxMs: 30000 }), inp, pickHead, ip.node, el("div", { style: "height:8px" }),
+    body.replaceChildren(cardMic(inp, heardItems, { quietMs: 3500, maxMs: 30000 }), inp, pickHead, ip.node, el("div", { style: "height:8px" }),
       opt("→", "Next", "", () => save()),
       opt("⏭️", "Skip", "I'll put the items in after", () => save("")));
     setTimeout(() => inp.focus(), 50);
@@ -3714,7 +3714,7 @@ function vendorItems(vendor) {
 // Tap to talk (Tyler 12/14: a push button, not hold): tap once and it listens; it stops by itself when you
 // stop talking (quietMs) or after maxMs. Tap again to stop early. Words go into `field`; onDone(text) runs
 // when it stops and heard something. fresh: each tap replaces what was said before.
-function attachMic(btn, field, onDone, { fresh = false, quietMs = 1800, maxMs = 8000, onLive } = {}) {
+function attachMic(btn, field, onDone, { fresh = false, quietMs = 3500, maxMs = 30000, onLive } = {}) {   // Tyler/Claude 12/28: waits longer (was 1.8s quiet / 8s max) so it doesn't cut off mid-sentence
   let r = null, on = false, tQuiet = null, tMax = null;
   const live = (v) => { on = v; btn.classList.toggle("live", v); onLive?.(v); };
   const stop = () => { clearTimeout(tQuiet); clearTimeout(tMax); if (!on) return; live(false); if (r) { try { r.stop(); } catch {} } };
@@ -3754,10 +3754,10 @@ function attachMic(btn, field, onDone, { fresh = false, quietMs = 1800, maxMs = 
 function cardMic(field, onDone, opts = {}) {
   field.dataset.nomic = "1";
   const lbl = el("b", { textContent: "Tap to talk" });
-  const sub = el("small", { textContent: "It listens a few seconds, then stops." });
+  const sub = el("small", { textContent: "It listens until you pause a moment." });
   return el("div", { className: "talk" },
     attachMic(el("button", { type: "button", className: "mic", title: "Tap and talk. It stops by itself." }, el("span", { className: "mic-ico", textContent: "🎤" })), field, onDone,
-      { ...opts, onLive: (v) => { lbl.textContent = v ? "Listening…" : "Tap to talk"; sub.textContent = v ? "Tap again to stop" : "It listens a few seconds, then stops."; } }),
+      { ...opts, onLive: (v) => { lbl.textContent = v ? "Listening…" : "Tap to talk"; sub.textContent = v ? "Tap again to stop" : "It listens until you pause a moment."; } }),
     el("div", { className: "talk-txt" }, lbl, sub));
 }
 // Spoken answer to a question card (Tyler 12/14): never moves on by itself. The best match is marked
@@ -3799,14 +3799,14 @@ function addMics(root) {
     const ok = f.tagName === "INPUT" && f.closest("#chatLog") ? el("button", { type: "button", className: "mini-ok", title: "Use this (same as Enter)", textContent: "✓", hidden: !f.value.trim(),
       onclick: () => { f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); } }) : null;
     if (ok) f.addEventListener("input", () => { ok.hidden = !f.value.trim(); });
-    wrap.append(f, attachMic(mic, f, () => { f.focus(); if (ok) ok.hidden = !f.value.trim(); }, { quietMs: f.tagName === "TEXTAREA" ? 2500 : 1800, maxMs: f.tagName === "TEXTAREA" ? 30000 : 10000 }), ...(ok ? [ok] : []));
+    wrap.append(f, attachMic(mic, f, () => { f.focus(); if (ok) ok.hidden = !f.value.trim(); }, { quietMs: f.tagName === "TEXTAREA" ? 3500 : 3000, maxMs: 30000 }), ...(ok ? [ok] : []));
   }
 }
 addMics(document.body);
 new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) addMics(n); }).observe(document.body, { childList: true, subtree: true });
 // The chat box mic: outside the questions, what was heard stays in the box to check before sending.
 attachMic($("chatMic"), $("chatText"), (t) => { grow($("chatText")); if (chatLive()) voiceAnswer(t); });   // Tyler/Claude 12/17: tapping again adds to what's in the box (was erasing it); same as every other 🎤
-attachMic($("mic"), $("said"), () => understand(), { quietMs: 3000, maxMs: 60000, onLive: micLive });
+attachMic($("mic"), $("said"), () => understand(), { quietMs: 3500, maxMs: 60000, onLive: micLive });
 // Tyler/Claude 12/17: Enter in the tap-to-talk box sends it (same as "Turn into items"); Shift+Enter still makes a new line.
 $("said").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!$("understand").disabled) understand(); } });
 

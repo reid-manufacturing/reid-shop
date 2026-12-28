@@ -3157,6 +3157,11 @@ function renderCoding(body) {
       q.options = q.options.map((o) => /^\s*no\b/i.test(String(o.label)) && !/not for a job/i.test(String(o.label))
         ? { ...o, label: "No, not for a job", sub: o.sub || "Tools and supplies for the shop" } : o);
     }
+    // Tyler/Claude 12/28 (fix-it #60): the job question needs only No / Yes, all of it / A mix. "Yes, some" is the
+    // same as "A mix", so it is dropped (the mix button below covers it).
+    if (/customer job/i.test(q.question || "") || /customer job/i.test($("wizQ")?.textContent || "")) {
+      q.options = q.options.filter((o) => !/^\s*yes\b[,\s-]*(some|part|a few)/i.test(String(o.label)));
+    }
     const lbl = q.options.map((o) => String(o.label)).join(" | ");
     // Tyler/Claude 12/28 (fix-it #54): the job question gets a 3rd choice, "A mix": some lines for a job, some for the shop.
     const jobQ = /customer job/i.test(q.question || "") || /customer job/i.test($("wizQ")?.textContent || "");

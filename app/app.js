@@ -37,11 +37,12 @@ async function start() {
   if (!session) { show("signin"); if (new URLSearchParams(location.search).has("error")) $("signinMsg").textContent = "Microsoft sign-in didn't go through. Try again, and tell Tyler if it keeps happening."; return; }
   try { state.me = await rpc("portal_link_me"); } catch (e) { state.me = null; }
   if (!state.me) { show("signin"); $("signinMsg").textContent = "You're signed in, but your account isn't set up in Reid's system yet. Ask Tyler."; show("signOut"); return; }
-  $("whoName").textContent = state.me.name; show("signOut"); show("tabs");
+  $("whoName").textContent = state.me.name; show("signOut"); show("tabs"); show("menuBtn"); document.body.classList.add("has-side"); sideStart();
   show("leadTab", !!state.me.lead);
   show("moneyTab", (state.me.levels ?? []).includes("accounting"));
   rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
   rpc("receiving_list").then((r) => show("receivingTab", !!r?.can_see)).catch(() => {});
+  rpc("inventory_list").then((r) => show("inventoryTab", !!r?.can_see)).catch(() => {});
   state.people = await rpc("people_list");
   fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("hWho"), true);
   fillPeople($("pPersonWho")); fillPeople($("pAsk")); fillPeople($("pStepWho")); fillPeople($("calWho"), true, 2); $("calWho").value = "";
@@ -62,15 +63,34 @@ function fillPeople(sel, keepFirst = false, keepN = 1) {
 const levelOptions = (sel) => sel.replaceChildren(...(state.me.levels ?? ["everyone"]).map((l) => el("option", { value: l, textContent: LEVELS[l] })));
 
 let curTab = "mine";
+// ---------- Side menu ----------
+const sideNarrow = () => matchMedia("(max-width:900px)").matches;
+function sideOpen(on) { document.body.classList.toggle("side-open", on); show("sideShade", on); $("menuBtn").setAttribute("aria-expanded", String(on)); }
+function sideGroups() { for (const [g, ids] of [["matGrp", ["buying", "receiving", "inventory"]], ["offGrp", ["money", "lead"]]]) { const on = ids.some((i) => !$(`${i}Tab`).hidden); if ($(g).hidden === on) show(g, on); } } // only when it changes: this runs from an observer
+function sideStart() {
+  const min = localStorage.getItem("reidSideMin") === "1";
+  document.body.classList.toggle("side-min", min);
+  $("menuBtn").setAttribute("aria-expanded", String(sideNarrow() ? false : !min));
+  new MutationObserver(sideGroups).observe($("tabs"), { subtree: true, attributes: true, attributeFilter: ["hidden"] }); sideGroups();
+}
+$("menuBtn").onclick = () => {
+  if (sideNarrow()) return sideOpen(!document.body.classList.contains("side-open"));
+  const min = document.body.classList.toggle("side-min"); localStorage.setItem("reidSideMin", min ? "1" : "0"); $("menuBtn").setAttribute("aria-expanded", String(!min));
+};
+$("sideShade").onclick = () => sideOpen(false);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("side-open")) { sideOpen(false); $("menuBtn").focus(); } });
+matchMedia("(max-width:900px)").addEventListener("change", () => sideOpen(false));
 document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(b.dataset.tab)));
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "money", "lead"].forEach((x) => show(x, x === t));
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "money", "lead"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", t === "inventory");
+  if (sideNarrow()) sideOpen(false);
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -950,6 +970,93 @@ $("rcvSave").onclick = async () => {
 $("rcvFind").oninput = drawReceiving;
 $("rcvClose").onclick = () => $("rcvDlg").close();
 
+// ---------- Inventory (Tyler 12/27). Counts follow Innergy until someone changes a part here. No prices. ----------
+let inv = { items: [], locations: [] }, invMode = "stock", invCat = "", invMax = 60, invIt = null, invOp = null, invId = null, invBusy = false;
+const INV_OPS = { used: ["Used some", "How many were used?"], count: ["Count it", "How many are in this bin right now?"], move: ["Move it", "How many moved?"], returned: ["Put back", "How many went back on the shelf?"], scrapped: ["Scrapped", "How many were thrown out?"] };
+const INV_DID = { received: "Received", used: "Used", count_adjust: "Counted", moved: "Moved", returned: "Put back", scrapped: "Scrapped", starting_count: "Starting count" };
+const invN = (n) => Number(n).toLocaleString([], { maximumFractionDigits: 2 });
+const invUnit = (i, n) => { const one = Number(n) === 1, u = (i.unit ?? "each").toLowerCase();
+  if (/^\d+'x\d+'/.test(i.size ?? "")) return `sheet${one ? "" : "s"} ${i.size}`;
+  return u === "linear foot" ? "ft" : u === "square foot" ? "sq ft" : u === "each" ? "" : one ? u : `${u}s`; };
+const invQty = (i, n) => `${invN(n)} ${invUnit(i, n)}`.trim();
+const invBinName = (b) => b?.name ? (b.area && b.area !== b.name ? `${b.name} (${b.area})` : b.name) : "No bin";
+async function loadInventory() { const d = await rpc("inventory_list"); d.items ??= []; d.locations ??= []; inv = d; drawInventory(); if ($("invDlg").open && invIt) { invIt = inv.items.find((i) => i.id === invIt.id) ?? invIt; invHave(); } }
+function drawInventory() {
+  const words = $("invFind").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const MODES = { stock: ["In stock", (i) => i.on_hand > 0], coming: ["On order", (i) => i.on_order > 0], out: ["Out", (i) => i.on_hand <= 0], diff: ["Differs from Innergy", (i) => i.innergy != null] };
+  const inCat = (i) => !invCat || (i.category ?? "Other") === invCat;
+  const hit = (i) => { const t = [i.name, i.part, i.maker, i.vendor, i.size, i.category, ...(i.bins ?? []).map((b) => `${b.name} ${b.area}`)].join(" ").toLowerCase(); return words.every((w) => t.includes(w)); };
+  const pool = inv.items.filter((i) => inCat(i) && hit(i));
+  if (invMode === "diff" && !inv.items.some(MODES.diff[1])) invMode = "stock";
+  fill($("invShow"), ...Object.entries(MODES).map(([k, [label, f]]) => { const n = pool.filter(f).length; if (k === "diff" && !inv.items.some(f)) return null;
+    return el("button", { className: `chip${invMode === k ? " on" : ""}`, textContent: `${label} (${n})`, onclick: () => { invMode = k; invMax = 60; drawInventory(); } }); }));
+  const cats = [...new Set(inv.items.map((i) => i.category ?? "Other"))].sort();
+  fill($("invCats"), ...["", ...cats].map((c) => el("button", { className: `chip${invCat === c ? " on" : ""}`, textContent: c ? c[0].toUpperCase() + c.slice(1) : "All kinds", onclick: () => { invCat = c; invMax = 60; drawInventory(); } })));
+  $("invAsOf").textContent = inv.innergy_at ? `Innergy's counts last came over ${when(inv.innergy_at)}. Tap a part to use, count or move it.` : "Tap a part to use, count or move it.";
+  const rows = pool.filter(MODES[invMode][1]);
+  $("invCount").textContent = `${rows.length} part${rows.length === 1 ? "" : "s"}${rows.length > invMax ? `, showing ${invMax}` : ""}`;
+  fill($("invList"), rows.length ? null : el("p", { className: "soft", textContent: "No parts match that." }), ...rows.slice(0, invMax).map((i) => el("button", { className: "card inv", onclick: () => openInv(i) },
+    /^https:\/\//i.test(i.photo ?? "") ? el("img", { src: i.photo, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => e.target.remove() }) : null,
+    el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: [i.part, (i.bins ?? []).map((b) => b.name ?? "no bin").join(", ")].filter(Boolean).join(" · ") })),
+    el("div", { className: "q" }, el("b", { textContent: invN(i.on_hand) }), ` ${invUnit(i, i.on_hand)}`,
+      i.on_order > 0 ? el("div", { className: "soft small", textContent: `${invN(i.on_order)} on order` }) : null,
+      i.innergy != null ? el("div", { className: "small neg", textContent: `Innergy says ${invN(i.innergy)}` }) : null))));
+  show("invMore", rows.length > invMax);
+}
+function invHave() {
+  const i = invIt, bins = i.bins ?? [];
+  fill($("invHave"), el("p", {}, el("b", { style: "font-size:22px", textContent: invQty(i, i.on_hand) }), " on hand"),
+    ...bins.map((b) => el("div", { className: "inv-bin" }, el("span", { textContent: invBinName(b) }), el("b", { textContent: invQty(i, b.qty) }))),
+    i.innergy != null ? el("p", { className: "small" }, el("span", { className: "neg", textContent: `Innergy says ${invQty(i, i.innergy)}. ` }),
+      inv.can_enter ? el("button", { className: "link", textContent: "Use Innergy's number", onclick: () => invSend({ op: "innergy" }) }) : null) : null);
+}
+async function invDetail() {
+  const i = invIt, d = await rpc("inventory_item", { p_item: i.id }); if (invIt?.id !== i.id) return;
+  fill($("invOrders"), ...(d.orders.length ? [el("h3", { textContent: "On the way" }), ...d.orders.map((o) => el("div", { className: "inv-bin" }, el("span", { textContent: `${o.po_number} ${o.vendor ?? ""}` }),
+    el("span", { textContent: `${invN(o.qty)}${o.expected_at ? `, expected ${fmtDate(o.expected_at)}` : ", no date given"}` })))] : []));
+  fill($("invMoves"), ...(d.moves.length ? d.moves.map((m) => el("div", { className: "inv-bin small" }, el("span", {}, `${INV_DID[m.reason] ?? m.reason} · ${m.bin ?? "no bin"}`,
+    el("div", { className: "soft", textContent: [when(m.at), m.who, m.job, m.reason === "starting_count" ? null : m.notes].filter(Boolean).join(" · ") })), el("b", { textContent: `${m.qty > 0 ? "+" : ""}${invN(m.qty)}` }))) : [el("p", { className: "soft small", textContent: "Nothing yet." })]));
+}
+function openInv(i) {
+  invIt = i; invOp = null; $("invMsg").textContent = ""; show("invForm", false);
+  $("invTitle").textContent = i.name; $("invInfo").textContent = [i.part, i.maker && `maker # ${i.maker}`, i.category, i.vendor && `from ${i.vendor}`].filter(Boolean).join(" · ");
+  invHave(); $("invOrders").replaceChildren(); $("invMoves").replaceChildren(el("p", { className: "soft small", textContent: "Loading…" }));
+  invActs(); if (!$("invDlg").open) $("invDlg").showModal();
+  invDetail().catch((e) => { $("invMsg").textContent = e.message; });
+}
+function invActs() {
+  const some = invIt.on_hand > 0;
+  fill($("invActs"), ...(inv.can_enter ? Object.entries(INV_OPS).filter(([k]) => some || k === "count" || k === "returned").map(([k, [label]]) => el("button", { className: `chip${invOp === k ? " on" : ""}`, textContent: label, onclick: () => invPick(k) })) : []));
+}
+function invPick(op) {
+  invOp = op; invId = crypto.randomUUID(); invActs(); show("invForm"); $("invMsg").textContent = "";
+  const have = invIt.bins ?? [], opt = (l, extra = "") => el("option", { value: l.id ?? "", textContent: invBinName(l) + extra });
+  const others = inv.locations.filter((l) => !have.some((b) => b.id === l.id));
+  $("invWhat").textContent = { used: "Takes them out of stock.", count: "Sets this bin to what you counted.", move: "Same total, different bin.", returned: "Adds them back to stock.", scrapped: "Takes them out of stock as waste." }[op];
+  $("invQtyL").firstElementChild.textContent = INV_OPS[op][1]; $("invQty").value = $("invJob").value = $("invNote").value = "";
+  fill($("invBin"), ...have.map((b) => opt(b, ` · ${invQty(invIt, b.qty)}`)), ...(["count", "returned"].includes(op) ? [have.length ? null : el("option", { value: "", textContent: "Pick a bin" }), ...others.map((l) => opt(l))] : []));
+  fill($("invTo"), el("option", { value: "", textContent: "Pick a bin" }), ...inv.locations.map((l) => opt(l)));
+  show("invToL", op === "move"); show("invJobL", ["used", "returned", "scrapped"].includes(op)); $("invQty").focus();
+}
+async function invSend(p) {
+  if (invBusy) return; invBusy = true; $("invSave").disabled = true; $("invMsg").textContent = "";
+  try {
+    const r = await rpc("inventory_save", { p: { id: p.op === "innergy" ? crypto.randomUUID() : invId, item: invIt.id, ...p } });
+    toast(r.same ? "Count matches. Nothing to change." : r.on_hand != null ? `Saved. ${invQty(invIt, r.on_hand)} on hand.` : "Saved.");
+    invOp = null; show("invForm", false); await loadInventory(); invActs(); await invDetail();
+  } catch (e) { $("invMsg").textContent = e.message; } finally { invBusy = false; $("invSave").disabled = false; }
+}
+$("invSave").onclick = () => {
+  const v = $("invQty").value;
+  if (v === "" || Number(v) < 0 || (Number(v) === 0 && invOp !== "count")) { $("invMsg").textContent = "Type how many."; return; }
+  if (!$("invBin").value && !(invIt.bins ?? []).some((b) => !b.id)) { $("invMsg").textContent = "Pick a bin."; return; }
+  if (invOp === "move" && !$("invTo").value) { $("invMsg").textContent = "Pick the bin it moved to."; return; }
+  invSend({ op: invOp, qty: Number(v), bin: $("invBin").value || null, to: invOp === "move" ? $("invTo").value : null, job: $("invJobL").hidden ? null : $("invJob").value, note: $("invNote").value });
+};
+$("invFind").oninput = () => { invMax = 60; drawInventory(); };
+$("invMore").onclick = () => { invMax += 120; drawInventory(); };
+$("invClose").onclick = () => $("invDlg").close();
+
 // ---------- How long will it take? ----------
 const wk = (days) => days == null ? "–" : days < 9 ? `${Math.round(days)} work days` : `${(days / 6).toFixed(1)} weeks`;
 function estText(e) {
@@ -1046,6 +1153,7 @@ function openFromLink() {
   else if (location.hash === "#needs") tab("needs");
   else if (location.hash === "#buying") tab("buying");
   else if (location.hash === "#receiving") tab("receiving");
+  else if (location.hash === "#inventory") tab("inventory");
   if (location.hash) history.replaceState(null, "", location.pathname);
 }
 window.addEventListener("hashchange", () => { if (state.me) openFromLink(); });

@@ -6,9 +6,25 @@ h1,h2,h3{font-family:"Red Hat Display",sans-serif;line-height:1.2}
 h2{font-size:20px;margin:24px 0 10px}h3{font-size:16px;margin:16px 0 6px}
 .bar{background:var(--band);color:#fff;display:flex;align-items:center;gap:16px;padding:10px 16px;position:sticky;top:0;z-index:5}
 .brand{font:700 22px "Red Hat Display",sans-serif}
-.bar nav{display:flex;gap:4px;flex:1;overflow-x:auto;scrollbar-width:thin}.bar nav button{flex:none;white-space:nowrap}.who{flex:none}
-.bar nav button{background:none;border:0;color:#c9d3ea;font:inherit;font-weight:600;font-size:15px;padding:8px 12px;border-radius:8px;cursor:pointer}
-.bar nav button.on{background:#ffffff22;color:#fff}
+.bar{height:56px}.who{flex:none;white-space:nowrap}
+/* Side menu, like Innergy's (Tyler 12/27). Wide screens: always there, the menu button shrinks it to icons. Narrow: slides in. */
+.menu-btn{background:none;border:0;color:#fff;padding:6px;border-radius:8px;cursor:pointer;line-height:0}.menu-btn:hover{background:#ffffff22}
+.menu-btn svg,.side svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.side{position:fixed;left:0;top:56px;bottom:0;width:216px;background:var(--band);padding:8px;overflow-y:auto;scrollbar-width:thin;z-index:6;display:flex;flex-direction:column;gap:2px}
+.side[hidden],.side-shade[hidden]{display:none}
+.side button{display:flex;align-items:center;gap:12px;flex:none;width:100%;background:none;border:0;color:#c9d3ea;font:inherit;font-weight:600;font-size:15px;text-align:left;padding:9px 12px;border-radius:8px;cursor:pointer;position:relative}
+.side button[hidden]{display:none}.side button:hover{background:#ffffff14;color:#fff}.side button.on{background:#ffffff22;color:#fff;box-shadow:inset 3px 0 0 var(--accent)}
+.side .count{margin-left:auto}.side .grp{font-size:12px;font-weight:600;color:#93a3c8;padding:12px 12px 4px}.side .grp:first-child{padding-top:4px}.side .grp[hidden]{display:none}
+.side-shade{position:fixed;inset:56px 0 0;background:#0007;z-index:5}
+@media (min-width:901px){body.has-side main{margin-left:max(216px,calc((100vw - 860px + 216px)/2))}
+  body.has-side.side-min main{margin-left:max(62px,calc((100vw - 860px + 62px)/2))}
+  body.has-side.wide main{max-width:1100px;margin-left:max(216px,calc((100vw - 1100px + 216px)/2))}body.has-side.side-min.wide main{margin-left:max(62px,calc((100vw - 1100px + 62px)/2))}
+  .side-min .side{width:62px}.side-min .side .lbl{display:none}.side-min .side .grp{font-size:0;padding:0;margin:6px 8px;border-top:1px solid #ffffff2e}.side-min .side .grp:first-child{display:none}
+  .side-min .side .count{position:absolute;right:2px;top:1px;font-size:10px;padding:0 5px}.side-shade{display:none}}
+@media (max-width:900px){.side{width:min(270px,84vw);transform:translateX(-102%);visibility:hidden;transition:transform .18s,visibility .18s;box-shadow:4px 0 18px #0006}.side button{padding:12px;font-size:16px}
+  .side-open .side{transform:none;visibility:visible}}
+@media (prefers-reduced-motion:reduce){.side{transition:none}}
+@media (max-width:480px){.bar{gap:10px;padding:10px 12px}.who #whoName{display:none}}
 .who{margin-left:auto;font-size:14px;color:#c9d3ea}
 main{max-width:860px;margin:0 auto;padding:12px 16px 80px}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:8px 0}
@@ -206,6 +222,9 @@ body.big-ui .task .title{font-size:1.15em}
 .msg-body{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
 .msg-text{white-space:pre-wrap;font:inherit;max-height:60vh;overflow:auto;background:light-dark(#fafafa,#1b1c20);padding:8px;border-radius:6px}
 .mb-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}
-@media (max-width:900px){.bar{flex-wrap:wrap;gap:4px 12px}.bar nav{order:3;flex:1 0 100%}}
 .rcv-po{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}.rcv-po:hover{border-color:var(--blue)}
 .rcv-line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.rcv-line img{width:64px;height:64px;object-fit:contain;background:#fff;border-radius:8px}.rcv-line .body{flex:1 1 200px}.rcv-n input{width:110px}
+.inv{display:flex;gap:12px;align-items:center;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer;padding:10px 14px;margin:6px 0}.inv:hover{border-color:var(--blue)}
+.inv .body{flex:1}.inv .q{text-align:right;flex:none;max-width:40%}.inv .q b{font-size:18px;font-variant-numeric:tabular-nums}.inv img,.inv-photo{width:52px;height:52px;object-fit:contain;background:#fff;border-radius:8px;flex:none}
+.inv-bin{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line)}#invForm .row>label{flex:1 1 130px}
+#invForm label[hidden]{display:none}

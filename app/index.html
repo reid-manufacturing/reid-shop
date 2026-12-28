@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261227d">
+<meta name="build" content="20261227e">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261227d">
+<link rel="stylesheet" href="app.css?v=20261227e">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -468,6 +468,7 @@
   <div id="rcvLines"></div>
   <label>Packing slip # (optional) <input id="rcvSlip" autocomplete="off"></label>
   <label>Anything wrong? (optional) <textarea id="rcvNotes" rows="2" placeholder="Short, wrong color, box crushed…"></textarea></label>
+  <label id="rcvLabelsL">Labels for the boxes <select id="rcvLabels"><option value="each">One for each item</option><option value="one">One label, it's all in one box</option><option value="none">No labels</option></select></label>
   <p id="rcvMsg" class="warn" role="alert"></p>
   <div class="row end"><button id="rcvSave" class="btn ok">Save</button></div>
 </dialog>
@@ -504,12 +505,33 @@
 
 <dialog id="puDlg" class="page">
   <div class="row between"><h2 id="puTitle" style="margin:0"></h2><button id="puClose" class="link noprint">Close</button></div>
+  <img id="puQr" class="pu-qr" alt="" hidden>
   <p id="puInfo" class="soft small"></p>
   <div class="row noprint"><button id="puPrint" class="btn ghost">Print this list</button><button id="puAll" class="btn ghost" hidden>Check everything</button><button id="puScan" class="btn ghost" hidden>Scan parts</button></div>
   <div id="puLines"></div>
   <p id="puMsg" class="warn" role="alert"></p>
   <div class="row end noprint"><button id="puSave" class="btn ok" hidden>Mark pulled</button></div>
   <div id="puSaves" class="noprint"></div>
+</dialog>
+
+<dialog id="lblDlg" class="page">
+  <div class="row between"><h2 id="lblTitle" style="margin:0"></h2><button id="lblClose" class="link">Close</button></div>
+  <p class="soft small">Stick each one on its box and set it on the receiving shelf. To put it away: Scan, the box, then the shelf.</p>
+  <div class="row"><button id="lblPrint" class="btn ok">Print</button></div>
+  <div id="lblBody"></div>
+</dialog>
+
+<dialog id="outDlg" class="page">
+  <div class="row between"><h2 id="outTitle" style="margin:0">Check out</h2><button id="outClose" class="link">Close</button></div>
+  <p id="outWhat"></p>
+  <label id="outBinL">From <select id="outBin"></select></label>
+  <label>How many are you taking? <input id="outQty" type="number" min="0" step="any" inputmode="decimal"></label>
+  <h3>Which work order?</h3>
+  <div class="row"><button id="outScan" class="btn">Scan the work order</button></div>
+  <label>Or type it <input id="outFind" autocomplete="off" placeholder="261526-01 or 26-1526"></label>
+  <div id="outHits"></div>
+  <p id="outMsg" class="warn" role="alert"></p>
+  <div class="row end"><button id="outSave" class="btn ok" disabled>Check out</button></div>
 </dialog>
 
 <dialog id="binDlg" class="page">
@@ -597,6 +619,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261227d"></script>
+<script type="module" src="app.js?v=20261227e"></script>
 </body>
 </html>

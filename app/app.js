@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227d";
+const BUILD = "20261227e";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -531,6 +531,7 @@ async function openJob(id, quiet = false) {
   jobFlows(j, d.tasks);
   jobNotes(id);
   $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for this job", onclick: () => showQr(`${j.job_number} ${j.name ?? ""}`, [{ label: `${j.job_number} ${j.name ?? ""}`, url: `${APP_URL}#job=${j.id}` }]) }));
+  if (d.work_orders.length) $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for its work orders", onclick: () => showQr(`Work orders for ${j.job_number}`, d.work_orders.map((w) => ({ label: w.wo_number, sub: w.name ?? "", url: `${APP_URL}#wo=${encodeURIComponent(w.wo_number)}` }))) }));
   rpc("job_forecast", { p_job: id }).then((f) => $("jForecast").replaceChildren(...(f ? [forecastLine(f)] : []))).catch(() => $("jForecast").replaceChildren());
   $("jNewTask").onclick = () => { $("newTask").onclick(); $("nJob").value = j.job_number; };
   if (!$("jobDlg").open) $("jobDlg").showModal();
@@ -934,6 +935,7 @@ function drawReceiving() {
     ...rec.map((r) => el("div", { className: "card" }, el("b", { textContent: r.po_number }), ` ${r.vendor}`,
       el("div", { className: "soft small", textContent: [r.in_app ? when(r.at) : fmtDate(r.at.slice(0, 10)), r.by ?? "in Innergy", r.slip && `slip ${r.slip}`].filter(Boolean).join(" · ") }),
       el("div", { className: "small", textContent: (r.lines ?? []).map((l) => `${Number(l.qty)} × ${l.description.slice(0, 60)}${l.damaged > 0 ? ` (${Number(l.damaged)} damaged)` : ""}`).join(", ") }),
+      r.boxes > 0 ? el("button", { className: "link small", textContent: `Print ${r.boxes === 1 ? "its label" : `${r.boxes} labels`}`, onclick: () => rpc("box_labels", { p_receipt: r.id, p_bin: null }).then((b) => b.length ? boxPrint(b) : toast("No boxes left on that one.")).catch((e) => toast(e.message)) }) : null,
       r.in_app && r.by === state.me.name && Date.now() - Date.parse(r.at) < 864e5 ? el("button", { className: "link small", textContent: "Undo", onclick: async (e) => {
         if (!confirm(`Undo receiving ${r.po_number}? The counts go back to zero.`)) return; e.target.disabled = true;
         try { await rpc("receiving_undo", { p_receipt: r.id }); toast("Undone."); } catch (er) { toast(er.message); } loadReceiving(); } }) : null)));
@@ -950,12 +952,13 @@ function openReceive(p, filled) {
       el("div", { className: "soft small", textContent: [l.part, `ordered ${qtyTxt(l.qty, l.unit)}`, l.got > 0 ? `${Number(l.got)} already here` : null].filter(Boolean).join(" · ") })),
     l.left > 0 && can ? el("div", { className: "row rcv-n" },
       el("label", { textContent: `Came in (of ${Number(l.left)})` }, el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", className: "rq" })),
-      el("label", { textContent: "Damaged" }, el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", className: "rd" }))) : el("span", { className: "pill", textContent: l.left > 0 ? `${Number(l.left)} still coming` : "all here" }))));
+      el("label", { textContent: "Damaged" }, el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", className: "rd" })),
+      el("label", { textContent: "In how many boxes" }, el("input", { type: "number", min: 1, max: 40, step: 1, inputMode: "numeric", value: 1, className: "rb" }))) : el("span", { className: "pill", textContent: l.left > 0 ? `${Number(l.left)} still coming` : "all here" }))));
   let i = 0; const need = p.lines.filter((l) => l.left > 0);
   $("rcvLines").querySelectorAll(".rcv-n").forEach((n) => { n.dataset.line = need[i].id; n.dataset.left = need[i].left; i++; });
   if (!p.lines.length) $("rcvMsg").textContent = "No items are listed on this order yet, so there's nothing to count. Tell the buyer.";
   else if (!rcv.can_enter) $("rcvMsg").textContent = "You can look, but you aren't set up to receive. Ask Tyler.";
-  show("rcvAll", can); show("rcvSave", can);
+  show("rcvAll", can); show("rcvSave", can); show("rcvLabelsL", can); $("rcvLabels").value = "each"; $("rcvLines").classList.remove("no-boxes");
   if (filled && can) {
     for (const n of $("rcvLines").querySelectorAll(".rcv-n")) { const f = filled.items.find((i) => i.line === n.dataset.line); if (f) { n.querySelector(".rq").value = f.qty; if (f.damaged) n.querySelector(".rd").value = f.damaged; } }
     $("rcvSlip").value = filled.slip || ""; $("rcvNotes").value = filled.note || "";
@@ -965,20 +968,32 @@ function openReceive(p, filled) {
 $("rcvAll").onclick = () => { $("rcvMsg").textContent = ""; $("rcvLines").querySelectorAll(".rcv-n").forEach((n) => { n.querySelector(".rq").value = Number(n.dataset.left); }); };
 $("rcvSave").onclick = async () => {
   if (rcvSaving) return;
-  const rows = [...$("rcvLines").querySelectorAll(".rcv-n")].map((n) => ({ line: n.dataset.line, left: Number(n.dataset.left), qty: Number(n.querySelector(".rq").value || 0), damaged: Number(n.querySelector(".rd").value || 0) })).filter((r) => r.qty || r.damaged);
+  const rows = [...$("rcvLines").querySelectorAll(".rcv-n")].map((n) => ({ line: n.dataset.line, left: Number(n.dataset.left), qty: Number(n.querySelector(".rq").value || 0), damaged: Number(n.querySelector(".rd").value || 0), boxes: Number(n.querySelector(".rb").value || 1) })).filter((r) => r.qty || r.damaged);
   if (!rows.length) { $("rcvMsg").textContent = "Type how many came in, or tap Everything came in."; return; }
   if (rows.some((r) => r.damaged > r.qty)) { $("rcvMsg").textContent = "Count damaged ones in \"Came in\" too. Damaged can't be more than what came in."; return; }
   const over = rows.some((r) => r.qty > r.left);
   if (over && !confirm("That's more than we ordered. Save it anyway?")) return;
   rcvSaving = true; $("rcvSave").disabled = true; $("rcvMsg").textContent = "";
   try {
-    const r = await rpc("receiving_save", { p: { id: rcvId, po: rcvPO.id, lines: rows.map(({ line, qty, damaged }) => ({ line, qty, damaged })), slip: $("rcvSlip").value, notes: $("rcvNotes").value, over } });
+    const r = await rpc("receiving_save", { p: { id: rcvId, po: rcvPO.id, labels: $("rcvLabels").value, lines: rows.map(({ line, qty, damaged, boxes }) => ({ line, qty, damaged, boxes })), slip: $("rcvSlip").value, notes: $("rcvNotes").value, over } });
     $("rcvDlg").close(); $("rcvFind").value = "";
     toast(r.status === "received" ? `${rcvPO.po_number} is all here.` : `Saved. ${rcvPO.po_number} still has items coming.`);
-    loadReceiving().catch((e) => toast(e.message));
+    loadReceiving().catch((e) => toast(e.message)); if (r.boxes?.length) boxPrint(r.boxes, true).catch((e) => toast(e.message));
   } catch (e) { $("rcvMsg").textContent = e.message; } finally { rcvSaving = false; $("rcvSave").disabled = false; }
 };
 $("rcvFind").oninput = drawReceiving;
+$("rcvLabels").onchange = () => $("rcvLines").classList.toggle("no-boxes", $("rcvLabels").value !== "each");
+// Box labels: 4 x 3 in, one per page, for the label printers. The box sits on the receiving shelf until someone scans it and then its shelf.
+async function boxPrint(boxes, now) {
+  QR = QR ?? (await import("https://esm.sh/qrcode@1.5.4")).default; boxes = boxes.filter((b) => b.lines?.length);
+  $("lblTitle").textContent = `${boxes.length} box label${boxes.length === 1 ? "" : "s"}`;
+  fill($("lblBody"), ...(await Promise.all(boxes.map(async (b) => el("div", { className: "blbl" }, el("img", { src: await QR.toDataURL(`${APP_URL}#bin=${b.id}`, { width: 420, margin: 1 }), alt: "" }),
+    el("div", { className: "blbl-t" }, el("div", { className: "blbl-no", textContent: binNo(b) }), el("div", { className: "blbl-po", textContent: b.po }), el("div", { textContent: b.vendor ?? "" }), el("div", { textContent: b.job ? `Job ${b.job}` : "" }), el("div", { textContent: `In ${fmtDate(ymd(new Date(b.came)))}` })),
+    el("div", { className: `blbl-w${b.lines.length > 2 ? " many" : ""}` }, ...b.lines.slice(0, 4).map((l) => el("div", {}, el("b", { textContent: qtyTxt(l.qty, l.unit) }), ` ${l.description}`)), b.lines.length > 4 ? el("div", { textContent: `and ${b.lines.length - 4} more` }) : null))))));
+  $("lblDlg").showModal(); if (now && !matchMedia("(pointer: coarse)").matches) { await Promise.all([...$("lblBody").querySelectorAll("img")].map((i) => i.decode().catch(() => {}))); $("lblPrint").click(); }
+}
+$("lblPrint").onclick = () => { document.body.classList.add("printing-lbl"); window.print(); setTimeout(() => document.body.classList.remove("printing-lbl"), 500); };
+$("lblClose").onclick = () => $("lblDlg").close();
 $("rcvClose").onclick = () => $("rcvDlg").close();
 
 // ---------- Inventory (Tyler 12/27). Counts follow Innergy until someone changes a part here. No prices. ----------
@@ -991,8 +1006,9 @@ const invUnit = (i, n) => { const one = Number(n) === 1, u = (i.unit ?? "each").
   return u === "linear foot" ? "ft" : u === "square foot" ? "sq ft" : u === "each" ? "" : one ? u : `${u}s`; };
 const invQty = (i, n) => `${invN(n)} ${invUnit(i, n)}`.trim();
 const binNo = (b) => b?.no ? `B-${String(b.no).padStart(4, "0")}` : b?.name ?? "";
-const atShort = (a) => String(a ?? "").replace(/^BLD\d+-[A-Z]+-[A-Z]+-/, "");
-const invBinName = (b) => b?.at ? `${binNo(b)} at ${atShort(b.at)}` : b?.name ? (b.area && b.area !== b.name ? `${b.name} (${b.area})` : b.name) : "No bin";
+const atText = (a) => a === "RECEIVING" ? "on the receiving shelf" : `at ${atShort(a)}`;
+const atShort = (a) => a === "RECEIVING" ? "Receiving shelf" : String(a ?? "").replace(/^BLD\d+-[A-Z]+-[A-Z]+-/, "");
+const invBinName = (b) => b?.at ? `${binNo(b)} ${atText(b.at)}` : b?.name ? (b.area && b.area !== b.name ? `${b.name} (${b.area})` : b.name) : "No bin";
 async function loadInventory() { const d = await rpc("inventory_list"); d.items ??= []; d.locations ??= []; inv = d; drawInventory(); if ($("invDlg").open && invIt) { invIt = inv.items.find((i) => i.id === invIt.id) ?? invIt; invHave(); } }
 function drawInventory() {
   const words = $("invFind").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -1039,7 +1055,7 @@ function openInv(i) {
 }
 function invActs() {
   const some = invIt.on_hand > 0;
-  fill($("invActs"), ...(inv.can_enter ? Object.entries(INV_OPS).filter(([k]) => some || k === "count" || k === "returned").map(([k, [label]]) => el("button", { className: `chip${invOp === k ? " on" : ""}`, textContent: label, onclick: () => invPick(k) })) : []));
+  fill($("invActs"), inv.can_enter && some ? el("button", { className: "chip strong", textContent: "Check out to a work order", onclick: () => openOut(invIt) }) : null, ...(inv.can_enter ? Object.entries(INV_OPS).filter(([k]) => some || k === "count" || k === "returned").map(([k, [label]]) => el("button", { className: `chip${invOp === k ? " on" : ""}`, textContent: label, onclick: () => invPick(k) })) : []));
 }
 function invPick(op) {
   invOp = op; invId = crypto.randomUUID(); invActs(); show("invForm"); $("invMsg").textContent = "";
@@ -1175,6 +1191,8 @@ async function openPull(o) {
   const d = await rpc("pull_order", { p_order: o.id }); puIt = o; puD = d; puId = crypto.randomUUID(); puQty.clear(); puHit = null; $("puMsg").textContent = "";
   $("puTitle").textContent = o.name; $("puInfo").textContent = [o.job && `${o.job} ${o.job_name ?? ""}`, o.made_at && `made ${fmtDate(ymd(new Date(o.made_at)))}`].filter(Boolean).join(" · ");
   drawPull(); if (!$("puDlg").open) $("puDlg").showModal();
+  // The printed list carries its own code, so parts can be checked out to it by scanning.
+  show("puQr", false); (async () => { QR = QR ?? (await import("https://esm.sh/qrcode@1.5.4")).default; const u = await QR.toDataURL(`${APP_URL}#wo=mv:${o.id}`, { width: 300, margin: 1 }); if (puIt === o) { $("puQr").src = u; show("puQr", true); } })().catch(() => {});
 }
 const puLeft = (l) => Math.max(0, Number(l.qty) - Number(l.pulled));
 function drawPull() {
@@ -1223,7 +1241,7 @@ async function scanReader() {
 function scanStop() { scanRun++; scanStream?.getTracks().forEach((t) => t.stop()); scanStream = null; $("scanVid").srcObject = null; }
 async function openScan(mode = "go") {
   scanMode = mode; scanLast = ""; $("scanMsg").textContent = ""; $("scanFound").replaceChildren(); $("scanText").value = "";
-  $("scanTitle").textContent = mode === "pull" ? "Scan the parts you're pulling" : mode === "place" ? `Scan where ${binNo(binIt)} goes` : "Scan"; $("scanHint").textContent = "Starting the camera…"; show("scanCam", true);
+  $("scanTitle").textContent = mode === "pull" ? "Scan the parts you're pulling" : mode === "place" ? `Scan where ${binNo(binIt)} goes` : mode === "wo" ? "Scan the work order" : "Scan"; scanQuick = false; $("scanHint").textContent = "Starting the camera…"; show("scanCam", true);
   if (!$("scanDlg").open) $("scanDlg").showModal();
   const run = ++scanRun; if (mode === "go") Promise.all([kb ? null : kbLoad(), $("inventoryTab").hidden ? null : loadInventory()]).catch(() => {});
   try {
@@ -1245,18 +1263,29 @@ function scanFindPart(code) {
   const same = inv.items.filter((i) => skey(i.part) === k || skey(i.maker) === k); if (same.length) return same;
   return k.length >= 6 ? inv.items.filter((i) => skey(i.name).includes(k)) : [];
 }
+// Box off the receiving shelf: scan the box, then the shelf, and it's ready for the next box.
+let scanQuick = false, scanBox = null;
+function scanPlace(box) { binIt = scanBox = box; scanMode = "place"; scanQuick = true; $("scanTitle").textContent = `Scan where ${binNo(box)} goes`; $("scanMsg").textContent = ""; scanHolding(); }
+function scanHolding() { if (!scanQuick) return; const b = scanBox; fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `Got ${binNo(b)}. Now scan the shelf.` }), ...b.lines.slice(0, 3).map((l) => el("div", { className: "small", textContent: `${qtyTxt(l.qty, l.unit)} ${l.description}` })),
+  el("button", { className: "link small", textContent: "Open this box instead", onclick: () => { scanStop(); $("scanDlg").close(); openBin(b.id).catch((e) => toast(e.message)); } }))); }
 async function scanGot(raw) {
   const t = String(raw).trim(), up = t.toUpperCase(); if (!t) return; $("scanMsg").textContent = ""; $("scanFound").replaceChildren();
   const done = () => { scanStop(); $("scanDlg").close(); }, card = up.match(/(?:^|\/|=)(KB\d{5})(?:$|[?#&/])/)?.[1], ours = t.startsWith(APP_URL) ? t.slice(APP_URL.length) : null, link = new URLSearchParams((ours ?? "").replace(/^\??#/, ""));
   if (!kb) await kbLoad().catch(() => {}); if (!inv.items.length && !$("inventoryTab").hidden) await loadInventory().catch(() => {});
   const c = card ? kb?.cards.find((x) => x.card === card) : null;
-  const spot = (link.get("loc") ?? up).toUpperCase(), isSpot = /^BLD\d+-/.test(spot);
-  if (scanMode === "place") {
-    if (!isSpot) { $("scanMsg").textContent = "That isn't a location label. Scan the one on the shelf."; return; }
-    await rpc("bin_place", { p_bin: binIt.id, p_address: spot }).then(async () => { const b = binIt; done(); await openBin(b.id); toast(`${binNo(b)} is at ${atShort(spot)}.`); }, (e) => { $("scanMsg").textContent = e.message; }); return;
-  }
+  const spot = (link.get("loc") ?? up).toUpperCase(), isSpot = /^BLD\d+-/.test(spot) || spot === "RECEIVING";
+  const bn = Number(up.match(/^(?:BIN\s+)?B-?0*(\d{1,5})$/)?.[1]), binId = link.get("bin") ?? (bn ? inv.locations.find((l) => l.no === bn)?.id : null);
+  if (scanMode === "wo") return outFound(link.get("wo") ?? link.get("job") ?? t);
+  if (scanMode === "place" && !(binId && binId === binIt.id)) {
+    const at = isSpot ? spot : inv.locations.find((l) => l.id === binId && !l.box)?.at; // a shelf label, or a bin that lives on that shelf
+    if (binId && !at) { const other = (await rpc("box_labels", { p_receipt: null, p_bin: binId }))[0]; if (other?.full) return scanPlace(other); }
+    if (!at) { $("scanMsg").textContent = "That isn't a shelf label. Scan the one on the shelf."; scanHolding(); return; }
+    try { await rpc("bin_place", { p_bin: binIt.id, p_address: at }); } catch (e) { $("scanMsg").textContent = e.message; scanHolding(); return; }
+    const was = binIt; if (!scanQuick) { done(); await openBin(was.id); toast(`${binNo(was)} is ${atText(at)}.`); return; }
+    scanMode = "go"; $("scanTitle").textContent = "Scan"; fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `✓ ${binNo(was)} is ${atText(at)}` }), el("div", { textContent: "Scan the next box, or close if you're done." }))); loadInventory().catch(() => {}); return;
+  } else if (scanMode === "place") { scanHolding(); return; }
   if (scanMode === "pull") {
-    const ids = link.get("part") ? [link.get("part")] : c?.item ? [c.item] : scanFindPart(t).map((i) => i.id), k = skey(c?.part ?? t);
+    const ids = link.get("part") ? [link.get("part")] : binId ? inv.items.filter((i) => (i.bins ?? []).some((b) => b.id === binId)).map((i) => i.id) : c?.item ? [c.item] : scanFindPart(t).map((i) => i.id), k = skey(c?.part ?? t);
     const l = puD.lines.find((x) => (card && x.card === card) || (x.item && ids.includes(x.item)) || (k.length >= 4 && skey(x.part) === k));
     if (!l) { $("scanMsg").textContent = `${c?.name ?? (link.get("part") ? "That part" : t)} isn't on this pull list.`; return; }
     if (puLeft(l) <= 0) { $("scanMsg").textContent = `${l.name} is already pulled.`; return; }
@@ -1265,11 +1294,17 @@ async function scanGot(raw) {
     fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `✓ ${l.name}` }), el("div", { textContent: `Take ${invN(puQty.get(l.key))}${l.bins ? ` from ${l.bins}` : ""}. ${puQty.size} checked. Scan the next one, or close to finish.` }))); return;
   }
   if (card) { if (!c) { $("scanMsg").textContent = `Card ${card} isn't in the list.`; return; } done(); return openKb(c); }
+  if (binId) {
+    const box = (await rpc("box_labels", { p_receipt: null, p_bin: binId }).catch(() => []))[0];
+    if (box && (!box.full || !box.active)) { $("scanMsg").textContent = `${binNo(box)} is empty. Peel the label off.`; return; }
+    if (box?.at === "RECEIVING" && (inv.can_enter || rcv.can_enter)) return scanPlace(box);
+    done(); return openBin(binId).catch((e) => toast(e.message));
+  }
   if (isSpot) { done(); return openLoc(spot).catch((e) => toast(e.message)); }
   if (ours != null && ours.includes("#")) { done(); location.hash = ours.slice(ours.indexOf("#")); return; }
   const po = up.match(/^(?:PO[- ]?)?(\d{6})$/)?.[1];
   if (po) { await loadReceiving().catch(() => {}); const p = rcv.open?.find((x) => x.po_number === `PO-${po}`); if (p) { done(); return openReceive(p); } if (/^PO/.test(up)) { $("scanMsg").textContent = `PO-${po} isn't waiting to be received.`; return; } }
-  const bn = Number(up.match(/^(?:BIN\s+)?B-?0*(\d{1,5})$/)?.[1]), bins = inv.locations.filter((l) => l.area && ((bn && l.no === bn) || l.name.toUpperCase() === up.replace(/^BIN\s+/, ""))); if (bins.length) { done(); return openBin(bins[0].id); }
+  const bins = inv.locations.filter((l) => l.area && l.name.toUpperCase() === up.replace(/^BIN\s+/, "")); if (bins.length) { done(); return openBin(bins[0].id); }
   const parts = scanFindPart(t), k = skey(t), cards = (kb?.cards ?? []).filter((x) => !x.old && k.length >= 4 && skey(x.part) === k);
   if (parts.length === 1) { done(); return openInv(parts[0]); }
   if (!parts.length && cards.length === 1) { done(); return openKb(cards[0]); }
@@ -1284,9 +1319,37 @@ $("scanDlg").addEventListener("close", scanStop);
 document.addEventListener("visibilitychange", () => { if (document.hidden && $("scanDlg").open) $("scanDlg").close(); });
 $("scanText").onkeydown = (e) => { if (e.key !== "Enter") return; e.preventDefault(); const v = $("scanText").value; $("scanText").value = ""; scanGot(v).catch((x) => { $("scanMsg").textContent = x.message; }); };
 
+// ---------- Check out to a work order: scan the box or part, type how many, scan the work order. ----------
+let outIt = null, outTo = null, outId = null, outBusy = false, outSeq = 0;
+function openOut(i, bin) {
+  outIt = i; outTo = null; outId = crypto.randomUUID(); const bins = (i.bins ?? []).filter((b) => b.qty > 0).sort((a, b) => b.qty - a.qty);
+  $("outWhat").textContent = i.name; fill($("outBin"), ...bins.map((b) => el("option", { value: b.id ?? "", textContent: `${invBinName(b)}: ${invQty(i, b.qty)}` }))); if (bin) $("outBin").value = bin; show("outBinL", bins.length > 1);
+  $("outQty").value = $("outFind").value = $("outMsg").textContent = ""; $("outHits").replaceChildren(); outUpd(); $("outDlg").showModal(); $("outQty").focus();
+}
+const outUpd = () => { $("outSave").disabled = outBusy || !outTo || !(Number($("outQty").value) > 0); };
+const outWords = (w) => [w.kind === "pull" ? "Hardware list" : w.kind === "wo" ? "Work order" : "Whole job", w.kind !== "job" && w.job, w.job_name].filter(Boolean).join(" · ");
+function outPick(w) { outTo = w; fill($("outHits"), el("div", { className: "card scan-ok" }, el("b", { textContent: `✓ ${w.name}` }), el("div", { className: "soft small", textContent: outWords(w) }))); $("outMsg").textContent = ""; outUpd(); }
+async function outLook(t) {
+  const s = ++outSeq; outTo = null; outUpd(); const r = await rpc("wo_find", { p_text: t }); if (s !== outSeq) return; $("outMsg").textContent = "";
+  if (r.length === 1) return outPick(r[0]);
+  fill($("outHits"), r.length ? el("p", { className: "small", textContent: "Which one?" }) : null, ...r.map((w) => el("button", { className: "card inv", onclick: () => outPick(w) }, el("div", { className: "body" }, el("b", { textContent: w.name }), el("div", { className: "soft small", textContent: outWords(w) })))));
+  if (!r.length) $("outMsg").textContent = `No work order matches "${t.slice(0, 40)}".`;
+}
+async function outFound(t) { scanStop(); $("scanDlg").close(); await outLook(t).catch((e) => { $("outMsg").textContent = e.message; }); }
+$("outScan").onclick = () => openScan("wo");
+$("outFind").oninput = () => { clearTimeout(outLook.t); const v = $("outFind").value.trim(); if (v.length < 4) { outSeq++; outTo = null; $("outHits").replaceChildren(); outUpd(); return; } outLook.t = setTimeout(() => outLook(v).catch((e) => { $("outMsg").textContent = e.message; }), 350); };
+$("outQty").oninput = outUpd; $("outClose").onclick = () => $("outDlg").close();
+$("outSave").onclick = async () => {
+  if (outBusy) return; outBusy = true; outUpd(); $("outMsg").textContent = ""; const n = Number($("outQty").value);
+  try { const r = await rpc("check_out", { p: { id: outId, item: outIt.id, bin: $("outBin").value || null, qty: n, kind: outTo.kind, to: outTo.id } });
+    $("outDlg").close(); toast(r.again ? "Already saved." : `${invQty(outIt, n)} checked out to ${r.to}.${r.on_list ? r.list_left > 0 ? ` That list needs ${invN(r.list_left)} more.` : " That's all it needs." : ""}`);
+    await loadInventory(); if ($("binDlg").open && binIt) { if (inv.locations.some((l) => l.id === binIt.id)) await openBin(binIt.id); else $("binDlg").close(); }
+  } catch (e) { $("outMsg").textContent = e.message; } finally { outBusy = false; outUpd(); }
+};
+
 // ---------- Bins: what's in one, count it all, make new ones, print labels ----------
 const binLabel = (l) => ({ label: binNo(l), sub: l.name !== binNo(l) ? `was ${l.name}` : "", url: `${APP_URL}#bin=${l.id}` });
-const locWords = (a) => { const m = String(a).match(/ROW(\d+)-BAY(\d+)(?:-SF(\d+)-BIN(\d+))?/); return m ? `Row ${m[1]}, bay ${m[2]}${m[3] ? `, shelf ${m[3]}, bin spot ${m[4]}` : ""}` : a; };
+const locWords = (a) => { if (a === "RECEIVING") return "Receiving shelf"; const m = String(a).match(/ROW(\d+)-BAY(\d+)(?:-SF(\d+)-BIN(\d+))?/); return m ? `Row ${m[1]}, bay ${m[2]}${m[3] ? `, shelf ${m[3]}, bin spot ${m[4]}` : ""}` : a; };
 const locLabel = (a) => ({ label: atShort(a).replaceAll("-", " "), sub: a, url: `${APP_URL}#loc=${a}` });
 const locAll = (r, bay, sf) => { const out = [], n = (k) => Array.from({ length: k }, (_, i) => i + 1), base = `BLD${r.building}-${r.owner}-${r.kind}-ROW${r.row_no}-BAY`;
   for (const b of bay ? [bay] : n(r.bays)) if (!r.shelves) out.push(base + b); else for (const s of sf ? [sf] : n(r.shelves)) for (const k of n(r.bins)) out.push(`${base}${b}-SF${s}-BIN${k}`); return out; };
@@ -1303,29 +1366,33 @@ async function openLoc(a) {
   const here = inv.locations.filter((l) => l.at === a); if (here.length === 1) return openBin(here[0].id);
   binIt = null; binRows.clear(); $("binMsg").textContent = ""; $("binTitle").textContent = locWords(a);
   fill($("binBody"), el("p", { className: "soft small", textContent: a }), here.length ? el("h3", { textContent: "Bins here" }) : el("p", { textContent: "No bin is here yet. Scan a bin, tap Change location, then scan this spot." }),
-    ...here.map((l) => el("button", { className: "card inv", onclick: () => openBin(l.id).catch((e) => toast(e.message)) }, el("div", { className: "body" }, el("b", { textContent: binNo(l) }), el("div", { className: "soft small", textContent: inv.items.filter((i) => (i.bins ?? []).some((b) => b.id === l.id)).map((i) => i.name).slice(0, 4).join(", ") || "Empty" })))));
+    ...here.map((l) => el("button", { className: "card inv", onclick: () => openBin(l.id).catch((e) => toast(e.message)) }, el("div", { className: "body" }, el("b", { textContent: binNo(l) }), el("div", { className: "soft small", textContent: inv.items.filter((i) => (i.bins ?? []).some((b) => b.id === l.id)).map((i) => i.name).slice(0, 4).join(", ") || (l.box ? "Things we don't count. Tap to see." : "Empty") })))));
   if (!$("binDlg").open) $("binDlg").showModal();
 }
 const binRows = new Map(); // part id -> { v, id }: typed counts not saved yet
 async function openBin(id) {
   await loadInventory(); if (!inv.can_see) throw new Error("You aren't set up to see inventory. Ask Tyler.");
   const l = inv.locations.find((x) => x.id === id); if (!l) throw new Error("That bin wasn't found.");
-  if (binIt?.id !== id) binRows.clear(); binIt = l; $("binMsg").textContent = ""; $("binTitle").textContent = `Bin ${binNo(l)}`; binDraw(); if (!$("binDlg").open) $("binDlg").showModal();
+  const box = l.box ? (await rpc("box_labels", { p_receipt: null, p_bin: id }).catch(() => []))[0] : null;
+  if (binIt?.id !== id) binRows.clear(); binIt = { ...l, info: box }; $("binMsg").textContent = ""; $("binTitle").textContent = `${l.box ? "Box" : "Bin"} ${binNo(l)}`; binDraw(); if (!$("binDlg").open) $("binDlg").showModal();
 }
 function binDraw() {
   const l = binIt, can = inv.can_enter, inBin = (i) => (i.bins ?? []).find((b) => b.id === l.id), here = inv.items.filter((i) => inBin(i)), added = [...binRows.keys()].map((k) => inv.items.find((i) => i.id === k)).filter((i) => i && !inBin(i));
   const save = el("button", { className: "btn ok", textContent: "Save counts", onclick: () => binSave(save) }), upd = () => { save.disabled = ![...binRows.values()].some((r) => r.v !== ""); };
   const row = (i) => { const have = Number(inBin(i)?.qty ?? 0), inp = el("input", { type: "number", min: "0", step: "any", inputMode: "decimal", placeholder: "Count", ariaLabel: `Count of ${i.name}`, value: binRows.get(i.id)?.v ?? "", oninput: () => { const r = binRows.get(i.id) ?? { id: crypto.randomUUID() }; r.v = inp.value; binRows.set(i.id, r); upd(); } });
-    return el("div", { className: "pu" }, el("button", { className: "body bin-name", onclick: () => invFor(i.id).catch((e) => toast(e.message)) }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: [i.part, `we have ${invQty(i, have)}`].filter(Boolean).join(" · ") })), can ? inp : el("b", { textContent: invN(have) })); };
+    return el("div", { className: "pu" }, el("button", { className: "body bin-name", onclick: () => invFor(i.id).catch((e) => toast(e.message)) }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: [i.part, `we have ${invQty(i, have)}`].filter(Boolean).join(" · ") })), can && have > 0 ? el("button", { className: "chip", textContent: "Check out", onclick: () => openOut(i, l.id) }) : null, can ? inp : el("b", { textContent: invN(have) })); };
   const find = el("input", { placeholder: "Something else in this bin? Type its name or part number", autocomplete: "off" }), hits = el("div");
   find.oninput = () => { const w = find.value.toLowerCase().split(/\s+/).filter(Boolean); fill(hits, ...(find.value.trim().length < 2 ? [] : inv.items.filter((i) => !inBin(i) && !binRows.has(i.id) && w.every((x) => `${i.name} ${i.part ?? ""} ${i.maker ?? ""}`.toLowerCase().includes(x))).slice(0, 8).map((i) => el("button", { className: "chip", textContent: i.name.slice(0, 70), onclick: () => { binRows.set(i.id, { v: "", id: crypto.randomUUID() }); binDraw(); [...$("binBody").querySelectorAll("input[type=number]")].at(-1)?.focus(); } })))); };
   const spotUi = el("div", { hidden: true }), where = el("div", { className: "card" }, el("div", { className: "row between" }, el("div", {}, el("b", { textContent: l.at ? locWords(l.at) : "No location yet" }), el("div", { className: "soft small", textContent: [l.at, l.name !== binNo(l) && `Innergy calls it ${l.name}`].filter(Boolean).join(" · ") })),
     can ? el("button", { className: "chip", textContent: l.at ? "Change location" : "Set location", onclick: () => { spotUi.hidden = !spotUi.hidden; } }) : null), spotUi);
   const lp = locPick(true), put = (a) => rpc("bin_place", { p_bin: l.id, p_address: a }).then(() => openBin(l.id), (e) => { $("binMsg").textContent = e.message; });
   fill(spotUi, el("div", { className: "row" }, el("button", { className: "btn", textContent: "Scan the shelf label", onclick: () => openScan("place") })), lp.ui, el("div", { className: "row" }, el("button", { className: "btn ok", textContent: "Put it here", onclick: () => put(lp.get()[0]) }), l.at ? el("button", { className: "link", textContent: "Take its location off", onclick: () => put(null) }) : null)); lp.start();
-  fill($("binBody"), where, el("p", { className: "soft small", textContent: `${can ? "Type what you count. Leave the rest blank and they won't change." : "Tap a part to open it."}` }),
-    ...(here.length + added.length ? [...here, ...added].map(row) : [el("p", { textContent: "Nothing is counted in this bin yet." })]), can ? find : null, can ? hits : null,
-    el("div", { className: "row between", style: "margin-top:14px" }, el("button", { className: "btn ghost", textContent: "Print this bin's label", onclick: () => showQr(`Bin ${binNo(l)}`, [binLabel(l)]).catch((e) => toast(e.message)) }), can ? save : null)); upd();
+  const bx = l.info, loose = bx?.lines.filter((x) => !x.counted) ?? [];
+  const came = bx ? el("div", { className: "card" }, el("b", { textContent: `${bx.po} · ${bx.vendor ?? ""}` }), el("div", { className: "soft small", textContent: [bx.job && `Job ${bx.job}${bx.job_name ? ` ${bx.job_name}` : ""}`, `came in ${when(bx.came)}`, bx.by].filter(Boolean).join(" · ") }), ...bx.lines.map((x) => el("div", { className: "small", textContent: `${qtyTxt(x.qty, x.unit)} ${x.description}` })),
+    el("div", { className: "row small" }, el("button", { className: "link", textContent: "Print its label", onclick: () => boxPrint([bx]).catch((e) => toast(e.message)) }), loose.length && can && !here.length ? el("button", { className: "link", textContent: "This box is empty", onclick: () => rpc("box_empty", { p_bin: l.id }).then(() => { $("binDlg").close(); toast(`${binNo(l)} is done.`); loadInventory().catch(() => {}); }, (e) => { $("binMsg").textContent = e.message; }) }) : null)) : null;
+  fill($("binBody"), where, came, el("p", { className: "soft small", textContent: `${can ? "Type what you count. Leave the rest blank and they won't change." : "Tap a part to open it."}` }),
+    ...(here.length + added.length ? [...here, ...added].map(row) : [el("p", { textContent: loose.length ? "We don't keep a count of what's in this box." : "Nothing is counted in this bin yet." })]), can ? find : null, can ? hits : null,
+    el("div", { className: "row between", style: "margin-top:14px" }, bx ? el("span") : el("button", { className: "btn ghost", textContent: "Print this bin's label", onclick: () => showQr(`Bin ${binNo(l)}`, [binLabel(l)]).catch((e) => toast(e.message)) }), can ? save : null)); upd();
 }
 async function binSave(btn) {
   const todo = [...binRows].filter(([, r]) => r.v !== ""); if (todo.some(([, r]) => !(Number(r.v) >= 0))) { $("binMsg").textContent = "Check the counts."; return; }
@@ -1336,15 +1403,15 @@ async function binSave(btn) {
 $("binClose").onclick = () => $("binDlg").close();
 $("binsBtn").onclick = async () => {
   if (!inv.locations.length) await loadInventory(); binIt = null; binRows.clear(); $("binMsg").textContent = ""; $("binTitle").textContent = "Bins and labels";
-  const bins = inv.locations.filter((l) => l.area), pick = new Set(), list = el("div", { className: "bin-pick" });
+  const bins = inv.locations.filter((l) => l.area && !l.box), pick = new Set(), list = el("div", { className: "bin-pick" });
   const print = el("button", { className: "btn ok", textContent: "Print labels", disabled: true, onclick: () => showQr("Bin labels", bins.filter((b) => pick.has(b.id)).map(binLabel)).catch((e) => toast(e.message)) });
   const upd = () => { print.disabled = !pick.size; print.textContent = pick.size ? `Print ${pick.size} bin label${pick.size === 1 ? "" : "s"}` : "Print bin labels"; };
   const draw = () => { fill(list, ...bins.slice().sort((a, b) => a.no - b.no).map((b) => el("div", {}, el("input", { type: "checkbox", ariaLabel: `Label for ${binNo(b)}`, checked: pick.has(b.id), onchange: (e) => { e.target.checked ? pick.add(b.id) : pick.delete(b.id); upd(); } }), el("button", { className: "link", onclick: () => openBin(b.id).catch((e) => toast(e.message)) }, binNo(b), el("div", { className: "soft small", textContent: b.at ? atShort(b.at) : b.name !== binNo(b) ? b.name : "no location" }))))); upd(); };
   const count = el("input", { type: "number", min: 1, max: 60, value: 10, inputMode: "numeric", ariaLabel: "How many new bins", style: "width:90px" });
-  const add = el("button", { className: "btn", textContent: "Make new bins", onclick: async () => { add.disabled = true; $("binMsg").textContent = ""; try { const r = await rpc("bins_new", { p_count: Number(count.value) }); await loadInventory(); bins.splice(0, bins.length, ...inv.locations.filter((l) => l.area)); pick.clear(); r.ids.forEach((i) => pick.add(i)); draw(); toast(`Made ${r.ids.length}. They're checked to print.`); } catch (e) { $("binMsg").textContent = e.message; } add.disabled = false; } });
+  const add = el("button", { className: "btn", textContent: "Make new bins", onclick: async () => { add.disabled = true; $("binMsg").textContent = ""; try { const r = await rpc("bins_new", { p_count: Number(count.value) }); await loadInventory(); bins.splice(0, bins.length, ...inv.locations.filter((l) => l.area && !l.box)); pick.clear(); r.ids.forEach((i) => pick.add(i)); draw(); toast(`Made ${r.ids.length}. They're checked to print.`); } catch (e) { $("binMsg").textContent = e.message; } add.disabled = false; } });
   const locBtn = el("button", { className: "btn ok", onclick: () => showQr("Location labels", lp.get().map(locLabel)).catch((e) => toast(e.message)) }), lp = locPick(false, () => { const n = lp.get().length; locBtn.textContent = `Print ${n} location label${n === 1 ? "" : "s"}`; });
   lp.start();
-  fill($("binBody"), el("h3", { textContent: "Location labels, for the shelves" }), el("p", { className: "soft small", textContent: "The spot itself. These stay on the rack." }), lp.ui, el("div", { className: "row" }, locBtn),
+  fill($("binBody"), el("h3", { textContent: "Location labels, for the shelves" }), el("p", { className: "soft small", textContent: "The spot itself. These stay on the rack." }), lp.ui, el("div", { className: "row" }, locBtn, el("button", { className: "btn ghost", textContent: "Receiving shelf label", onclick: () => showQr("Receiving shelf", [{ label: "RECEIVING SHELF", sub: "New boxes wait here", url: `${APP_URL}#loc=RECEIVING` }]).catch((e) => toast(e.message)) })),
     el("h3", { textContent: "Bin labels, for the bins" }), el("p", { className: "soft small", textContent: "The bin's own number. It stays with the bin wherever you put it." }), inv.can_enter ? el("div", { className: "row" }, count, add) : null,
     el("div", { className: "row" }, el("button", { className: "link", textContent: "Check all", onclick: () => { bins.forEach((b) => pick.add(b.id)); draw(); } }), el("button", { className: "link", textContent: "Clear", onclick: () => { pick.clear(); draw(); } }), print), list);
   draw(); $("binDlg").showModal();
@@ -1448,6 +1515,7 @@ function openFromLink() {
   else if (location.hash === "#receiving") tab("receiving");
   else if (location.hash === "#inventory") tab("inventory");
   else if (location.hash === "#pulls") tab("pulls");
+  else if (p.get("wo")) rpc("pull_list").then((r) => { const o = r?.orders?.find((x) => `mv:${x.id}` === p.get("wo")); if (!o) return toast("To use a work order code, scan the part first and tap Check out."); return tab("pulls").then(() => openPull(o)); }).catch((e) => toast(e.message));
   else if (p.get("loc")) openLoc(p.get("loc")).catch((e) => toast(e.message));
   else if (p.get("bin")) openBin(p.get("bin")).catch((e) => toast(e.message));
   else if (p.get("part")) invFor(p.get("part")).catch((e) => toast(e.message));

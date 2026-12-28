@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227f";
+const BUILD = "20261227g";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1266,15 +1266,17 @@ function scanFindPart(code) {
 // Box off the receiving shelf: scan the box, then the shelf, and it's ready for the next box.
 let scanQuick = false, scanBox = null;
 function scanPlace(box) { binIt = scanBox = box; scanMode = "place"; scanQuick = true; $("scanTitle").textContent = `Scan where ${binNo(box)} goes`; $("scanMsg").textContent = ""; scanHolding(); }
-function scanHolding() { if (!scanQuick) return; const b = scanBox; fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `Got ${binNo(b)}. Now scan the shelf.` }), ...b.lines.slice(0, 3).map((l) => el("div", { className: "small", textContent: `${qtyTxt(l.qty, l.unit)} ${l.description}` })),
-  el("button", { className: "link small", textContent: "Open this box instead", onclick: () => { scanStop(); $("scanDlg").close(); openBin(b.id).catch((e) => toast(e.message)); } }))); }
+function scanHolding() { if (!scanQuick) return; const b = scanBox; fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `Got ${binNo(b)}. ${b.at && b.at !== "RECEIVING" ? `It's ${atText(b.at)}. To move it, scan the new shelf.` : "Now scan the shelf."}` }), ...b.lines.slice(0, 3).map((l) => el("div", { className: "small", textContent: `${qtyTxt(l.qty, l.unit)} ${l.description}` })),
+  $("inventoryTab").hidden ? null : el("button", { className: "link small", textContent: "Open this box instead", onclick: () => { scanStop(); $("scanDlg").close(); openBin(b.id).catch((e) => toast(e.message)); } }))); }
 async function scanGot(raw) {
   const t = String(raw).trim(), up = t.toUpperCase(); if (!t) return; $("scanMsg").textContent = ""; $("scanFound").replaceChildren();
   const done = () => { scanStop(); $("scanDlg").close(); }, card = up.match(/(?:^|\/|=)(KB\d{5})(?:$|[?#&/])/)?.[1], ours = t.startsWith(APP_URL) ? t.slice(APP_URL.length) : null, link = new URLSearchParams((ours ?? "").replace(/^\??#/, ""));
   if (!kb) await kbLoad().catch(() => {}); if (!inv.items.length && !$("inventoryTab").hidden) await loadInventory().catch(() => {});
+  if (rcv.can_see === undefined && !$("receivingTab").hidden) await loadReceiving().catch(() => {});
+  const noInv = $("inventoryTab").hidden; // most people can receive and put boxes away, but don't have Inventory
   const c = card ? kb?.cards.find((x) => x.card === card) : null;
   const spot = (link.get("loc") ?? up).toUpperCase(), isSpot = /^BLD\d+-/.test(spot) || spot === "RECEIVING";
-  const bn = Number(up.match(/^(?:BIN\s+)?B-?0*(\d{1,5})$/)?.[1]), binId = link.get("bin") ?? (bn ? inv.locations.find((l) => l.no === bn)?.id : null);
+  const bn = Number(up.match(/^(?:BIN\s+)?B-?0*(\d{1,5})$/)?.[1]), binId = link.get("bin") ?? (bn ? inv.locations.find((l) => l.no === bn)?.id ?? await rpc("box_by_no", { p_no: bn }).catch(() => null) : null);
   if (scanMode === "wo") return outFound(link.get("wo") ?? link.get("job") ?? t);
   if (scanMode === "place" && !(binId && binId === binIt.id)) {
     const at = isSpot ? spot : inv.locations.find((l) => l.id === binId && !l.box)?.at; // a shelf label, or a bin that lives on that shelf
@@ -1282,7 +1284,7 @@ async function scanGot(raw) {
     if (!at) { $("scanMsg").textContent = "That isn't a shelf label. Scan the one on the shelf."; scanHolding(); return; }
     try { await rpc("bin_place", { p_bin: binIt.id, p_address: at }); } catch (e) { $("scanMsg").textContent = e.message; scanHolding(); return; }
     const was = binIt; if (!scanQuick) { done(); await openBin(was.id); toast(`${binNo(was)} is ${atText(at)}.`); return; }
-    scanMode = "go"; $("scanTitle").textContent = "Scan"; fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `✓ ${binNo(was)} is ${atText(at)}` }), el("div", { textContent: "Scan the next box, or close if you're done." }))); loadInventory().catch(() => {}); return;
+    scanMode = "go"; $("scanTitle").textContent = "Scan"; fill($("scanFound"), el("div", { className: "card scan-ok" }, el("b", { textContent: `✓ ${binNo(was)} is ${atText(at)}` }), el("div", { textContent: "Scan the next box, or close if you're done." }))); if (!noInv) loadInventory().catch(() => {}); return;
   } else if (scanMode === "place") { scanHolding(); return; }
   if (scanMode === "pull") {
     const ids = link.get("part") ? [link.get("part")] : binId ? inv.items.filter((i) => (i.bins ?? []).some((b) => b.id === binId)).map((i) => i.id) : c?.item ? [c.item] : scanFindPart(t).map((i) => i.id), k = skey(c?.part ?? t);
@@ -1297,9 +1299,11 @@ async function scanGot(raw) {
   if (binId) {
     const box = (await rpc("box_labels", { p_receipt: null, p_bin: binId }).catch(() => []))[0];
     if (box && (!box.full || !box.active)) { $("scanMsg").textContent = `${binNo(box)} is empty. Peel the label off.`; return; }
-    if (box?.at === "RECEIVING" && (inv.can_enter || rcv.can_enter)) return scanPlace(box);
+    if (box && (box.at === "RECEIVING" || noInv) && (inv.can_enter || rcv.can_enter)) return scanPlace(box);
+    if (noInv) { $("scanMsg").textContent = "That bin isn't a delivery box. You need Inventory to open it. Ask Tyler."; return; }
     done(); return openBin(binId).catch((e) => toast(e.message));
   }
+  if (isSpot && noInv) { $("scanMsg").textContent = "That's a shelf. Scan the box first, then the shelf."; return; }
   if (isSpot) { done(); return openLoc(spot).catch((e) => toast(e.message)); }
   if (ours != null && ours.includes("#")) { done(); location.hash = ours.slice(ours.indexOf("#")); return; }
   const po = up.match(/^(?:PO[- ]?)?(\d{6})$/)?.[1];

@@ -27,6 +27,7 @@
     <button data-tab="all">Everyone</button>
     <button data-tab="jobs">Jobs</button>
     <button data-tab="cal">Calendar</button>
+    <button data-tab="buying" id="buyingTab" hidden>Buying</button>
     <button data-tab="money" id="moneyTab" hidden>Money</button>
     <button data-tab="lead" id="leadTab" hidden>Lead</button>
   </nav>
@@ -119,6 +120,16 @@
     </div>
     <p class="soft small">Solid = scheduled to work on that day. ⚑ = due that day. Drag a task to another day to schedule it.</p>
     <div id="calGrid" class="cal"></div>
+  </section>
+
+  <section id="buying" hidden>
+    <div class="row between"><h2>Buying</h2><button id="buyOpen" class="btn">🛒 Open Reid Buy</button></div>
+    <div id="buyHelp" class="card askme" hidden></div>
+    <div id="buyTiles" class="tiles"></div>
+    <div id="buyLists"></div>
+    <div class="row between"><h3>Orders</h3><input id="buyFind" placeholder="Find a PO, vendor, job or buyer" style="width:260px"></div>
+    <div id="buyFilter" class="chips"></div>
+    <div id="buyRows" class="tablewrap"></div>
   </section>
 
   <section id="money" hidden>
@@ -388,6 +399,11 @@
 </dialog>
 
 <!-- QR code -->
+<dialog id="poDlg">
+  <div class="row between"><h2 id="poTitle" style="margin:0"></h2><button id="poClose" class="link">Close</button></div>
+  <div id="poBody"></div>
+</dialog>
+
 <dialog id="qrDlg">
   <form method="dialog">
     <h2 id="qrTitle"></h2>

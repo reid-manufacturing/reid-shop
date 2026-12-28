@@ -6,7 +6,7 @@ h1,h2,h3{font-family:"Red Hat Display",sans-serif;line-height:1.2}
 h2{font-size:20px;margin:24px 0 10px}h3{font-size:16px;margin:16px 0 6px}
 .bar{background:var(--band);color:#fff;display:flex;align-items:center;gap:16px;padding:10px 16px;position:sticky;top:0;z-index:5}
 .brand{font:700 22px "Red Hat Display",sans-serif}
-.bar nav{display:flex;gap:4px;flex:1}
+.bar nav{display:flex;gap:4px;flex:1;overflow-x:auto;scrollbar-width:thin}.bar nav button{flex:none;white-space:nowrap}.who{flex:none}
 .bar nav button{background:none;border:0;color:#c9d3ea;font:inherit;font-weight:600;font-size:15px;padding:8px 12px;border-radius:8px;cursor:pointer}
 .bar nav button.on{background:#ffffff22;color:#fff}
 .who{margin-left:auto;font-size:14px;color:#c9d3ea}
@@ -206,3 +206,4 @@ body.big-ui .task .title{font-size:1.15em}
 .msg-body{margin-top:8px;border-top:1px solid var(--line);padding-top:8px}
 .msg-text{white-space:pre-wrap;font:inherit;max-height:60vh;overflow:auto;background:light-dark(#fafafa,#1b1c20);padding:8px;border-radius:6px}
 .mb-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}
+@media (max-width:900px){.bar{flex-wrap:wrap;gap:4px 12px}.bar nav{order:3;flex:1 0 100%}}

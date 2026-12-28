@@ -40,6 +40,7 @@ async function start() {
   $("whoName").textContent = state.me.name; show("signOut"); show("tabs");
   show("leadTab", !!state.me.lead);
   show("moneyTab", (state.me.levels ?? []).includes("accounting"));
+  rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
   state.people = await rpc("people_list");
   fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("hWho"), true);
   fillPeople($("pPersonWho")); fillPeople($("pAsk")); fillPeople($("pStepWho")); fillPeople($("calWho"), true, 2); $("calWho").value = "";
@@ -64,11 +65,11 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "money", "lead"].forEach((x) => show(x, x === t));
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "money", "lead"].forEach((x) => show(x, x === t));
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -805,6 +806,81 @@ $("ohSave").onclick = async () => {
 };
 
 
+// ---------- Buying: Reid Buy's orders and shopping lists (Tyler 12/27). Read only; the database only gives these to buyers. ----------
+let buyPOs = [], buyShow = "open";
+const BUY_STATUS = { draft: "not ordered yet", approved: "not ordered yet", ordered: "on order", partially_received: "part here", received: "received", cancelled: "cancelled" };
+const buyOpenPO = (p) => !["received", "cancelled"].includes(p.status);
+const buyLate = (p) => ["ordered", "partially_received"].includes(p.status) && p.expected_at && p.expected_at.slice(0, 10) < ymd(new Date());
+const buyWho = (p) => state.people.find((x) => x.id === p.buyer_id)?.name ?? "";
+const money2 = (n) => n == null ? "–" : `$${Number(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const sumTotal = (a) => a.reduce((s, p) => s + Number(p.total ?? 0), 0);
+async function loadBuying() {
+  const { data, error } = await sb.from("reid_buy_recent").select("*").order("issued_at", { ascending: false }).limit(500);
+  if (error) throw new Error(error.message);
+  buyPOs = data ?? [];
+  const open = buyPOs.filter(buyOpenPO), late = open.filter(buyLate), month = Date.now() - 30 * 864e5;
+  const spent = buyPOs.filter((p) => p.ordered_at && p.status !== "cancelled" && Date.parse(p.ordered_at) > month);
+  const tile = (k, v, cls = "") => el("div", { className: `card tile ${cls}` }, el("div", { className: "soft small", textContent: k }), el("div", { className: "big-n", textContent: v }));
+  $("buyTiles").replaceChildren(tile("Not here yet", String(open.length)), tile("Worth", money(sumTotal(open))),
+    tile("Past the expected date", String(late.length), late.length ? "warn" : ""), tile("Ordered, last 30 days", money(sumTotal(spent))));
+  drawBuying(); loadBuyLists();
+}
+function drawBuying() {
+  const q = $("buyFind").value.trim().toLowerCase();
+  const sets = { open: ["Not here yet", buyOpenPO], late: ["Late", buyLate], received: ["Received", (p) => p.status === "received"], all: ["All", () => true] };
+  $("buyFilter").replaceChildren(...Object.entries(sets).map(([k, [label, f]]) => el("button", { className: "chip", textContent: `${label} (${buyPOs.filter(f).length})`,
+    style: buyShow === k ? "border-color:var(--blue);font-weight:600" : "", onclick: () => { buyShow = k; drawBuying(); } })));
+  const rows = buyPOs.filter(sets[buyShow][1]).filter((p) => !q || [p.po_number, p.vendor, p.job_number, p.purpose, p.vendor_order_number, buyWho(p)].join(" ").toLowerCase().includes(q));
+  if (!rows.length) { $("buyRows").replaceChildren(el("p", { className: "soft", textContent: "No orders here." })); return; }
+  $("buyRows").replaceChildren(el("table", { className: "mtable" },
+    el("thead", {}, el("tr", {}, ...["Order", "Job", "Total", "Ordered", "Expected", "Status"].map((t) => el("th", { textContent: t })))),
+    el("tbody", {}, ...rows.map((p) => el("tr", { onclick: () => openPO(p) },
+      el("td", {}, el("b", { textContent: p.po_number }), ` ${p.vendor ?? ""}`, el("div", { className: "soft small", textContent: [buyWho(p), `${p.line_count} item${p.line_count === 1 ? "" : "s"}`].filter(Boolean).join(" · ") })),
+      el("td", { textContent: p.job_number ?? "–" }), el("td", { textContent: money2(p.total) }), el("td", { textContent: fmtDate(p.ordered_at) || "–" }),
+      el("td", { className: buyLate(p) ? "neg" : "", textContent: fmtDate(p.expected_at) || "–" }),
+      el("td", { textContent: buyLate(p) ? `${BUY_STATUS[p.status]}, late` : BUY_STATUS[p.status] ?? p.status }))))));
+}
+async function openPO(p) {
+  $("poTitle").textContent = `${p.po_number} · ${p.vendor ?? ""}`;
+  $("poBody").replaceChildren(el("p", { className: "soft", textContent: "Loading…" }));
+  if (!$("poDlg").open) $("poDlg").showModal();
+  try {
+    const [l, r] = await Promise.all([
+      sb.from("po_lines").select("id,line_no,description,vendor_part_number,qty,unit,line_total,product_url").eq("purchase_order_id", p.id).eq("cancelled", false).order("line_no"),
+      sb.from("po_line_status").select("po_line_id,qty_received").eq("purchase_order_id", p.id)]);
+    if (l.error) throw new Error(l.error.message);
+    const got = Object.fromEntries((r.data ?? []).map((x) => [x.po_line_id, Number(x.qty_received ?? 0)]));
+    const facts = [["Status", buyLate(p) ? `${BUY_STATUS[p.status]}, late` : BUY_STATUS[p.status] ?? p.status], ["Job", p.job_number], ["Bought by", buyWho(p)], ["Ordered", fmtDate(p.ordered_at)],
+      ["Expected", fmtDate(p.expected_at)], ["Vendor's order #", p.vendor_order_number], ["Tax", money2(p.tax)], ["Shipping", money2(p.shipping)], ["Total", money2(p.total)]].filter(([, v]) => v);
+    fill($("poBody"), el("p", {}, ...facts.flatMap(([k, v]) => [el("span", { className: "soft", textContent: `${k}: ` }), el("b", { textContent: v }), el("br")])),
+      p.notes ? el("p", { className: "soft small pre", textContent: p.notes }) : null,
+      ...(l.data ?? []).map((x) => el("div", { className: "card" },
+        /^https:\/\//i.test(x.product_url ?? "") ? el("a", { href: x.product_url, target: "_blank", rel: "noopener noreferrer", textContent: x.description }) : el("b", { textContent: x.description }),
+        el("div", { className: "soft small", textContent: [`${Number(x.qty)} ${x.unit ?? ""}`.trim(), x.vendor_part_number, money2(x.line_total), got[x.id] ? `${got[x.id]} received` : null].filter(Boolean).join(" · ") }))),
+      l.data?.length ? null : el("p", { className: "soft", textContent: "No items listed on this one yet." }));
+  } catch (e) { $("poBody").replaceChildren(el("p", { textContent: e.message })); }
+}
+async function loadBuyLists() {
+  const { data, error } = await sb.functions.invoke("reid-buy", { body: { action: "list_all" } });
+  const lists = error ? [] : data?.lists ?? [];
+  fill($("buyLists"), lists.length ? el("h3", { textContent: "Job shopping lists" }) : null, ...lists.map((x) => { const s = x.summary ?? {};
+    return el("div", { className: "card" }, el("b", { textContent: x.name || x.title || "Shopping list" }),
+      el("div", { className: "soft small", textContent: `${s.want ?? 0} items · ${s.bought ?? 0} bought · ${s.cart ?? 0} in carts (${money2(s.cart_total ?? 0)}) · ${s.todo ?? 0} to do` })); }));
+}
+// Chrome only opens the side panel from a person's click, and the add-on puts its own open button on the page when it's closed: use that one.
+$("buyOpen").onclick = async () => {
+  const help = (t) => { $("buyHelp").textContent = t; show("buyHelp", true); };
+  show("buyHelp", false);
+  if (!document.documentElement.dataset.reidBuyRelay) return help("Reid Buy runs inside Chrome on a computer, and it isn't on this one. You can still see every order here. To buy from this computer, ask Tyler to add Reid Buy to its Chrome.");
+  const reply = new Promise((res) => { const f = (e) => { if (e.source === window && e.data?.id === "portal-open" && e.data.reidBuyReply) { removeEventListener("message", f); res(true); } }; addEventListener("message", f); setTimeout(() => res(false), 3000); });
+  window.postMessage({ reidBuy: { op: "look" }, id: "portal-open" }, location.origin);
+  await reply;
+  const b = document.getElementById("reid-buy-open");
+  if (b) b.click(); else help("Reid Buy should be open on the right side of Chrome. If you don't see it, click the Reid Buy button in Chrome's toolbar.");
+};
+$("buyFind").oninput = drawBuying;
+$("poClose").onclick = () => $("poDlg").close();
+
 // ---------- How long will it take? ----------
 const wk = (days) => days == null ? "–" : days < 9 ? `${Math.round(days)} work days` : `${(days / 6).toFixed(1)} weeks`;
 function estText(e) {
@@ -899,6 +975,7 @@ function openFromLink() {
   else if (p.get("job")) { tab("jobs"); openJob(p.get("job")); }
   else if (p.get("quick")) { const q = p.get("quick"); toast(`Clock in on "${q}"?`, { label: "Yes, clock in", run: () => quickGo(q) }); }
   else if (location.hash === "#needs") tab("needs");
+  else if (location.hash === "#buying") tab("buying");
   if (location.hash) history.replaceState(null, "", location.pathname);
 }
 window.addEventListener("hashchange", () => { if (state.me) openFromLink(); });

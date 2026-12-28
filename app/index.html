@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261228b">
+<meta name="build" content="20261228c">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261228b">
+<link rel="stylesheet" href="app.css?v=20261228c">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -47,6 +47,7 @@
   <button data-tab="inventory" id="inventoryTab" hidden title="Inventory"><svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg><span class="lbl">Inventory</span></button>
   <button data-tab="kanban" id="kanbanTab" hidden title="Kanban"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M8 13h4M8 16.500h7M16 12.500h.01"/></svg><span class="lbl">Kanban</span></button>
   <button data-tab="pulls" id="pullsTab" hidden title="Hardware pulls"><svg viewBox="0 0 24 24"><path d="M9 4h6v3H9zM9 5.500H5V21h14V5.500h-4M8.500 13l2 2 4.500-4.500"/></svg><span class="lbl">Hardware pulls</span></button>
+  <button data-tab="hardware" title="Hardware lookup"><svg viewBox="0 0 24 24"><path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.500 15.500L21 21M8 10.500h5M10.500 8v5"/></svg><span class="lbl">Hardware lookup</span></button>
   </div>
   <div class="grp" id="accGrp" data-grp="accounting"><button class="gname" title="See everything in Accounting"><span>Accounting</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-accounting" aria-label="Fold Accounting"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-accounting">
@@ -222,6 +223,7 @@
     <button id="invMore" class="btn ghost" hidden>Show more</button>
   </section>
 
+  <section id="hardware" hidden></section>
   <section id="cabinet" hidden></section>
 
   <section id="kanban" hidden>
@@ -694,6 +696,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261228b"></script>
+<script type="module" src="app.js?v=20261228c"></script>
 </body>
 </html>

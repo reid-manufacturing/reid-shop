@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261228b";
+const BUILD = "20261228c";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -96,7 +96,7 @@ document.querySelectorAll("#tabs .grp").forEach((g) => { const k = g.dataset.grp
 // Tap a category's name: a page with an icon for everything in it. It is built from the menu, so a new section shows up by itself.
 let curCat = null;
 const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", jobs: "Every job and where it stands", chart: "All jobs on one time line", all: "Who is working on what",
-  buying: "Orders and shopping lists", receiving: "Count deliveries in", inventory: "What we have and where it is", kanban: "Reorder cards, find and print", cabinet: "Put papers in, find them, check them off", pulls: "Hardware to pull for jobs",
+  buying: "Orders and shopping lists", receiving: "Count deliveries in", inventory: "What we have and where it is", kanban: "Reorder cards, find and print", cabinet: "Put papers in, find them, check them off", pulls: "Hardware to pull for jobs", hardware: "Supplier numbers, photos and prices",
   money: "What each job costs and makes", owed: "Invoices customers haven't paid", bills: "What we owe and when it's due", bank: "Balances, charges and deposits", profit: "Is the company making money", pay: "Pick what to pay this week", checks: "Checks from the approved list", cash: "Watch money come in and bills come due", ledger: "Every account and every entry", dcheck: "Mistakes and odd things, found for you", comm: "What was earned and what we owe", lead: "Workflows, rules and settings", perms: "See what you can use, or ask" };
 const catName = (k) => document.querySelector(`#tabs .grp[data-grp="${k}"] .gname span`).textContent;
 const openCat = (k) => { curCat = k; tab("cat"); scrollTo(0, 0); };
@@ -127,13 +127,13 @@ function tab(t) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", t !== "cat" && t !== "mine" && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet"].includes(t)); kbView();
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware"].includes(t)); kbView();
   if (sideNarrow()) sideOpen(false);
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), cabinet: () => cab().then((c) => c.load()) })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), cabinet: () => cab().then((c) => c.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -1823,6 +1823,7 @@ const aTile = (k, v, cls = "") => el("div", { className: `card tile ${cls}` }, e
 const aFresh = (at) => el("p", { className: "soft small", textContent: `Copied from QuickBooks ${when(at)}. It copies again every workday at 5:30 PM. Nothing here changes QuickBooks.` });
 const aSection = (id, title, ...kids) => fill($(id), el("h2", { textContent: title }), ...kids);
 let acctMod = null; // the bigger accounting pages load the first time one is opened
+let hwMod = null; const hw = () => (hwMod ??= import(`./hw.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, fmtDate, openPart: (id) => invFor(id).catch((e) => toast(e.message)), canPart: () => !$("inventoryTab").hidden })).catch((e) => { hwMod = null; toast("That page didn't load. Try again."); throw e; }));
 let cabMod = null; const cab = () => (cabMod ??= import(`./cab.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, when, fmtDate, openTask, LEVELS })).catch((e) => { cabMod = null; toast("That page didn't load. Try again."); throw e; }));
 const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, goTab: tab })).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
@@ -1874,6 +1875,7 @@ function openFromLink() {
   else if (p.get("part")) invFor(p.get("part")).catch((e) => toast(e.message));
   else if (p.get("kanban")) { const c = p.get("kanban").toUpperCase(); if (/^[A-Z]{2}\d{3,}$/.test(c)) kbCard(c); else tab("kanban"); }
   else if (location.hash === "#kanban") tab("kanban");
+  else if (location.hash === "#hardware") tab("hardware");
   else if (location.hash === "#cabinet") tab("cabinet");
   else if (p.get("file")) tab("cabinet").then(() => cab()).then((c) => c.openFile(p.get("file")));
   else if (["#money", "#owed", "#bills", "#bank", "#profit", "#pay", "#checks", "#cash", "#ledger", "#dcheck", "#comm"].includes(location.hash)) tab(location.hash.slice(1));

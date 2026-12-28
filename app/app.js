@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227e";
+const BUILD = "20261227f";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -983,13 +983,13 @@ $("rcvSave").onclick = async () => {
 };
 $("rcvFind").oninput = drawReceiving;
 $("rcvLabels").onchange = () => $("rcvLines").classList.toggle("no-boxes", $("rcvLabels").value !== "each");
-// Box labels: 4 x 3 in, one per page, for the label printers. The box sits on the receiving shelf until someone scans it and then its shelf.
+// Box labels: 4 x 2 in, one per page: the roll in the shipping desk Zebra (ZD220), same as Innergy's labels. The box sits on the receiving shelf until someone scans it and then its shelf.
 async function boxPrint(boxes, now) {
   QR = QR ?? (await import("https://esm.sh/qrcode@1.5.4")).default; boxes = boxes.filter((b) => b.lines?.length);
   $("lblTitle").textContent = `${boxes.length} box label${boxes.length === 1 ? "" : "s"}`;
   fill($("lblBody"), ...(await Promise.all(boxes.map(async (b) => el("div", { className: "blbl" }, el("img", { src: await QR.toDataURL(`${APP_URL}#bin=${b.id}`, { width: 420, margin: 1 }), alt: "" }),
-    el("div", { className: "blbl-t" }, el("div", { className: "blbl-no", textContent: binNo(b) }), el("div", { className: "blbl-po", textContent: b.po }), el("div", { textContent: b.vendor ?? "" }), el("div", { textContent: b.job ? `Job ${b.job}` : "" }), el("div", { textContent: `In ${fmtDate(ymd(new Date(b.came)))}` })),
-    el("div", { className: `blbl-w${b.lines.length > 2 ? " many" : ""}` }, ...b.lines.slice(0, 4).map((l) => el("div", {}, el("b", { textContent: qtyTxt(l.qty, l.unit) }), ` ${l.description}`)), b.lines.length > 4 ? el("div", { textContent: `and ${b.lines.length - 4} more` }) : null))))));
+    el("div", { className: "blbl-t" }, el("div", { className: "blbl-no", textContent: binNo(b) }), el("div", { className: "blbl-po", textContent: `${b.po} · in ${fmtDate(ymd(new Date(b.came)))}` }), el("div", { className: "blbl-v", textContent: [b.vendor, b.job && `Job ${b.job}`].filter(Boolean).join(" · ") }),
+      el("div", { className: `blbl-w n${Math.min(b.lines.length, 4)}` }, ...b.lines.slice(0, b.lines.length > 4 ? 3 : 4).map((l) => el("div", {}, el("b", { textContent: qtyTxt(l.qty, l.unit) }), ` ${l.description}`)), b.lines.length > 4 ? el("div", { textContent: `and ${b.lines.length - 3} more` }) : null)))))));
   $("lblDlg").showModal(); if (now && !matchMedia("(pointer: coarse)").matches) { await Promise.all([...$("lblBody").querySelectorAll("img")].map((i) => i.decode().catch(() => {}))); $("lblPrint").click(); }
 }
 $("lblPrint").onclick = () => { document.body.classList.add("printing-lbl"); window.print(); setTimeout(() => document.body.classList.remove("printing-lbl"), 500); };

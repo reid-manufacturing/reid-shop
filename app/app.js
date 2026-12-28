@@ -4,7 +4,7 @@
 
 const SB_URL = "https://xqwqdhlbdzmsuhrhnuml.supabase.co";
 const SB_KEY = "sb_publishable_CoGJIaDSV7QQzuokGwvN5A_2JNGETj1";
-export const sb = window.__sb ?? (await import("https://esm.sh/@supabase/supabase-js@2")).createClient(SB_URL, SB_KEY, { auth: { persistSession: true, detectSessionInUrl: true } });
+export const sb = window.__sb ?? (await import("https://esm.sh/@supabase/supabase-js@2")).createClient(SB_URL, SB_KEY, { auth: { persistSession: true, detectSessionInUrl: true, flowType: "pkce" } });
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => { const n = Object.assign(document.createElement(tag), props); n.append(...kids.filter((k) => k != null)); return n; };
@@ -30,11 +30,11 @@ $("msSignIn").onclick = async () => {
   const { error } = await sb.auth.signInWithOAuth({ provider: "azure", options: { scopes: "email openid profile", redirectTo: location.origin + location.pathname } });
   if (error) $("signinMsg").textContent = `Couldn't start sign-in: ${error.message}`;
 };
-$("signOut").onclick = async () => { await sb.auth.signOut(); location.reload(); };
+$("signOut").onclick = async () => { await sb.auth.signOut({ scope: "local" }); location.reload(); };
 
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) { show("signin"); return; }
+  if (!session) { show("signin"); if (new URLSearchParams(location.search).has("error")) $("signinMsg").textContent = "Microsoft sign-in didn't go through. Try again, and tell Tyler if it keeps happening."; return; }
   try { state.me = await rpc("portal_link_me"); } catch (e) { state.me = null; }
   if (!state.me) { show("signin"); $("signinMsg").textContent = "You're signed in, but your account isn't set up in Reid's system yet. Ask Tyler."; show("signOut"); return; }
   $("whoName").textContent = state.me.name; show("signOut"); show("tabs");
@@ -885,7 +885,7 @@ async function loadBrief() {
   const bits = [b.to_accept ? `${b.to_accept} to accept` : null, b.asks ? `${b.asks} question${b.asks > 1 ? "s" : ""} for you` : null,
     b.late ? `${b.late} late` : null, b.due_today ? `${b.due_today} due today` : null, b.ready ? `${b.ready} ready to start` : null].filter(Boolean);
   const hr = new Date().getHours();
-  $("brief").replaceChildren(el("b", { textContent: `${hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Evening"}, ${state.me.name.split(" ")[0]}. ` }),
+  fill($("brief"), el("b", { textContent: `${hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Evening"}, ${state.me.name.split(" ")[0]}. ` }),
     bits.length ? bits.join(" · ") : "Nothing waiting on you.", b.next ? el("div", { className: "soft small", textContent: `Next up: ${b.next}` }) : null,
     b.to_accept || b.asks ? el("button", { className: "link small", textContent: "See what needs you →", onclick: () => tab("needs") }) : null);
   show("brief", true);

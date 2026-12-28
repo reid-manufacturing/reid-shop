@@ -43,6 +43,8 @@ async function start() {
   rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
   rpc("receiving_list").then((r) => show("receivingTab", !!r?.can_see)).catch(() => {});
   rpc("inventory_list").then((r) => show("inventoryTab", !!r?.can_see)).catch(() => {});
+  rpc("kanban_list").then((r) => { if (r?.can_see) kb = r; show("kanbanTab", !!r?.can_see); }).catch(() => {});
+  rpc("pull_list").then((r) => show("pullsTab", !!r?.can_see)).catch(() => {});
   state.people = await rpc("people_list");
   fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("hWho"), true);
   fillPeople($("pPersonWho")); fillPeople($("pAsk")); fillPeople($("pStepWho")); fillPeople($("calWho"), true, 2); $("calWho").value = "";
@@ -66,7 +68,7 @@ let curTab = "mine";
 // ---------- Side menu ----------
 const sideNarrow = () => matchMedia("(max-width:900px)").matches;
 function sideOpen(on) { document.body.classList.toggle("side-open", on); show("sideShade", on); $("menuBtn").setAttribute("aria-expanded", String(on)); }
-function sideGroups() { for (const [g, ids] of [["matGrp", ["buying", "receiving", "inventory"]], ["offGrp", ["money", "lead"]]]) { const on = ids.some((i) => !$(`${i}Tab`).hidden); if ($(g).hidden === on) show(g, on); } } // only when it changes: this runs from an observer
+function sideGroups() { for (const [g, ids] of [["matGrp", ["buying", "receiving", "inventory", "kanban", "pulls"]], ["offGrp", ["money", "lead"]]]) { const on = ids.some((i) => !$(`${i}Tab`).hidden); if ($(g).hidden === on) show(g, on); } } // only when it changes: this runs from an observer
 function sideStart() {
   const min = localStorage.getItem("reidSideMin") === "1";
   document.body.classList.toggle("side-min", min);
@@ -84,13 +86,13 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "money", "lead"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", t === "inventory");
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls"].includes(t));
   if (sideNarrow()) sideOpen(false);
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -1021,7 +1023,7 @@ function openInv(i) {
   invIt = i; invOp = null; $("invMsg").textContent = ""; show("invForm", false);
   $("invTitle").textContent = i.name; $("invInfo").textContent = [i.part, i.maker && `maker # ${i.maker}`, i.category, i.vendor && `from ${i.vendor}`].filter(Boolean).join(" · ");
   invHave(); $("invOrders").replaceChildren(); $("invMoves").replaceChildren(el("p", { className: "soft small", textContent: "Loading…" }));
-  invActs(); if (!$("invDlg").open) $("invDlg").showModal();
+  invActs(); invCard(); if (!$("invDlg").open) $("invDlg").showModal();
   invDetail().catch((e) => { $("invMsg").textContent = e.message; });
 }
 function invActs() {
@@ -1056,6 +1058,139 @@ $("invSave").onclick = () => {
 $("invFind").oninput = () => { invMax = 60; drawInventory(); };
 $("invMore").onclick = () => { invMax += 120; drawInventory(); };
 $("invClose").onclick = () => $("invDlg").close();
+
+// ---------- Kanban (Tyler 12/27). Cards live in the kanban app; this shows them with stock and orders. No prices. ----------
+const KB_APP = "https://reid-kanban.fly.dev", kbPick = new Set();
+let kb = null, kbMode = "current", kbCat = "", kbMax = 60, kbIt = null, kbBusy = false, kbAsked = 0;
+const kbPhoto = (c) => c.photo ? `${KB_APP}/photos/${c.card}.jpg` : null;
+const kbImg = (src, cls = "") => el("img", { className: cls, src, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => e.target.remove() });
+const kbUrl = (list) => `${KB_APP}/#/print/${list.join(",")}`, kbOpenUrl = (u) => window.open(u, "_blank", "noopener");
+async function kbDo(body) {
+  const { data, error } = await sb.functions.invoke("kanban-sync", { body });
+  if (error) { let m = null; try { m = (await error.context.json()).error; } catch {} throw new Error(m ?? "Couldn't reach the kanban app. Try again."); }
+  if (data?.error) throw new Error(data.error); return data;
+}
+async function kbLoad() { kb = await rpc("kanban_list"); kb.cards ??= []; if (curTab === "kanban") drawKanban(); if ($("kbDlg").open && kbIt) { kbIt = kb.cards.find((c) => c.card === kbIt.card) ?? kbIt; kbDraw(); } }
+async function loadKanban() {
+  await kbLoad();
+  if (Date.now() - new Date(kb.as_of ?? 0) > 6e5 && Date.now() - kbAsked > 6e5) { kbAsked = Date.now(); kbDo({ op: "refresh" }).then(kbLoad).catch(() => {}); } // older than 10 minutes: get the newest quietly
+}
+const KB_MODES = { current: ["Cards", (c) => !c.old], needed: ["Needs ordering", (c) => c.ask === "needed"], ordered: ["Marked ordered", (c) => !c.old && c.ask === "ordered"], out: ["Out of stock", (c) => !c.old && c.on_hand != null && c.on_hand <= 0], old: ["Retired", (c) => c.old] };
+function drawKanban() {
+  const words = $("kbFind").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hit = (c) => { const t = [c.card, c.name, c.about, c.category, c.supplier, c.part, c.bin].join(" ").toLowerCase(); return (!kbCat || c.category === kbCat) && words.every((w) => t.includes(w)); };
+  const pool = kb.cards.filter(hit);
+  fill($("kbShow"), ...Object.entries(KB_MODES).map(([k, [label, f]]) => k === "out" && !kb.stock ? null : el("button", { className: `chip${kbMode === k ? " on" : ""}`, textContent: `${label} (${pool.filter(f).length})`, onclick: () => { kbMode = k; kbMax = 60; drawKanban(); } })));
+  const cats = [...new Set(kb.cards.filter((c) => !c.old).map((c) => c.category).filter(Boolean))].sort();
+  fill($("kbCat"), ...["", ...cats].map((c) => el("option", { value: c, textContent: c || "All kinds" }))); $("kbCat").value = kbCat;
+  $("kbAsOf").textContent = `Same cards as the kanban app${kb.as_of ? `, last checked ${when(kb.as_of)}` : ""}. Tap a card to open it. Check the boxes to print several.`;
+  const rows = pool.filter(KB_MODES[kbMode][1]);
+  $("kbCount").textContent = `${rows.length} card${rows.length === 1 ? "" : "s"}${rows.length > kbMax ? `, showing ${kbMax}` : ""}`;
+  fill($("kbList"), rows.length ? null : el("p", { className: "soft", textContent: kbMode === "needed" ? "Nothing is waiting to be ordered." : "No cards match that." }), ...rows.slice(0, kbMax).map((c) => el("div", { className: "card kb" },
+    c.old || !c.photo ? null : el("input", { type: "checkbox", className: "kb-pick", checked: kbPick.has(c.card), ariaLabel: `Print ${c.name}`, onchange: (e) => { e.target.checked ? kbPick.add(c.card) : kbPick.delete(c.card); kbBar(); } }),
+    el("button", { className: "kb-open", onclick: () => openKb(c) }, el("div", { className: "kb-pic" }, c.photo ? kbImg(kbPhoto(c)) : el("span", { className: "soft small", textContent: "No photo" })),
+      el("b", { textContent: c.name }), el("div", { className: "soft small", textContent: [c.card, c.supplier].filter(Boolean).join(" · ") }),
+      c.on_hand != null ? el("div", { className: `small${c.on_hand <= 0 ? " neg" : ""}`, textContent: c.on_hand > 0 ? `${invN(c.on_hand)} in stock` : "None in stock" }) : null,
+      c.ask && !c.old ? el("div", { className: "small", textContent: kbAsk(c) }) : null))));
+  show("kbMore", rows.length > kbMax); kbBar();
+}
+const kbAsk = (c) => c.ask === "needed" ? `Needs ordering${c.ask_at ? ` since ${fmtDate(c.ask_at.slice(0, 10))}` : ""}` : `Marked ordered${c.ask_at ? ` ${fmtDate(c.ask_at.slice(0, 10))}` : ""}`;
+function kbBar() { show("kbBar", kbPick.size > 0); $("kbPicked").textContent = `${kbPick.size} card${kbPick.size === 1 ? "" : "s"} picked`; }
+const kbSendUrl = (list) => `${KB_APP}/queue-print/${list.join(",")}?by=${encodeURIComponent(state.me.name.split(" ")[0])}`;
+$("kbPrint").onclick = () => kbOpenUrl(kbUrl([...kbPick]));
+$("kbSend").onclick = () => kbOpenUrl(kbSendUrl([...kbPick]));
+$("kbClear").onclick = () => { kbPick.clear(); drawKanban(); };
+$("kbFind").oninput = () => { kbMax = 60; drawKanban(); };
+$("kbCat").onchange = () => { kbCat = $("kbCat").value; kbMax = 60; drawKanban(); };
+$("kbMore").onclick = () => { kbMax += 120; drawKanban(); };
+$("kbClose").onclick = () => $("kbDlg").close();
+function openKb(c) { kbIt = c; $("kbMsg").textContent = ""; kbDraw(); if (!$("kbDlg").open) $("kbDlg").showModal(); }
+function kbDraw() {
+  const c = kbIt, line = (k, v) => v ? el("div", { className: "inv-bin" }, el("span", { className: "soft", textContent: k }), el("span", { textContent: v })) : null, orders = el("div");
+  $("kbTitle").textContent = c.name;
+  fill($("kbBody"), el("div", { className: "kb-two" }, c.photo ? kbImg(kbPhoto(c), "kb-big") : null, el("div", { style: "flex:1;min-width:240px" },
+      c.about ? el("p", { textContent: c.about }) : null, line("Card", c.card + (c.old ? " (retired)" : "")), line("Supplier", c.supplier), line("Part number", c.part), line("Comes as", c.pack), line("Kind", c.category), line("Bin", c.bin), line("Reorder at", c.reorder), line("Keep", c.target),
+      c.on_hand != null ? line("In stock", `${invN(c.on_hand)} ${(c.unit ?? "").toLowerCase()}`) : null,
+      c.ask && !c.old ? line("Order", [kbAsk(c), c.ask_qty && `${c.ask_qty} ordered`, c.ask_by && `by ${c.ask_by}`, c.expected && `expected ${fmtDate(c.expected)}`].filter(Boolean).join(", ")) : null)),
+    el("div", { className: "row" }, c.old ? null : c.photo ? el("button", { className: "btn ok", textContent: "Print card", onclick: () => kbOpenUrl(kbUrl([c.card])) }) : el("span", { className: "soft small", textContent: "It needs a photo before it can print." }),
+      c.old || !c.photo ? null : el("button", { className: "btn ghost", textContent: "Send to production printer", onclick: () => kbOpenUrl(kbSendUrl([c.card])) }),
+      c.old ? null : c.ask === "needed" ? el("button", { className: "btn ghost", textContent: "Take off the needs-ordering list", onclick: () => kbLow("not_low") }) : el("button", { className: "btn", textContent: "We're low, order more", onclick: () => kbLow("low") })),
+    el("div", { className: "row small" }, el("button", { className: "link", textContent: "Open or change it in the kanban app", onclick: () => kbOpenUrl(`${KB_APP}/#/card/${c.card}`) }),
+      c.item && kb.stock ? el("button", { className: "link", textContent: "See this part in Inventory", onclick: async () => { try { if (!inv) await loadInventory(); const i = inv.items.find((x) => x.id === c.item); if (i) { $("kbDlg").close(); openInv(i); } } catch (e) { toast(e.message); } } }) : null,
+      /^https:\/\//i.test(c.page ?? "") ? el("button", { className: "link", textContent: "Supplier's page", onclick: () => kbOpenUrl(c.page) }) : null), orders);
+  rpc("kanban_card", { p_card: c.card }).then((d) => { if (kbIt?.card !== c.card || !d.orders.length) return;
+    fill(orders, el("h3", { textContent: "Bought on" }), ...d.orders.map((o) => el("div", { className: "inv-bin" }, el("span", { textContent: `${o.po_number} ${o.vendor ?? ""}` }), el("span", { textContent: `${invN(o.qty)} · ${fmtDate(String(o.at).slice(0, 10))} · ${String(o.status).replace(/_/g, " ")}` })))); }).catch(() => {});
+}
+async function kbLow(op) {
+  const c = kbIt; if (kbBusy) return;
+  if (op === "low" && c.ask === "ordered" && !confirm(`${kbAsk(c)}. Do we still need more?`)) return;
+  kbBusy = true; $("kbMsg").textContent = "";
+  try { await kbDo({ op, card: c.card }); toast(op === "low" ? "On the needs-ordering list. Nothing is bought until a buyer orders it." : "Taken off the list."); await kbLoad(); } catch (e) { $("kbMsg").textContent = e.message; } finally { kbBusy = false; }
+}
+async function invCard() {
+  const i = invIt; $("invCard").replaceChildren(); try { if (!kb) await kbLoad(); } catch { return; } if (invIt?.id !== i.id) return;
+  const c = kb.cards.find((x) => x.item === i.id && !x.old);
+  if (c) return fill($("invCard"), el("button", { className: "card inv", onclick: () => { $("invDlg").close(); openKb(c); } }, c.photo ? kbImg(kbPhoto(c)) : null, el("div", { className: "body" }, el("b", { textContent: "Kanban card" }), el("div", { className: "soft small", textContent: `${c.card} · ${c.name}` }))));
+  if (!kb.can_make) return;
+  const url = el("input", { placeholder: "Link to a picture of the part (https://…)", autocomplete: "off" }), has = /^https:\/\//i.test(i.photo ?? "");
+  const go = el("button", { className: "btn ghost", textContent: "Make a kanban card", onclick: async () => {
+    go.disabled = true; $("invMsg").textContent = "";
+    try { const r = await kbDo({ op: "make", item: i.id, photo: has ? null : url.value.trim() }); await kbLoad(); toast(r.note || `Made card ${r.card}.`); if (invIt?.id === i.id) invCard(); } catch (e) { $("invMsg").textContent = e.message; go.disabled = false; } } });
+  fill($("invCard"), el("div", { className: "row" }, has ? null : url, go));
+}
+
+// ---------- Hardware pulls (Tyler 12/27). Lists come from Microvellum work orders; checking parts off takes them out of stock. ----------
+let pu = null, puMode = "todo", puMax = 40, puIt = null, puD = null, puId = null, puBusy = false; const puQty = new Map();
+const PU_SMALL = /^(screw|do df bumper|bumper|shelf clip)/i;
+async function loadPulls() { pu = await rpc("pull_list"); pu.orders ??= []; drawPulls(); }
+function drawPulls() {
+  const words = $("puFind").value.trim().toLowerCase().split(/\s+/).filter(Boolean), done = (o) => o.done >= o.parts;
+  const MODES = { todo: ["To pull", (o) => o.job && !done(o)], done: ["Pulled", done], other: ["No job number", (o) => !o.job && !done(o)] };
+  const pool = pu.orders.filter((o) => { const t = `${o.name} ${o.job ?? ""} ${o.job_name ?? ""}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+  fill($("puShow"), ...Object.entries(MODES).map(([k, [label, f]]) => el("button", { className: `chip${puMode === k ? " on" : ""}`, textContent: `${label} (${pool.filter(f).length})`, onclick: () => { puMode = k; puMax = 40; drawPulls(); } })));
+  $("puAsOf").textContent = `Straight from Microvellum's work orders, last 120 days${pu.as_of ? `, last checked ${when(pu.as_of)}` : ""}. Newest first.`;
+  const rows = pool.filter(MODES[puMode][1]);
+  fill($("puList"), rows.length ? null : el("p", { className: "soft", textContent: "Nothing here." }), ...rows.slice(0, puMax).map((o) => el("button", { className: "card inv", onclick: () => openPull(o).catch((e) => toast(e.message)) },
+    el("div", { className: "body" }, el("b", { textContent: o.name }), el("div", { className: "soft small", textContent: [o.job && `${o.job} ${o.job_name ?? ""}`, o.made_at && `made ${fmtDate(ymd(new Date(o.made_at)))}`].filter(Boolean).join(" · ") })),
+    el("div", { className: "q small", textContent: o.done ? `${o.done} of ${o.parts} parts pulled` : `${o.parts} part${o.parts === 1 ? "" : "s"}` }))));
+  show("puMore", rows.length > puMax);
+}
+$("puFind").oninput = () => { puMax = 40; drawPulls(); };
+$("puMore").onclick = () => { puMax += 60; drawPulls(); };
+$("puClose").onclick = () => $("puDlg").close();
+$("puPrint").onclick = () => { document.body.classList.add("printing-pu"); const off = () => document.body.classList.remove("printing-pu"); addEventListener("afterprint", off, { once: true }); $("puLines").querySelectorAll("img").forEach((i) => (i.loading = "eager")); setTimeout(() => print(), 400); };
+async function openPull(o) {
+  const d = await rpc("pull_order", { p_order: o.id }); puIt = o; puD = d; puId = crypto.randomUUID(); puQty.clear(); $("puMsg").textContent = "";
+  $("puTitle").textContent = o.name; $("puInfo").textContent = [o.job && `${o.job} ${o.job_name ?? ""}`, o.made_at && `made ${fmtDate(ymd(new Date(o.made_at)))}`].filter(Boolean).join(" · ");
+  drawPull(); if (!$("puDlg").open) $("puDlg").showModal();
+}
+const puLeft = (l) => Math.max(0, Number(l.qty) - Number(l.pulled));
+function drawPull() {
+  const can = pu.can_enter, open = puD.lines.filter((l) => puLeft(l) > 0), groups = [["", puD.lines.filter((l) => !PU_SMALL.test(l.name))], ["Screws and small stuff", puD.lines.filter((l) => PU_SMALL.test(l.name))]];
+  const row = (l) => { const left = puLeft(l), src = l.card_photo ? `${KB_APP}/photos/${l.card}.jpg` : /^https:\/\//i.test(l.photo ?? "") ? l.photo : null, short = l.on_hand != null && left > 0 && l.on_hand < left;
+    const n = el("input", { type: "number", min: "0", step: "any", inputMode: "decimal", className: "noprint", ariaLabel: `How many ${l.name}`, value: puQty.has(l.key) ? puQty.get(l.key) : left, disabled: !puQty.has(l.key), oninput: () => { puQty.set(l.key, n.value); puBtn(); } });
+    return el("div", { className: `pu${left <= 0 ? " done" : ""}` },
+      can && left > 0 ? el("input", { type: "checkbox", className: "noprint", ariaLabel: `Pulled ${l.name}`, checked: puQty.has(l.key), onchange: (e) => { if (e.target.checked) puQty.set(l.key, left); else puQty.delete(l.key); n.disabled = !e.target.checked; n.value = left; puBtn(); } }) : null,
+      el("span", { className: "pu-box" }), src ? kbImg(src) : el("div", { className: "pu-nopic" }),
+      el("div", { className: "body" }, el("b", { textContent: l.name }), el("div", { className: "soft small", textContent: [l.part, l.note, l.card].filter(Boolean).join(" · ") }),
+        el("div", { className: `small${short ? " neg" : ""}`, textContent: l.item == null ? "Not in our parts list" : [l.on_hand > 0 ? `${invN(l.on_hand)} in stock` : "None counted in stock", l.bins].filter(Boolean).join(" · ") })),
+      el("div", { className: "q" }, el("b", { textContent: invN(l.qty) }), ` ${l.unit || "ea"}`, l.pulled > 0 ? el("div", { className: "soft small", textContent: `${invN(l.pulled)} pulled` }) : null), can && left > 0 ? n : null); };
+  fill($("puLines"), ...puD.others.map((x) => el("p", { className: "warn small", textContent: `Hardware was already pulled for this job on "${x.name}" (${when(x.at)}). Make sure this isn't the same parts.` })),
+    ...groups.flatMap(([t, ls]) => ls.length ? [t ? el("h3", { textContent: t }) : null, ...ls.map(row)] : []));
+  fill($("puSaves"), ...(puD.saves.length ? [el("h3", { textContent: "Who pulled" }), ...puD.saves.map((s) => el("div", { className: "inv-bin small" }, el("span", { textContent: `${s.who} · ${when(s.at)} · ${s.parts} part${s.parts === 1 ? "" : "s"}${s.undone ? " · undone" : ""}` }),
+    can && !s.undone ? el("button", { className: "link", textContent: "Undo", onclick: async (e) => { if (!confirm("Undo this pull and put the parts back in stock?")) return; e.target.disabled = true; try { await rpc("pull_undo", { p_save: s.id }); toast("Undone. The parts are back in stock."); await openPull(puIt); loadPulls(); } catch (x) { $("puMsg").textContent = x.message; } } }) : null))] : []));
+  show("puAll", can && open.length > 1); puBtn();
+}
+function puBtn() { show("puSave", pu.can_enter && puD.lines.some((l) => puLeft(l) > 0)); $("puSave").disabled = puBusy || !puQty.size; $("puSave").textContent = puQty.size ? `Mark ${puQty.size} part${puQty.size === 1 ? "" : "s"} pulled` : "Mark pulled"; }
+$("puAll").onclick = () => { puD.lines.forEach((l) => { if (puLeft(l) > 0 && !puQty.has(l.key)) puQty.set(l.key, puLeft(l)); }); drawPull(); };
+$("puSave").onclick = async () => {
+  if (puBusy) return; const lines = [...puQty].map(([key, qty]) => ({ key, qty: Number(qty) }));
+  if (lines.some((l) => !(l.qty > 0))) { $("puMsg").textContent = "Type how many you pulled, or uncheck it."; return; }
+  puBusy = true; puBtn(); $("puMsg").textContent = "";
+  try { const r = await rpc("pull_save", { p: { id: puId, order: puIt.id, lines } }); const miss = r.not_counted ?? [];
+    toast(miss.length ? `Marked pulled. Our count was short on ${miss.length} of them, so count those bins when you can.` : "Marked pulled and taken out of stock."); await openPull(puIt); await loadPulls();
+  } catch (e) { $("puMsg").textContent = e.message; } finally { puBusy = false; puBtn(); }
+};
 
 // ---------- How long will it take? ----------
 const wk = (days) => days == null ? "–" : days < 9 ? `${Math.round(days)} work days` : `${(days / 6).toFixed(1)} weeks`;
@@ -1154,6 +1289,9 @@ function openFromLink() {
   else if (location.hash === "#buying") tab("buying");
   else if (location.hash === "#receiving") tab("receiving");
   else if (location.hash === "#inventory") tab("inventory");
+  else if (location.hash === "#pulls") tab("pulls");
+  else if (p.get("kanban")) tab("kanban").then(() => { const c = kb?.cards.find((x) => x.card === p.get("kanban")); if (c) openKb(c); });
+  else if (location.hash === "#kanban") tab("kanban");
   if (location.hash) history.replaceState(null, "", location.pathname);
 }
 window.addEventListener("hashchange", () => { if (state.me) openFromLink(); });

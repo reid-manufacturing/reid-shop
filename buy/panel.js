@@ -3162,6 +3162,13 @@ function renderCoding(body) {
     if (/customer job/i.test(q.question || "") || /customer job/i.test($("wizQ")?.textContent || "")) {
       q.options = q.options.filter((o) => !/^\s*yes\b[,\s-]*(some|part|a few)/i.test(String(o.label)));
     }
+    // Tyler/Claude 12/28 (fix-it #61): "Is most of this for the shop or the office?" gets plain places only: no "mostly",
+    // no "half and half", no "a mix". Mixed carts are still split per item through "Pick from the list instead".
+    const placeQ = q.options.some((o) => /mostly|half|\bmix/i.test(String(o.label))) && q.options.some((o) => /\b(shop|office)\b/i.test(String(o.label)));
+    if (placeQ) {
+      q.options = q.options.filter((o) => !/half|\bmix|\bsplit|\bboth\b/i.test(String(o.label)))
+        .map((o) => ({ ...o, label: String(o.label).replace(/\s*\bmostly\b\s*/i, " ").replace(/\s+/g, " ").trim() }));
+    }
     const lbl = q.options.map((o) => String(o.label)).join(" | ");
     // Tyler/Claude 12/28 (fix-it #54): the job question gets a 3rd choice, "A mix": some lines for a job, some for the shop.
     const jobQ = /customer job/i.test(q.question || "") || /customer job/i.test($("wizQ")?.textContent || "");
@@ -3174,7 +3181,7 @@ function renderCoding(body) {
       ? [opt("🔀", "A mix of both", "Opens a list of your items. Tap what each one is for", () => renderGroups(body, () => { $("wizQ").textContent = q.question; renderCoding(body); }, true))] : [];   // Tyler/Claude 12/28 (fix-it #58): Mixed opens the itemized list right away, three-tap buttons under each item
     body.replaceChildren(
       ...q.options.map((o, i) => { const b = opt("", o.label, o.sub, () => codeAnswer(o.label)); if (i === 0) b.classList.add("best"); return b; }),
-      ...(sortOpt.length ? sortOpt : mixOpt),
+      ...(placeQ ? [] : sortOpt.length ? sortOpt : mixOpt),
       ...(q.allow_text ? [inp] : []),
       manual);
     return;

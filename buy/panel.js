@@ -3111,6 +3111,12 @@ function renderCoding(body) {
     wz.onFree = (t) => codeAnswer(t);
     // Tyler/Claude 12/28: when the question is tools vs shop supplies, offer "Mix" so Claude asks which items are which
     // (the booking already splits by line). Answer text goes to Claude as the buyer's words.
+    // Tyler/Claude 12/28: on "Is any of this for a customer job?" the No option must read "No, not for a job"
+    // (it said "No, all shop"). Claude's own wording is kept as the sub line when it has none.
+    if (/customer job/i.test(q.question || "") || /customer job/i.test($("wizQ")?.textContent || "")) {
+      q.options = q.options.map((o) => /^\s*no\b/i.test(String(o.label)) && !/not for a job/i.test(String(o.label))
+        ? { ...o, label: "No, not for a job", sub: o.sub || "Tools and supplies for the shop" } : o);
+    }
     const lbl = q.options.map((o) => String(o.label)).join(" | ");
     const mixOpt = /tools/i.test(lbl) && /suppl/i.test(lbl) && !/\bmix/i.test(lbl)
       ? [opt("🔀", "A mix of both", "Some are tools, some are shop supplies. Ask me which", () => codeAnswer("A mix of tools and shop supplies. Ask me which items are which, or suggest which ones."))] : [];

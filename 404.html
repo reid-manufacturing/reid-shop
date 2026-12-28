@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reid Cabinetry</title>
+<style>body{font:18px system-ui,sans-serif;margin:15vh auto;max-width:28em;padding:0 20px;text-align:center}</style>
+<script>
+// Printed kanban cards say reidshop.com/order/KB00429 for good. If the kanban app ever moves, change it here and no card needs reprinting.
+const m = location.pathname.match(/^\/order\/([a-z]{2}\d{3,})\/?$/i);
+if (m) location.replace("https://reid-kanban.fly.dev/order/" + m[1].toUpperCase());
+</script></head>
+<body><h1>Page not found</h1><p><a href="/">Reid Cabinetry</a> · <a href="/app/">Staff sign in</a></p></body></html>

@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227p";
+const BUILD = "20261227q";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -2161,5 +2161,7 @@ async function loadLead() {
       catch (er) { toast(er.message); e.target.checked = !e.target.checked; } } }))));
 }
 
-sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" && !state.me) start(); });
-start();
+let starting = null; // sign-in can call this twice at once; a second start would throw away the label or link that was opened
+const begin = () => (starting ??= start().finally(() => (starting = null)));
+sb.auth.onAuthStateChange((ev) => { if (ev === "SIGNED_IN" && !state.me) begin(); });
+begin();

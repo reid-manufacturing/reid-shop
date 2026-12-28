@@ -3118,7 +3118,11 @@ function renderCoding(body) {
         ? { ...o, label: "No, not for a job", sub: o.sub || "Tools and supplies for the shop" } : o);
     }
     const lbl = q.options.map((o) => String(o.label)).join(" | ");
-    const mixOpt = /tools/i.test(lbl) && /suppl/i.test(lbl) && !/\bmix/i.test(lbl)
+    // Tyler/Claude 12/28 (fix-it #54): the job question gets a 3rd choice, "A mix": some lines for a job, some for the shop.
+    const jobQ = /customer job/i.test(q.question || "") || /customer job/i.test($("wizQ")?.textContent || "");
+    const jobMix = jobQ && !/\bmix/i.test(lbl)
+      ? [opt("🔀", "A mix of both", "Some lines are for a job, some are for the shop. Ask me which", () => codeAnswer("A mix: some items are for a customer job and some are for the shop. Ask me which items are for which, or suggest which ones."))] : [];
+    const mixOpt = jobMix.length ? jobMix : /tools/i.test(lbl) && /suppl/i.test(lbl) && !/\bmix/i.test(lbl)
       ? [opt("🔀", "A mix of both", "Some are tools, some are shop supplies. Ask me which", () => codeAnswer("A mix of tools and shop supplies. Ask me which items are which, or suggest which ones."))] : [];
     body.replaceChildren(
       ...q.options.map((o, i) => { const b = opt("", o.label, o.sub, () => codeAnswer(o.label)); if (i === 0) b.classList.add("best"); return b; }),

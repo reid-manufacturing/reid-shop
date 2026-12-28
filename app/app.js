@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261227k";
+const BUILD = "20261227l";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -83,6 +83,10 @@ let curTab = "mine";
 const sideNarrow = () => matchMedia("(max-width:900px)").matches;
 function sideOpen(on) { document.body.classList.toggle("side-open", on); show("sideShade", on); $("menuBtn").setAttribute("aria-expanded", String(on)); }
 function sideGroups() { for (const [g, ids] of [["matGrp", ["buying", "receiving", "inventory", "kanban", "pulls"]], ["offGrp", ["money", "lead"]]]) { const on = ids.some((i) => !$(`${i}Tab`).hidden); if ($(g).hidden === on) show(g, on); } } // only when it changes: this runs from an observer
+// Tap a heading to fold it away or open it. Each device remembers how it was left.
+const sideFolds = () => { try { return JSON.parse(localStorage.getItem("reidSideFold") || "[]"); } catch (_) { return []; } };
+function foldGroup(key, shut) { const g = document.querySelector(`#tabs .grp[data-grp="${key}"]`); g.setAttribute("aria-expanded", String(!shut)); $(`gb-${key}`).classList.toggle("shut", shut); }
+document.querySelectorAll("#tabs .grp").forEach((g) => { g.onclick = () => { const k = g.dataset.grp, shut = g.getAttribute("aria-expanded") === "true"; foldGroup(k, shut); try { localStorage.setItem("reidSideFold", JSON.stringify([...sideFolds().filter((x) => x !== k), ...(shut ? [k] : [])])); } catch (_) {} }; if (sideFolds().includes(g.dataset.grp)) foldGroup(g.dataset.grp, true); });
 function sideStart() {
   const min = localStorage.getItem("reidSideMin") === "1";
   document.body.classList.toggle("side-min", min);
@@ -96,10 +100,11 @@ $("menuBtn").onclick = () => {
 $("sideShade").onclick = () => sideOpen(false);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("side-open")) { sideOpen(false); $("menuBtn").focus(); } });
 matchMedia("(max-width:900px)").addEventListener("change", () => sideOpen(false));
-document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => b.id === "chartTab" ? (sideOpen(false), openChart()) : tab(b.dataset.tab)));
+document.querySelectorAll("#tabs .gbox button").forEach((b) => (b.onclick = () => b.id === "chartTab" ? (sideOpen(false), openChart()) : tab(b.dataset.tab)));
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll("#tabs .grp").forEach((g) => g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")));
   ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "money", "lead", "perms"].forEach((x) => show(x, x === t));
   document.body.classList.toggle("wide", ["inventory", "kanban", "pulls"].includes(t));
   if (sideNarrow()) sideOpen(false);
@@ -449,7 +454,7 @@ $("sGo").onclick = async () => {
 function setNeeds(n) {
   if (!n) return;
   const c = (n.asks?.length ?? 0) + (n.new?.length ?? 0) + (n.approve?.length ?? 0) + (n.perms?.length ?? 0);
-  $("needsN").textContent = c; show("needsN", c > 0);
+  for (const x of ["needsN", "grpNeeds"]) { $(x).textContent = c; show(x, c > 0); }
 }
 async function loadNeeds() {
   const n = await rpc("needs_you"); setNeeds(n);

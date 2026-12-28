@@ -3130,7 +3130,7 @@ function renderGroups(body, back, individually) {
     return;
   }
   $("wizQ").textContent = "What is each item for?";
-  $("wizHelp").textContent = "Tap a bucket under each item. Then tap Done."; show("wizHelp");
+  $("wizHelp").textContent = "Tap what each item is for (I lit my best guess). Then tap Done."; show("wizHelp");   // Tyler/Claude 12/28 (fix-it #58)
   const draw = () => body.replaceChildren(
     ...items.map((it, i) => el("div", { className: "wiz-line" }, el("span", {}, el("b", { textContent: it.text })),
       el("div", {}, ...ks.map((k) => el("button", { type: "button", className: "chip" + (asg[i] === k ? " on" : ""),
@@ -3166,7 +3166,7 @@ function renderCoding(body) {
       ? [opt("🔀", "A mix of both", "Some are tools, some are shop supplies. Ask me which", () => codeAnswer("A mix of tools and shop supplies. Ask me which items are which, or suggest which ones."))] : [];
     // fix-it #55: with 2+ items, sorting them into groups replaces the "mix" answers (Claude's screen guesses the groups).
     const sortOpt = codeLines().length > 1
-      ? [opt("🗂️", "Sort my items into groups", "I'll group them, you tap Yes or choose each one", () => renderGroups(body, () => { $("wizQ").textContent = q.question; renderCoding(body); }))] : [];
+      ? [opt("🔀", "A mix of both", "Opens a list of your items. Tap what each one is for", () => renderGroups(body, () => { $("wizQ").textContent = q.question; renderCoding(body); }, true))] : [];   // Tyler/Claude 12/28 (fix-it #58): Mixed opens the itemized list right away, three-tap buttons under each item
     body.replaceChildren(
       ...q.options.map((o, i) => { const b = opt("", o.label, o.sub, () => codeAnswer(o.label)); if (i === 0) b.classList.add("best"); return b; }),
       ...(sortOpt.length ? sortOpt : mixOpt),

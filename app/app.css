@@ -207,3 +207,5 @@ body.big-ui .task .title{font-size:1.15em}
 .msg-text{white-space:pre-wrap;font:inherit;max-height:60vh;overflow:auto;background:light-dark(#fafafa,#1b1c20);padding:8px;border-radius:6px}
 .mb-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:6px 0;border-bottom:1px dashed var(--line)}
 @media (max-width:900px){.bar{flex-wrap:wrap;gap:4px 12px}.bar nav{order:3;flex:1 0 100%}}
+.rcv-po{display:block;width:100%;text-align:left;font:inherit;color:inherit;cursor:pointer}.rcv-po:hover{border-color:var(--blue)}
+.rcv-line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.rcv-line img{width:64px;height:64px;object-fit:contain;background:#fff;border-radius:8px}.rcv-line .body{flex:1 1 200px}.rcv-n input{width:110px}

@@ -28,6 +28,7 @@
     <button data-tab="jobs">Jobs</button>
     <button data-tab="cal">Calendar</button>
     <button data-tab="buying" id="buyingTab" hidden>Buying</button>
+    <button data-tab="receiving" id="receivingTab" hidden>Receiving</button>
     <button data-tab="money" id="moneyTab" hidden>Money</button>
     <button data-tab="lead" id="leadTab" hidden>Lead</button>
   </nav>
@@ -130,6 +131,16 @@
     <div class="row between"><h3>Orders</h3><input id="buyFind" placeholder="Find a PO, vendor, job or buyer" style="width:260px"></div>
     <div id="buyFilter" class="chips"></div>
     <div id="buyRows" class="tablewrap"></div>
+  </section>
+
+  <section id="receiving" hidden>
+    <h2>Receiving</h2>
+    <p class="soft small">Find the PO number on the box or packing slip, tap it, and count what came in.</p>
+    <input id="rcvFind" placeholder="PO number, vendor, job, order # or item" autocomplete="off">
+    <h3 id="rcvOpenH">Waiting to come in</h3>
+    <div id="rcvOpen"></div>
+    <h3>Came in lately</h3>
+    <div id="rcvRecent"></div>
   </section>
 
   <section id="money" hidden>
@@ -402,6 +413,17 @@
 <dialog id="poDlg">
   <div class="row between"><h2 id="poTitle" style="margin:0"></h2><button id="poClose" class="link">Close</button></div>
   <div id="poBody"></div>
+</dialog>
+
+<dialog id="rcvDlg" class="page">
+  <div class="row between"><h2 id="rcvTitle" style="margin:0"></h2><button id="rcvClose" class="link">Close</button></div>
+  <p id="rcvInfo" class="soft small"></p>
+  <div class="row end"><button id="rcvAll" class="btn ghost">Everything came in</button></div>
+  <div id="rcvLines"></div>
+  <label>Packing slip # (optional) <input id="rcvSlip" autocomplete="off"></label>
+  <label>Anything wrong? (optional) <textarea id="rcvNotes" rows="2" placeholder="Short, wrong color, box crushed…"></textarea></label>
+  <p id="rcvMsg" class="warn" role="alert"></p>
+  <div class="row end"><button id="rcvSave" class="btn ok">Save</button></div>
 </dialog>
 
 <dialog id="qrDlg">

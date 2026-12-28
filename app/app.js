@@ -41,6 +41,7 @@ async function start() {
   show("leadTab", !!state.me.lead);
   show("moneyTab", (state.me.levels ?? []).includes("accounting"));
   rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
+  rpc("receiving_list").then((r) => show("receivingTab", !!r?.can_see)).catch(() => {});
   state.people = await rpc("people_list");
   fillPeople($("whyWho"), true); fillPeople($("nWho")); fillPeople($("hWho"), true);
   fillPeople($("pPersonWho")); fillPeople($("pAsk")); fillPeople($("pStepWho")); fillPeople($("calWho"), true, 2); $("calWho").value = "";
@@ -65,11 +66,11 @@ document.querySelectorAll("#tabs button").forEach((b) => (b.onclick = () => tab(
 function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "money", "lead"].forEach((x) => show(x, x === t));
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "money", "lead"].forEach((x) => show(x, x === t));
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, money: loadMoney, lead: loadLead })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -881,6 +882,69 @@ $("buyOpen").onclick = async () => {
 $("buyFind").oninput = drawBuying;
 $("poClose").onclick = () => $("poDlg").close();
 
+// ---------- Receiving: count deliveries in (Tyler 12/27). No prices here, so shop people can use it. ----------
+let rcv = { open: [], recent: [] }, rcvPO = null, rcvId = null, rcvSaving = false;
+const qtyTxt = (n, u) => `${Number(n)} ${u ?? ""}`.trim();
+async function loadReceiving() { rcv = await rpc("receiving_list"); rcv.open ??= []; rcv.recent ??= []; drawReceiving(); }
+function drawReceiving() {
+  const q = $("rcvFind").value.trim().toLowerCase(), today = ymd(new Date());
+  const hit = (p) => !q || [p.po_number, p.vendor, p.job, p.job_name, p.buyer, p.vendor_order_number, ...p.lines.flatMap((l) => [l.description, l.part])].join(" ").toLowerCase().includes(q);
+  const open = rcv.open.filter(hit);
+  $("rcvOpenH").textContent = `Waiting to come in (${open.length})`;
+  fill($("rcvOpen"), open.length ? null : el("p", { className: "soft", textContent: q ? "No open order matches that." : "Nothing is waiting." }),
+    ...open.map((p) => { const late = p.expected_at && p.expected_at < today, left = p.lines.filter((l) => l.left > 0);
+      return el("button", { className: "card rcv-po", onclick: () => openReceive(p) },
+        el("div", {}, el("b", { textContent: p.po_number }), ` ${p.vendor}`, p.status === "partially_received" ? el("span", { className: "pill high", textContent: "part here", style: "margin-left:6px" }) : ""),
+        el("div", { className: "soft small", textContent: [p.job && `Job ${p.job}`, p.buyer && `for ${p.buyer}`, p.expected_at ? `${late ? "was expected" : "expected"} ${fmtDate(p.expected_at)}` : "no date given"].filter(Boolean).join(" · ") }),
+        el("div", { className: "small", textContent: left.slice(0, 3).map((l) => `${Number(l.left)} × ${l.description.slice(0, 60)}`).join(", ") + (left.length > 3 ? `, +${left.length - 3} more` : "") })); }));
+  const rec = rcv.recent.filter((r) => !q || [r.po_number, r.vendor, r.by, ...(r.lines ?? []).map((l) => l.description)].join(" ").toLowerCase().includes(q));
+  fill($("rcvRecent"), rec.length ? null : el("p", { className: "soft", textContent: "Nothing in the last 3 weeks." }),
+    ...rec.map((r) => el("div", { className: "card" }, el("b", { textContent: r.po_number }), ` ${r.vendor}`,
+      el("div", { className: "soft small", textContent: [r.in_app ? when(r.at) : fmtDate(r.at.slice(0, 10)), r.by ?? "in Innergy", r.slip && `slip ${r.slip}`].filter(Boolean).join(" · ") }),
+      el("div", { className: "small", textContent: (r.lines ?? []).map((l) => `${Number(l.qty)} × ${l.description.slice(0, 60)}${l.damaged > 0 ? ` (${Number(l.damaged)} damaged)` : ""}`).join(", ") }),
+      r.in_app && r.by === state.me.name && Date.now() - Date.parse(r.at) < 864e5 ? el("button", { className: "link small", textContent: "Undo", onclick: async (e) => {
+        if (!confirm(`Undo receiving ${r.po_number}? The counts go back to zero.`)) return; e.target.disabled = true;
+        try { await rpc("receiving_undo", { p_receipt: r.id }); toast("Undone."); } catch (er) { toast(er.message); } loadReceiving(); } }) : null)));
+}
+function openReceive(p) {
+  rcvPO = p; rcvId = crypto.randomUUID();
+  $("rcvTitle").textContent = `${p.po_number} · ${p.vendor}`;
+  $("rcvInfo").textContent = [p.job && `Job ${p.job}${p.job_name ? ` ${p.job_name}` : ""}`, p.buyer && `Bought by ${p.buyer}`, p.vendor_order_number && `Vendor's order # ${p.vendor_order_number}`].filter(Boolean).join(" · ");
+  $("rcvSlip").value = $("rcvNotes").value = $("rcvMsg").textContent = "";
+  const can = rcv.can_enter && p.lines.length > 0;
+  $("rcvLines").replaceChildren(...p.lines.map((l) => el("div", { className: "card rcv-line" },
+    /^https:\/\//i.test(l.image_url ?? "") ? el("img", { src: l.image_url, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => e.target.remove() }) : "",
+    el("div", { className: "body" }, el("b", { textContent: l.description }),
+      el("div", { className: "soft small", textContent: [l.part, `ordered ${qtyTxt(l.qty, l.unit)}`, l.got > 0 ? `${Number(l.got)} already here` : null].filter(Boolean).join(" · ") })),
+    l.left > 0 && can ? el("div", { className: "row rcv-n" },
+      el("label", { textContent: `Came in (of ${Number(l.left)})` }, el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", className: "rq" })),
+      el("label", { textContent: "Damaged" }, el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", className: "rd" }))) : el("span", { className: "pill", textContent: l.left > 0 ? `${Number(l.left)} still coming` : "all here" }))));
+  let i = 0; const need = p.lines.filter((l) => l.left > 0);
+  $("rcvLines").querySelectorAll(".rcv-n").forEach((n) => { n.dataset.line = need[i].id; n.dataset.left = need[i].left; i++; });
+  if (!p.lines.length) $("rcvMsg").textContent = "No items are listed on this order yet, so there's nothing to count. Tell the buyer.";
+  else if (!rcv.can_enter) $("rcvMsg").textContent = "You can look, but you aren't set up to receive. Ask Tyler.";
+  show("rcvAll", can); show("rcvSave", can);
+  $("rcvDlg").showModal();
+}
+$("rcvAll").onclick = () => { $("rcvMsg").textContent = ""; $("rcvLines").querySelectorAll(".rcv-n").forEach((n) => { n.querySelector(".rq").value = Number(n.dataset.left); }); };
+$("rcvSave").onclick = async () => {
+  if (rcvSaving) return;
+  const rows = [...$("rcvLines").querySelectorAll(".rcv-n")].map((n) => ({ line: n.dataset.line, left: Number(n.dataset.left), qty: Number(n.querySelector(".rq").value || 0), damaged: Number(n.querySelector(".rd").value || 0) })).filter((r) => r.qty || r.damaged);
+  if (!rows.length) { $("rcvMsg").textContent = "Type how many came in, or tap Everything came in."; return; }
+  if (rows.some((r) => r.damaged > r.qty)) { $("rcvMsg").textContent = "Count damaged ones in \"Came in\" too. Damaged can't be more than what came in."; return; }
+  const over = rows.some((r) => r.qty > r.left);
+  if (over && !confirm("That's more than we ordered. Save it anyway?")) return;
+  rcvSaving = true; $("rcvSave").disabled = true; $("rcvMsg").textContent = "";
+  try {
+    const r = await rpc("receiving_save", { p: { id: rcvId, po: rcvPO.id, lines: rows.map(({ line, qty, damaged }) => ({ line, qty, damaged })), slip: $("rcvSlip").value, notes: $("rcvNotes").value, over } });
+    $("rcvDlg").close(); $("rcvFind").value = "";
+    toast(r.status === "received" ? `${rcvPO.po_number} is all here.` : `Saved. ${rcvPO.po_number} still has items coming.`);
+    loadReceiving().catch((e) => toast(e.message));
+  } catch (e) { $("rcvMsg").textContent = e.message; } finally { rcvSaving = false; $("rcvSave").disabled = false; }
+};
+$("rcvFind").oninput = drawReceiving;
+$("rcvClose").onclick = () => $("rcvDlg").close();
+
 // ---------- How long will it take? ----------
 const wk = (days) => days == null ? "–" : days < 9 ? `${Math.round(days)} work days` : `${(days / 6).toFixed(1)} weeks`;
 function estText(e) {
@@ -976,6 +1040,7 @@ function openFromLink() {
   else if (p.get("quick")) { const q = p.get("quick"); toast(`Clock in on "${q}"?`, { label: "Yes, clock in", run: () => quickGo(q) }); }
   else if (location.hash === "#needs") tab("needs");
   else if (location.hash === "#buying") tab("buying");
+  else if (location.hash === "#receiving") tab("receiving");
   if (location.hash) history.replaceState(null, "", location.pathname);
 }
 window.addEventListener("hashchange", () => { if (state.me) openFromLink(); });

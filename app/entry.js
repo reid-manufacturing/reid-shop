@@ -60,8 +60,9 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
       if (x) { redraw(); $("entry").querySelector(".en-form input[data-next]")?.focus(); }
     }, { ph: "Type a few letters" }), "wide2"), ref = (t, max) => { const i = inp(S, "ref", { maxLength: max }); i.dataset.next = 1; return lab(t, i); }, memo = lab("Memo", inp(S, "memo", { maxLength: 400 }), "wide2");
 
+    const again = () => lab("Repeat it", sel(S, "months", [["1", "Every month"], ["3", "Every 3 months"], ["6", "Every 6 months"], ["12", "Every year"]], null, "No"));
     const head = el("div", { className: "en-head" }), body = el("div");
-    if (kind === "bill") head.append(party("vendor", "Vendor"), ref("Bill number", 20), date, lab("Amount due", cash(S, "total", { required: true }, () => { if (D.lines.length === 1 && !D.lines[0].typed) { D.lines[0].amount = S.total; linesUI(); } totals(); hint(); })), termBox(), dueBox(), memo, lab("Repeat it", sel(S, "months", [["1", "Every month"], ["3", "Every 3 months"], ["6", "Every 6 months"], ["12", "Every year"]], null, "No")));
+    if (kind === "bill") head.append(party("vendor", "Vendor"), ref("Bill number", 20), date, lab("Amount due", cash(S, "total", { required: true }, () => { if (D.lines.length === 1 && !D.lines[0].typed) { D.lines[0].amount = S.total; linesUI(); } totals(); hint(); })), termBox(), dueBox(), memo, again());
     if (kind === "vendor_credit") head.append(party("vendor", "Vendor"), ref("Credit number", 20), date, memo);
     if (kind === "check") head.append(lab("Bank account", sel(D, "bank", banks("Bank"), null, "Pick one")), party("vendor", "Pay to"), date, D.print ? null : ref("Check number", 11), memo, tick(D.print, (v) => { D.print = v; if (v) S.ref = ""; redraw(); }, "Print it later"), el("p", { className: "small soft wide2", textContent: "To pay a bill, use Pay bills instead, so the bill gets marked paid." }));
     if (kind === "cc_charge" || kind === "cc_credit") head.append(lab("Card", sel(D, "bank", banks("CreditCard"), null, "Pick one")), party("vendor", kind === "cc_charge" ? "Bought from" : "Refund from"), date, ref("Number, if any", 11), memo);
@@ -69,7 +70,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
     if (kind === "payment") head.append(party("customer", "Customer"), lab("Amount", cash(S, "total", { required: true }, () => { if (!D.hand) auto(); totals(); })), date, lab("How they paid", sel(D, "method", L.methods.map((m) => [m, m]), null, "Pick one")), ref("Check or reference number", 20), memo);
     if (kind === "deposit") head.append(lab("Put it in", sel(D, "bank", banks("Bank"), null, "Pick one")), date, memo);
     if (kind === "transfer") { const A = L.accounts.filter((a) => ["Bank", "CreditCard", "OtherCurrentAsset", "OtherCurrentLiability", "LongTermLiability", "Equity"].includes(a.t)).map((a) => [a.id, acctName(a)]); head.append(lab("From", sel(D, "from", A, null, "Pick one"), "wide2"), lab("To", sel(D, "to", A, null, "Pick one"), "wide2"), lab("Amount", cash(S, "total", { required: true })), date, memo); }
-    if (kind === "journal") head.append(date, ref("Entry number", 11), memo);
+    if (kind === "journal") head.append(date, ref("Entry number", 11), memo, again());
 
     // lines
     let OPEN = null; const grid = el("div", { className: "en-lines" });

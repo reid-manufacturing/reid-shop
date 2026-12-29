@@ -66,8 +66,10 @@ export const domainOf = (u) => {
   try { return new URL(u).hostname.toLowerCase().replace(/^www\./, "").split(".").slice(-2).join("."); }
   catch { return ""; }
 };
+// Tyler/Claude 12/29: also a vendor's order-status page (store.ui.com/.../order/<id>/status), so it's recorded instead of asking to Place order again.
 export const looksLikeConfirmation = (url, title) =>
-  /(thank|confirm|order-?complete|order-?received|order-?placed|receipt|success|buy\/thankyou|checkout\/done)/i.test(`${url} ${title}`)
+  (/(thank|confirm|order-?complete|order-?received|order-?placed|receipt|success|buy\/thankyou|checkout\/done)/i.test(`${url} ${title}`)
+    || /\/orders?\/[^/?#]+\/(status|summary|details?)\/?(\?|#|$)/i.test(url))
   && !/(cart|basket)(\/|\?|$)/i.test(new URL(url).pathname);
 
 // Store-page actions: named stand-ins. The add-on runs its own copy of each (and only those it allows).

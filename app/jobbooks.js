@@ -1,12 +1,13 @@
 // The money on one job, on the job's own page (Tyler 12/29/2026: "integrate accounting and ERP into one").
 // What it's worth, what we billed, what it cost, and every invoice, bill and order behind the numbers. Dollars only come back for people who can see money.
-export default ({ $, el, fill, rpc, toast, money, money2, day, openTxn, panel, goTab, openEntry, canBuy }) => {
+export default ({ $, el, fill, rpc, toast, money, money2, day, openTxn, panel, goTab, openEntry, canBuy, planNext }) => {
   let run = 0;
   const go = (t, run, cls = "btn") => { const b = el("button", { type: "button", className: cls, textContent: t }); b.onclick = async () => { b.disabled = true; try { await run(); } catch (e) { toast(e.message); } finally { b.disabled = false; } }; return b; };
   const row = (x, title, sub, amt, tag, bad) => el(x.k ? "button" : "div", { className: `owe-row jb-row${x.k ? " tap" : ""}`, onclick: x.k ? () => openTxn(x.k) : null }, el("span", { className: "body" }, title, el("span", { className: "soft small", textContent: sub.filter(Boolean).join(" · ") })), el("span", { className: "amt" }, el("b", { textContent: amt }), tag ? el("span", { className: `small ${bad ? "neg" : "soft"}`, textContent: tag }) : null));
 
   // Opens the invoice form with this job already filled in. Nothing is saved until the person taps Save there.
   async function bill(id) {
+    if (await planNext(id)) return;
     const s = await rpc("job_bill_start", { p_job: id });
     for (const d of document.querySelectorAll("dialog[open]")) d.close();
     await openEntry("invoice", null, s);

@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261228c">
+<meta name="build" content="20261229a">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261228c">
+<link rel="stylesheet" href="app.css?v=20261229a">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -51,6 +51,8 @@
   </div>
   <div class="grp" id="accGrp" data-grp="accounting"><button class="gname" title="See everything in Accounting"><span>Accounting</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-accounting" aria-label="Fold Accounting"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-accounting">
+  <button data-tab="books" id="booksTab" hidden title="Accounting home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5v-6H9v6H4z"/></svg><span class="lbl">Accounting home</span></button>
+  <button data-tab="reports" id="reportsTab" hidden title="Reports"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM9 17v-3M12.500 17v-6M16 17v-4"/></svg><span class="lbl">Reports</span></button>
   <button data-tab="bills" id="billsTab" hidden title="Bills to pay"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span class="lbl">Bills to pay</span></button>
   <button data-tab="pay" id="payTab" hidden title="Friday bill pay" class="sub"><svg viewBox="0 0 24 24"><path d="M3 7h18v10H3zM12 14.5a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM6 10v4M18 10v4"/></svg><span class="lbl">Friday bill pay</span></button>
   <button data-tab="checks" id="checksTab" hidden title="Checks to print" class="sub"><svg viewBox="0 0 24 24"><path d="M6 9V4h12v5M6 17H3V9h18v8h-3M7 14h10v6H7z"/></svg><span class="lbl">Checks to print</span></button>
@@ -83,6 +85,8 @@
     <div id="catLinks" hidden></div>
     <p class="soft small">Don't see something you need? <button id="catAsk" class="link">Ask for it</button></p>
   </section>
+  <section id="books" hidden></section>
+  <section id="reports" hidden></section>
   <section id="owed" hidden></section>
   <section id="bills" hidden></section>
   <section id="bank" hidden></section>
@@ -696,6 +700,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261228c"></script>
+<script type="module" src="app.js?v=20261229a"></script>
 </body>
 </html>

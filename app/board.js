@@ -1,5 +1,5 @@
 // Shop board, late list, scan-to-move and the wall screen (Tyler 12/29/2026). Tap or scan a work order and it moves to its next step.
-export default ({ $, el, fill, rpc, toast, day, openJob, openScan, goTab }) => {
+export default ({ $, el, fill, rpc, toast, day, openJob, openScan, goTab, brief }) => {
   const LANES = [["draft", "Drafting"], ["ready", "Getting ready"], ["shop", "In production"], ["staged", "Staged"], ["install", "Installing"], ["gone", "Finished, but still open"]];
   let D = null, show = "all", find = "", run = 0, scanTo = null, wallT = [], lock = null;
   const btn = (t, cls, fn, more = {}) => { const b = el("button", { type: "button", className: cls, textContent: t, ...more }); b.onclick = async () => { if (b.disabled) return; b.disabled = true; try { await fn(b); } catch (e) { toast(e.message); } finally { b.disabled = false; } }; return b; };
@@ -53,14 +53,15 @@ export default ({ $, el, fill, rpc, toast, day, openJob, openScan, goTab }) => {
     const c = await rpc("wo_card", { p_code: code });
     if (!c.rows.length) throw new Error(`I can't find an open work order for "${String(code).slice(0, 40)}".`);
     if (c.rows.length > 1) { const d = mini("Which work order?", ...c.rows.map((r) => el("button", { type: "button", className: "bd-card bd-open", onclick: () => { d.close(); open(r.no).catch((e) => toast(e.message)); } }, el("b", { textContent: r.name ?? r.no }), soft(`${r.no} · ${plain(r.step)}`)))); return; }
-    const r = c.rows[0], go = (to) => async () => { await move(r, to); d.close(); }, all = el("div", { className: "bd-steps" }, ...c.steps.map((s) => s === r.step ? el("div", { className: "bd-now", textContent: `${s} (it's here now)` }) : btn(s, "chip", go(s))));
+    const r = c.rows[0], more = el("div", { className: "bd-more" }), go = (to) => async () => { await move(r, to); d.close(); }, all = el("div", { className: "bd-steps" }, ...c.steps.map((s) => s === r.step ? el("div", { className: "bd-now", textContent: `${s} (it's here now)` }) : btn(s, "chip", go(s))));
     const d = mini(r.no, el("b", { textContent: r.job_name ?? r.name ?? "" }), soft(who(r)), el("div", { className: `bd-when${r.late ? " late" : ""}`, textContent: r.closed ? "Closed" : when(r) }), el("p", {}, "Now at ", el("b", { textContent: plain(r.step) })),
       r.innergy ? soft(`Innergy still says ${plain(r.innergy)}.`) : null,
       c.can_move && !r.closed && r.next ? btn(`Move to ${plain(r.next)}`, "btn bd-big", go(r.next)) : null,
       c.can_move && !r.closed ? el("details", {}, el("summary", { textContent: "Pick a different step" }), all) : null,
       !c.can_move ? soft("Moving work orders isn't turned on for you. You can ask for it on the Permissions page.") : null,
       c.history?.length ? el("details", {}, el("summary", { textContent: "Where it's been" }), ...c.history.map((h) => soft(`${day(h.at.slice(0, 10))} · ${plain(h.step)}${h.who ? ` · ${h.who}` : ""}${h.how === "ship" ? " (shipped)" : ""}`))) : null,
-      btn("Open the job", "link", () => { d.close(); return openJob(r.job_id); }));
+      more, btn("Open the job", "link", () => { d.close(); return openJob(r.job_id); }));
+    brief(r.job_id, r).then((k) => fill(more, ...k)).catch(() => {});
   }
 
   // Scan a stack: pick where they're going once, then every scan moves one.

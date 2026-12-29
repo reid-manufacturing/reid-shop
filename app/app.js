@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261229k";
+const BUILD = "20261229l";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -625,6 +625,7 @@ async function openJob(id, quiet = false) {
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
   jobNotes(id);
+  jobFi().then((f) => f.draw(j.id)).catch(() => {});
   $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for this job", onclick: () => showQr(`${j.job_number} ${j.name ?? ""}`, [{ label: `${j.job_number} ${j.name ?? ""}`, url: `${APP_URL}#job=${j.id}` }]) }));
   if (d.work_orders.length) $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for its work orders", onclick: () => showQr(`Work orders for ${j.job_number}`, d.work_orders.map((w) => ({ label: w.wo_number, sub: w.name ?? "", url: `${APP_URL}#wo=${encodeURIComponent(w.wo_number)}` }))) }));
   rpc("job_forecast", { p_job: id }).then((f) => $("jForecast").replaceChildren(...(f ? [forecastLine(f)] : []))).catch(() => $("jForecast").replaceChildren());
@@ -1839,7 +1840,8 @@ let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`)
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
 let jobM = null; const jobMod = () => (jobM ??= import(`./jobbooks.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, day: aDay, openTxn, panel: moneyPanel, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)), canBuy: () => !$("buyingTab").hidden })).catch((e) => { jobM = null; throw e; }));
 let jobE = null; const jobEd = () => (jobE ??= import(`./jobedit.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, reload: () => { jobsCache = null; loadJobs().catch(() => {}); } })).catch((e) => { jobE = null; throw e; }));
-let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openScan, goTab: tab })).catch((e) => { boardMod = null; toast("That page didn't load. Try again."); throw e; }));
+let jobF = null; const jobFi = () => (jobF ??= import(`./jobfiles.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, when, LEVELS, openPaper: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)) })).catch((e) => { jobF = null; throw e; }));
+let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openScan, goTab: tab, brief: (j, w) => jobFi().then((f) => f.brief(j, w)) })).catch((e) => { boardMod = null; toast("That page didn't load. Try again."); throw e; }));
 let shipMod = null; const ship = () => (shipMod ??= import(`./shipping.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, day: aDay, openJob, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), bill: (id) => jobMod().then((b) => b.bill(id)) })).catch((e) => { shipMod = null; toast("That page didn't load. Try again."); throw e; }));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }

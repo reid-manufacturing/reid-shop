@@ -10,6 +10,7 @@ export default ({ $, el, fill, rpc, toast, money, money2, day, openTxn, panel, g
     const s = await rpc("job_bill_start", { p_job: id });
     for (const d of document.querySelectorAll("dialog[open]")) d.close();
     await openEntry("invoice", null, s);
+    if (s.data?.lines?.some((l) => /^Change order \d+:/.test(l.desc))) toast("Approved change orders are on here too.");
     if (!s.customer) toast("Pick the customer. We don't know which QuickBooks customer this job is yet.");
   }
 

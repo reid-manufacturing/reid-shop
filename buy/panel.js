@@ -2146,6 +2146,13 @@ async function runCheckout(auto = false) {
     let snap;
     try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); }
     catch { coHandBack("Can't read this page. Open the store's cart or checkout tab, then tap Keep going."); return; }
+    // Tyler/Claude 12/29 (fix-it #64): Amazon's address picker says "Loading your address information..." for a few seconds.
+    // Wait (up to ~10s) for the list to finish and re-read, so a step isn't spent on a half-loaded page.
+    for (let w = 0; w < 10 && /loading your address information/i.test(snap?.text || ""); w++) {
+      await sleep(1000);
+      if (run !== coRun) return;
+      try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); } catch { break; }
+    }
     // Tyler/Claude 12/17 (fix-it #26/#27): a "not found" page: go back to the last working page on its own (max 2 times), never a dead end.
     if (looksNotFound(snap.title, snap.url)) {
       if (lastGood && lastGood !== snap.url && backTries < 2) {

@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261229g";
+const BUILD = "20261229h";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -43,7 +43,8 @@ $("signOut").onclick = async () => { await sb.auth.signOut({ scope: "local" }); 
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
   if (!session) { show("signin"); if (new URLSearchParams(location.search).has("error")) $("signinMsg").textContent = "Microsoft sign-in didn't go through. Try again, and tell Tyler if it keeps happening."; return; }
-  try { state.me = await rpc("portal_link_me"); } catch (e) { state.me = null; }
+  let trouble = null; for (let i = 0; i < 4; i++) { try { state.me = await rpc("portal_link_me"); trouble = null; break; } catch (e) { trouble = e; await new Promise((r) => setTimeout(r, 1500 * (i + 1))); } }
+  if (trouble) { show("signin"); $("signinMsg").textContent = "The app can't reach the database right now. Your sign-in is fine. Wait a minute, then refresh the page."; show("signOut"); return; }
   if (!state.me) { show("signin"); $("signinMsg").textContent = "You're signed in, but your account isn't set up in Reid's system yet. Ask Tyler."; show("signOut"); return; }
   $("whoName").textContent = state.me.name; show("signOut"); show("tabs"); show("menuBtn"); document.body.classList.add("has-side"); sideStart();
   show("leadTab", !!state.me.lead);

@@ -297,7 +297,7 @@ a.chip{text-decoration:none}.owe-row.tap{width:100%;background:none;border:0;bor
 .ck-box input[type=checkbox]{width:20px;height:20px;margin:0;flex:none}.ck-box .row{flex-wrap:wrap;align-items:end}.ck-box .row label{margin:0;flex:0 0 150px}
 #ckPaper{display:none}@page ck{size:letter;margin:0}
 @media print{body.printing-ck>*:not(#ckPaper){display:none!important}body.printing-ck{margin:0;padding:0;background:#fff;color-scheme:light}body.printing-ck #ckPaper{display:block;page:ck;color:#000}
-.ck-page{position:relative;width:8.5in;height:10.98in;overflow:hidden;break-after:page}.ck-page:last-child{break-after:auto}.ck-move{position:absolute;inset:0}.ck-t{position:absolute;font:11pt/1.2 Arial,sans-serif;white-space:pre;color:#000}.ck-words{width:7.2in;overflow:hidden}.ck-r{width:1.6in;text-align:right}.ck-b{font-weight:700}}
+.ck-page{position:relative;width:8.5in;height:10.98in;overflow:hidden;break-after:page}.ck-page:last-child{break-after:auto}.ck-move{position:absolute;inset:0}.ck-t{position:absolute;font:10pt/1 Arial,Helvetica,sans-serif;white-space:pre;color:#000}}
 @media print{body.printing-chk>*:not(main),body.printing-chk #checks>*:not(h2):not(.chks),body.printing-chk #crumb{display:none!important}}
 
 /* Kanban: Tyler's own app fills the page */

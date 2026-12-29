@@ -1,21 +1,32 @@
 // Printing checks from the app (Tyler 12/29/2026: build it, leave it off for now). QuickBooks prints them until an owner switches this on.
 // Voucher style paper: the check on top, two stubs under it. The bank line and the check number are already on the paper.
+// Spots are in inches: x from the left edge (or the right end for amounts), y to the line the letters sit on.
+// Measured 12/29/2026 from scans of checks QuickBooks printed on our Harland Clarke paper (21069-21078). The company, check number and bank line are already on the paper.
+const SPOT = { date: [7.02, 1.03], amt: [6.97, 1.535], who: [1.205, 1.515], words: [0.525, 1.85], addr: [1.035, 2.19], memo: [0.905, 3.012],
+  stub: [{ y: 0, x: -0.01, foot: 6.848 }, { y: 3.5, x: -0.022, foot: 6.83 }], s: { who: [0.86, 4.023], date: [6.02, 4.023], head: 4.197, row: 4.352, step: 0.158 } };
+const usd = (n) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), us = (s) => s ? new Date(`${s}T12:00`).toLocaleDateString("en-US", { year: "numeric", month: "2-digit", day: "2-digit" }) : "";
+const UP = 0.1176; // from the top of a 10 point line to where the letters sit
+let pen = null; // a long name gets smaller so it is never cut off
+const fit = (t, w) => { pen ??= Object.assign(document.createElement("canvas").getContext("2d"), { font: "100px Arial, Helvetica, sans-serif" }); return Math.max(6, Math.min(10, w * 72 * 0.985 / (pen.measureText(t).width / 100))); };
+export function page(k, move = { x: 0, y: 0 }) {
+  const div = (c) => { const n = document.createElement("div"); n.className = c; return n; }, p = div("ck-page"), m = div("ck-move"); m.style.transform = `translate(${move.x}in, ${move.y}in)`; p.append(m);
+  const put = (x, y, t, o = {}) => { const n = div("ck-t"); n.textContent = t ?? ""; const pt = o.w && t && !o.cut ? fit(t, o.w) : 10; if (pt < 10) n.style.fontSize = `${pt}pt`; n.style.top = `${y - UP * pt / 10}in`; if (o.r) n.style.right = `${8.5 - x}in`; else n.style.left = `${x}in`; if (o.w) { n.style.width = `${o.w}in`; n.style.overflow = "hidden"; } m.append(n); };
+  const S = SPOT, L = k.stub ?? [], MAX = 13, show = L.length > MAX ? L.slice(0, MAX - 1) : L, rest = L.slice(show.length), cents = (l) => l.reduce((a, r) => a + Math.round(r.amt * 100), 0) / 100;
+  put(...S.date, us(k.dt)); put(...S.amt, `**${usd(k.amt)}`); put(...S.who, k.who, { w: 5.3 }); put(...S.words, k.words + "*".repeat(130), { w: 6.87, cut: 1 }); k.lines.slice(0, 5).forEach((t, i) => put(S.addr[0], S.addr[1] + i * 0.165, t, { w: 3.3 })); put(...S.memo, k.memo, { w: 4.1 });
+  for (const o of S.stub) { const at = (x, y, t, q) => put(x + o.x, y + o.y, t, q), h = S.s.head;
+    at(...S.s.who, k.who, { w: 5 }); at(...S.s.date, us(k.dt));
+    at(0.53, h, "Date"); at(1.32, h, "Type"); at(1.735, h, "Reference"); at(4.42, h, "Original Amt.", { r: 1 }); at(5.57, h, "Balance Due", { r: 1 }); at(6.68, h, "Discount", { r: 1 }); at(7.8, h, "Payment", { r: 1 });
+    const rows = [...show, ...(rest.length ? [{ no: `and ${rest.length} more`, amt: cents(rest) }] : [])];
+    rows.forEach((r, i) => { const y = S.s.row + i * S.s.step; at(0.53, y, us(r.dt)); at(1.32, y, r.dt ? "Bill" : ""); at(1.735, y, String(r.no ?? ""), { w: r.dt ? 1.75 : 5 }); if (r.orig != null) at(4.42, y, usd(r.orig), { r: 1 }); if (r.dt) at(5.56, y, usd(r.amt), { r: 1 }); at(7.79, y, usd(r.amt), { r: 1 }); });
+    at(6.625, S.s.row + rows.length * S.s.step + 0.015, "Check Amount", { r: 1 }); at(7.79, S.s.row + rows.length * S.s.step + 0.015, usd(k.amt), { r: 1 });
+    at(0.51, o.foot, (k.bank ?? "").split(" - ")[0]); at(2, o.foot, k.memo, { w: 5 }); at(7.89, o.foot + 0.01, usd(k.amt), { r: 1 }); }
+  return p;
+}
+
 export default ({ el, fill, rpc, toast, money2, btn, sure, soft, words, addr, aDay }) => {
   let d = null, box = null, off = new Set(), start = {}, open = false;
   const paper = el("div", { id: "ckPaper" }); document.body.append(paper);
-  const usd = (n) => Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }), us = (s) => s ? new Date(`${s}T12:00`).toLocaleDateString("en-US") : "";
-  const at = (x, y, t, cls = "") => { const n = el("div", { className: `ck-t ${cls}`, textContent: t }); n.style.left = `${x}in`; n.style.top = `${y}in`; return n; };
-  const ROWS = 12;
-  function sheet(k, no) {
-    const p = el("div", { className: "ck-page" }), move = el("div", { className: "ck-move" }); move.style.transform = `translate(${d.x}in, ${d.y}in)`; p.append(move);
-    const A = addr(k.addr) ?? [k.who], w = words(k.amt);
-    move.append(at(6.95, 0.62, us(k.dt)), at(0.95, 1.13, k.who), at(6.95, 1.13, `**${usd(k.amt)}`), at(0.4, 1.47, `${w} ${"*".repeat(Math.max(0, 88 - w.length))}`, "ck-words"), at(0.95, 1.85, A.join("\n"), "ck-addr"), at(0.7, 2.75, (k.memo ?? "").slice(0, 60)));
-    const L = k.stub ?? [], show = L.length > ROWS ? L.slice(0, ROWS - 1) : L, rest = L.slice(show.length);
-    for (const y of [3.5, 7]) { move.append(at(0.4, y + 0.2, `${k.who}`, "ck-b"), at(5.4, y + 0.2, us(k.dt)), at(6.6, y + 0.2, no ? `Check ${no}` : "", "ck-b"));
-      [...show, ...(rest.length ? [{ no: `and ${rest.length} more`, amt: rest.reduce((s, r) => s + Math.round(r.amt * 100), 0) / 100 }] : [])].forEach((r, i) => move.append(at(0.4, y + 0.5 + i * 0.19, us(r.dt)), at(1.5, y + 0.5 + i * 0.19, String(r.no ?? "").slice(0, 52)), at(6.1, y + 0.5 + i * 0.19, usd(r.amt), "ck-r")));
-      move.append(at(0.4, y + 3, "Reid Manufacturing LLC"), at(6.1, y + 3, usd(k.amt), "ck-r ck-b")); }
-    return p;
-  }
+  const sheet = (k, bank) => page({ ...k, words: words(k.amt), lines: addr(k.addr) ?? [k.who], bank }, d);
   const send = async (pages) => { fill(paper, ...pages); document.body.classList.add("printing-ck"); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); try { print(); } finally { setTimeout(() => { document.body.classList.remove("printing-ck"); }, 500); } };
   const call = async (p) => { d = await rpc("acct_checks", { p }); draw(); };
 
@@ -31,14 +42,14 @@ export default ({ el, fill, rpc, toast, money2, btn, sure, soft, words, addr, aD
     const no = el("input", { inputMode: "numeric", value: start[b.id] ?? b.next ?? "", ariaLabel: "First check number", oninput: () => { start[b.id] = no.value; } }), tot = el("span", { className: "soft" });
     const count = () => { const G = go(); tot.textContent = `${G.length} check${G.length === 1 ? "" : "s"}, ${money2(G.reduce((s, k) => s + Math.round(k.amt * 100), 0) / 100)}`; }; count();
     return el("div", { className: "card ck-box" }, el("h3", { textContent: b.n }), ...L.map((k) => el("label", { className: "owe-row tap" }, el("input", { type: "checkbox", checked: !k.stop && !off.has(k.id), disabled: !!k.stop, onchange: (e) => { e.target.checked ? off.delete(k.id) : off.add(k.id); count(); } }), el("span", { className: "body" }, el("b", { textContent: k.who }), el("span", { className: "soft small", textContent: `${aDay(k.dt)}${k.memo ? ` · ${k.memo}` : ""}` }), k.stop ? el("span", { className: "neg small", textContent: k.stop }) : null), el("b", { textContent: money2(k.amt) }))),
-      el("div", { className: "row" }, el("label", {}, "First check number", no), tot, btn("Print these", async () => { const G = go(), n = Number(no.value); if (!G.length) return toast("Tick at least one check."); if (!Number.isInteger(n) || n < 1) return toast("Type the number on the first check in the printer."); await send(G.map((k, i) => sheet(k, n + i))); after(b.id, G, n); }, "btn ok")), soft("Look at the number on the top check in the printer. It has to match. Take leftover check paper out of the printer when you're done."));
+      el("div", { className: "row" }, el("label", {}, "First check number", no), tot, btn("Print these", async () => { const G = go(), n = Number(no.value); if (!G.length) return toast("Tick at least one check."); if (!Number.isInteger(n) || n < 1) return toast("Type the number on the first check in the printer."); await send(G.map((k) => sheet(k, b.n))); after(b.id, G, n); }, "btn ok")), soft("Look at the number on the top check in the printer. It has to match. Take leftover check paper out of the printer when you're done."));
   }
   function draw() {
     if (!box?.isConnected) return; const x = el("input", { type: "number", step: "0.05", value: d.x, ariaLabel: "Move right" }), y = el("input", { type: "number", step: "0.05", value: d.y, ariaLabel: "Move down" });
-    const T = { who: "TEST - NOT A CHECK", addr: { Addr1: "TEST - NOT A CHECK", Addr2: "123 Practice Street", City: "Oklahoma City", State: "OK", PostalCode: "73100" }, dt: new Date().toLocaleDateString("en-CA"), amt: 1234.56, memo: "Test page", stub: [{ dt: new Date().toLocaleDateString("en-CA"), no: "TEST-1", amt: 1000 }, { dt: null, no: "TEST-2", amt: 234.56 }] };
+    const T = { who: "TEST - NOT A CHECK", addr: { Addr1: "TEST - NOT A CHECK", Addr2: "123 Practice Street", City: "Oklahoma City", State: "OK", PostalCode: "73100" }, dt: new Date().toLocaleDateString("en-CA"), amt: 1234.56, memo: "Test page", stub: [{ dt: new Date().toLocaleDateString("en-CA"), no: "TEST-1", orig: 1000, amt: 1000 }, { dt: new Date().toLocaleDateString("en-CA"), no: "TEST-2", orig: 234.56, amt: 234.56 }] };
     const set = el("details", { className: "card ck-box", open, ontoggle: (e) => { open = e.target.open; } }, el("summary", {}, el("b", { textContent: "Print checks from this app" }), el("span", { className: `small ${d.on ? "pos" : "soft"}`, textContent: d.on ? "  On" : "  Off. QuickBooks prints them." })),
-      soft("Before switching this on, print a test page on plain paper and hold it up to the light against one of our blank checks. If the words are off, move them and print it again."),
-      el("div", { className: "row" }, btn("Print a test page", async () => send([sheet(T, "00000")])), el("label", {}, "Move right (inches)", x), el("label", {}, "Move down (inches)", y), btn("Save the move", async () => { await call({ do: "nudge", x: x.value || 0, y: y.value || 0 }); toast("Saved. Print another test page."); })),
+      soft("Everything is set to land where QuickBooks prints it. Before switching this on, print a test page on plain paper with the check printer, at 100% size, and hold it up to the light against a blank check. If it is off, move it and print it again."),
+      el("div", { className: "row" }, btn("Print a test page", async () => send([sheet(T, "Test Bank")])), el("label", {}, "Move right (inches)", x), el("label", {}, "Move down (inches)", y), btn("Save the move", async () => { await call({ do: "nudge", x: x.value || 0, y: y.value || 0 }); toast("Saved. Print another test page."); })),
       el("div", { className: "row" }, d.on ? sure("Switch it off", "Yes, let QuickBooks print them", () => call({ do: "switch", on: false }), "btn ghost") : sure("Switch it on", "Yes, print checks here", () => call({ do: "switch", on: true }), "btn ghost")));
     fill(box, ...(d.on ? d.banks.map(pile) : []).filter(Boolean), set);
   }

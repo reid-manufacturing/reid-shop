@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261229f";
+const BUILD = "20261229g";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -59,12 +59,12 @@ async function start() {
   if (localStorage.getItem("reidBig") === "1") document.body.classList.add("big-ui");
   const go = sessionStorage.getItem("reidGo"); sessionStorage.removeItem("reidGo"); if (go && location.hash.length < 2) history.replaceState(null, "", location.pathname + go);
   openFromLink(); show("scanBtn");
-  show("cbOpen", true);
+  show("cbOpen", !desk);
 }
 
 // The menu shows only what this person can use. It runs again on the Permissions page, so something just allowed shows up right away.
 let acctLinks = [], acctMe = null;
-const acctTabs = () => rpc("acct_home").then((r) => { acctMe = r; for (const t of ["money", "owed", "bills", "pay", "checks"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("commTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
+const acctTabs = () => rpc("acct_home").then((r) => { acctMe = r; deskStart(); for (const t of ["money", "owed", "bills", "pay"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("commTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
   acctLinks = r?.links ?? []; if (r?.comm) { $("commTab").querySelector(".lbl").textContent = r.comm; $("commTab").title = r.comm; } const n = $("dcheckTab").querySelector(".count"); n.textContent = r?.flags ?? 0; n.hidden = !r?.flags; if (curTab === "cat") drawCat(); if (["books", "reports"].includes(curTab)) refresh(); }).catch(() => {});
 function myTabs() {
   acctTabs();
@@ -123,13 +123,15 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document
 matchMedia("(max-width:900px)").addEventListener("change", () => sideOpen(false));
 document.querySelectorAll("#tabs .gbox button").forEach((b) => (b.onclick = () => b.id === "chartTab" ? (sideOpen(false), openChart()) : tab(b.dataset.tab)));
 function tab(t) {
+  if (t === "checks") t = "pay"; // one screen now
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
   ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry"].includes(t)); kbView();
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay"].includes(t)); document.body.classList.toggle("wider", t === "pay"); kbView();
   if (sideNarrow()) sideOpen(false);
+  desk?.tips();
   if (t === "lead") loadMailAccess();
   return refresh();
 }
@@ -1825,7 +1827,7 @@ const aSection = (id, title, ...kids) => fill($(id), el("h2", { textContent: tit
 let acctMod = null; // the bigger accounting pages load the first time one is opened
 let hwMod = null; const hw = () => (hwMod ??= import(`./hw.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, fmtDate, openPart: (id) => invFor(id).catch((e) => toast(e.message)), canPart: () => !$("inventoryTab").hidden })).catch((e) => { hwMod = null; toast("That page didn't load. Try again."); throw e; }));
 let cabMod = null; const cab = () => (cabMod ??= import(`./cab.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, when, fmtDate, openTask, LEVELS })).catch((e) => { cabMod = null; toast("That page didn't load. Try again."); throw e; }));
-const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, goTab: tab })).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
+const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, goTab: tab })).then((a) => { txnOpen = a.txnKey; return a; }).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
 let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, acct, links: () => acctLinks, me: () => acctMe })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
 async function loadOwing(id) {
@@ -1938,13 +1940,20 @@ const cbHist = [];
 function cbWhere() { const t = $("taskDlg").open ? openId : null, j = $("jobDlg").open ? openJobId : null; return { task_id: t, job_id: j, po_number: $("rcvDlg").open ? rcvPO?.po_number : $("poDlg").open ? $("poDlg").dataset.po : null, tab: curTab }; }
 // An open window (dialog) blocks everything behind it, so Claude moves into whichever window is on top.
 const cbStack = [];
+// Owners get the full Claude panel beside the screen. If it can't load, the small box stays.
+let desk = null, deskGo = false;
+const deskLabel = (w) => w.txn ? "this transaction" : w.task_id ? "this task" : w.job_id ? "this job" : w.po_number ? w.po_number : w.tab === "entry" ? $("entry").querySelector("h2")?.textContent ?? "an entry" : w.tab === "cat" ? catName(curCat) : document.querySelector(`#tabs [data-tab="${w.tab}"]`)?.title ?? "";
+function deskStart() { if (deskGo || !acctMe?.owner) return; deskGo = true;
+  import(`./desk.js?v=${BUILD}`).then((m) => { desk = m.default({ $, el, rpc, sb, url: SB_URL, toast, money2, where: () => ({ ...cbWhere(), txn: txnOpen?.() ?? null }), label: deskLabel, tab, openTxn, openJob, openTask, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), openEntry: (k, id) => bks().then((b) => b.openEntry(k, id)), receive: cbReceive, refresh, SR });
+    show("cbOpen", false); show("cbPanel", false); const home = cbStack.at(-1); if (home) home.append(...desk.nodes); }).catch(() => { deskGo = false; }); }
+let txnOpen = null;
 new MutationObserver((ms) => {
   for (const { target: d } of ms) { if (d.tagName !== "DIALOG") continue; const i = cbStack.indexOf(d); if (i >= 0) cbStack.splice(i, 1); if (d.open) cbStack.push(d); }
   const home = cbStack.at(-1) ?? document.body;
-  if ($("cbOpen").parentNode !== home) home.append($("cbOpen"), $("cbPanel"));
+  if (desk) { if (desk.nodes[0].parentNode !== home) home.append(...desk.nodes); desk.moved(); } else if ($("cbOpen").parentNode !== home) home.append($("cbOpen"), $("cbPanel"));
 }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
-function cbStart(text) { if ($("cbPanel").hidden) $("cbOpen").click(); $("cbSaid").value = text; $("cbSaid").focus(); }
-$("cbOpen").onclick = () => { show("cbPanel", true); show("cbOpen", false); const w = cbWhere();
+function cbStart(text) { if (desk) return desk.start(text); if ($("cbPanel").hidden) $("cbOpen").click(); $("cbSaid").value = text; $("cbSaid").focus(); }
+$("cbOpen").onclick = () => { if (desk) return desk.open(); show("cbPanel", true); show("cbOpen", false); const w = cbWhere();
   $("cbWhere").textContent = w.task_id ? "· about this task" : w.job_id ? "· about this job" : w.po_number ? `· about ${w.po_number}` : ""; $("cbSaid").focus(); };
 $("cbClose").onclick = () => { show("cbPanel", false); show("cbOpen", true); };
 function cbAdd(who, node) { const b = el("div", { className: `cb-msg ${who}` }, node); $("cbLog").append(b); $("cbLog").scrollTop = $("cbLog").scrollHeight; return b; }
@@ -1977,7 +1986,7 @@ async function cbSend() {
 async function cbReceive(r) {
   try {
     document.querySelectorAll("dialog[open]").forEach((d) => d.close());
-    show("cbPanel", false); show("cbOpen", true);
+    if (!desk) { show("cbPanel", false); show("cbOpen", true); }
     await tab("receiving");
     const p = rcv.open.find((x) => x.id === r.po); if (!p) { toast(`${r.po_number} is already received.`); return; }
     openReceive(p, r);

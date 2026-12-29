@@ -23,6 +23,20 @@ export function page(k, move = { x: 0, y: 0 }) {
   return p;
 }
 
+// The check on screen, drawn like our paper (Tyler 12/29/2026: "actually look like the checks were printing"). Same spots as the printed one. What the paper says comes from the database, and the bank number line is never shown.
+export function face(k, P = {}) {
+  const div = (c, t) => { const n = document.createElement("div"); n.className = c; if (t != null) n.textContent = t; return n; }, box = div("cf"), sheet = div("cf-in"), edge = div("cf-edge"), S = SPOT;
+  const put = (x, y, t, o = {}) => { if (!t) return; const n = div(`ck-t${o.c ? ` ${o.c}` : ""}`, t); let pt = o.pt ?? 10; if (o.w && !o.cut) pt = Math.min(pt, fit(t, o.w)); n.style.fontSize = `${pt}pt`; n.style.top = `${y - UP * pt / 10}in`; if (o.r) n.style.right = `${8.5 - x}in`; else if (o.mid) { n.style.left = `${x}in`; n.style.transform = "translateX(-50%)"; } else n.style.left = `${x}in`; if (o.w) { n.style.width = `${o.w}in`; n.style.overflow = "hidden"; } sheet.append(n); };
+  const rule = (x, y, w, c = "") => { const n = div(`cf-rule ${c}`); Object.assign(n.style, { left: `${x}in`, top: `${y}in`, width: `${w}in` }); sheet.append(n); };
+  sheet.append(edge);
+  put(2.36, 0.66, P.co, { mid: 1, pt: 12, c: "b" }); (P.lines ?? []).forEach((t, i) => put(2.36, 0.795 + i * 0.125, t, { mid: 1, pt: 9 })); put(5.45, 0.41, P.bank, { mid: 1, c: "b" }); put(8, 0.47, k.no ? String(k.no) : "", { r: 1, pt: 14 });
+  rule(6.9, 1.09, 1.27); put(0.25, 1.5, "PAY TO THE", { pt: 8.5 }); put(0.25, 1.61, "ORDER OF", { pt: 8.5 }); rule(0.85, 1.6, 5.78); put(6.75, 1.535, "$", { pt: 14 }); rule(0.25, 1.93, 7.38); put(7.7, 1.91, "DOLLARS", { pt: 8.5 }); put(0.3, 2.86, "MEMO", { pt: 8.5 }); rule(0.85, 3.05, 4.1); rule(5.12, 2.78, 3.02, "r"); put(5.12, 2.89, "AUTHORIZED SIGNATURE", { pt: 7, c: "r" });
+  put(...S.date, us(k.dt)); if (k.amt != null) { put(S.amt[0], S.amt[1], `**${usd(k.amt)}`); put(S.words[0], S.words[1], k.words + "*".repeat(130), { w: 6.87, cut: 1 }); } put(...S.who, k.who, { w: 5.3 }); (k.lines ?? []).slice(0, 5).forEach((t, i) => put(S.addr[0], S.addr[1] + i * 0.145, t, { w: 3.3 })); put(...S.memo, k.memo, { w: 4 });
+  if (k.stamp) sheet.append(div(`cf-stamp ${k.bad ? "bad" : ""}`, k.stamp));
+  box.append(sheet); box.setAttribute("role", "img"); box.setAttribute("aria-label", `Check${k.no ? ` ${k.no}` : ""} to ${k.who ?? "nobody yet"}${k.amt != null ? ` for $${usd(k.amt)}` : ""}${k.stamp ? `, ${k.stamp}` : ""}`);
+  new ResizeObserver(([e]) => { sheet.style.transform = `scale(${e.contentRect.width / 816})`; }).observe(box); return box;
+}
+
 export default ({ el, fill, rpc, toast, money2, btn, sure, soft, words, addr, aDay }) => {
   let d = null, box = null, off = new Set(), start = {}, open = false;
   const paper = el("div", { id: "ckPaper" }); document.body.append(paper);

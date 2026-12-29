@@ -1,6 +1,6 @@
 // Entering bills, invoices, payments, bank entries and journal entries, plus reconcile and closing a month (Tyler 12/29/2026).
 // A saved entry waits here, goes into QuickBooks once, and shows in the books after that. The database checks every rule again.
-export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c, long, row, table, cells, who }) => {
+export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c, long, row, table, cells, acct, who }) => {
   const KINDS = { bill: ["Enter bills", "a bill"], vendor_credit: ["Vendor credits", "a vendor credit"], check: ["Write checks", "a check"], cc_charge: ["Card charges", "a card charge"], cc_credit: ["Card refunds", "a card refund"], sales_order: ["Sales orders", "a sales order"], invoice: ["Create invoices", "an invoice"], credit_memo: ["Customer credits", "a customer credit"], payment: ["Receive payments", "a payment"], deposit: ["Record deposits", "a deposit"], transfer: ["Transfer money", "a transfer"], journal: ["Journal entries", "a journal entry"] };
   const EXP = ["bill", "vendor_credit", "check", "cc_charge", "cc_credit"], SALE = ["sales_order", "invoice", "credit_memo"];
   const num = (v) => { const n = Number(String(v ?? "").replace(/[$,\s]/g, "")); return Number.isFinite(n) ? n : 0; }, r2 = (n) => Math.round((n + Number.EPSILON * Math.sign(n)) * 100) / 100, add = (d, n) => { const x = new Date(`${d}T12:00`); x.setDate(x.getDate() + n); return x.toLocaleDateString("en-CA"); }, md = (d) => new Date(`${d}T12:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -96,7 +96,12 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
     function undepUI() { D.payments ??= []; fill(side, el("h3", { textContent: "Payments waiting to be deposited" }), OPEN.undep.length ? el("div", {}, ...OPEN.undep.map((p) => el("label", { className: "owe-row tap" }, el("input", { type: "checkbox", checked: D.payments.some((x) => x.txn === p.txn), onchange: (e) => { D.payments = D.payments.filter((x) => x.txn !== p.txn); if (e.target.checked) D.payments.push({ txn: p.txn, amount: p.amount }); totals(); } }), el("span", { className: "body" }, p.who, el("span", { className: "soft small", textContent: `${md(p.dt)}${p.ref ? ` · ${p.ref}` : ""}` })), el("b", { textContent: money2(p.amount) })))) : el("p", { className: "soft", textContent: "None waiting." })); }
     if ((S.customer && ["invoice", "payment"].includes(kind)) || kind === "deposit") rpc("acct_open", { p_customer: S.customer }).then((o) => { if (!form.isConnected) return; OPEN = o; if (kind === "payment") { if (!D.apply && num(S.total)) auto(); else invUI(); } else if (kind === "invoice") soUI(); else undepUI(); totals(); }).catch((e) => fill(side, el("p", { className: "soft", textContent: e.message })));
 
+    // The check you're writing, as it will look on paper
+    const look = kind === "check" ? el("div", { className: "en-look" }) : null; let lookT = null;
+    const showCheck = () => { if (!look) return; clearTimeout(lookT); lookT = setTimeout(async () => { const a = await acct().catch(() => null); if (a) look.replaceChildren(a.face({ no: D.print ? "" : S.ref, dt: S.date, who: L.vendors.find((v) => v.id === S.vendor)?.n ?? "", amt: lineSum() || null, memo: S.memo })); }, look.firstChild ? 250 : 0); };
+    if (look) { form.addEventListener("input", showCheck); form.addEventListener("change", showCheck); }
     function totals() {
+      showCheck();
       const show = (...x) => fill(sum, ...x.filter(Boolean).map(([t, v, bad]) => el("span", { className: bad ? "neg" : "" }, `${t} `, el("b", { textContent: amt(c(v)) }))));
       if (kind === "bill") { const off = r2(num(S.total) - lineSum()); show(["Lines", lineSum()], off ? ["Still off by", off, true] : null); }
       else if (EXP.includes(kind)) show(["Total", lineSum()]);
@@ -124,7 +129,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
     else if (kind === "payment") body.append(side);
     else if (kind !== "transfer") body.append(...(kind === "invoice" ? [side] : []), grid, el("div", { className: "chips" }, more("Add a line")));
     form.append(el("b", { textContent: S.id ? `Changing ${KINDS[kind][1]}` : `New: ${KINDS[kind][1]}` }), head, tip, body, sum, msg, el("div", { className: "row en-go" }, ...btns)); linesUI(); totals(); hint();
-    fill(box, L.live ? null : el("p", { className: "card en-off", textContent: "This doesn't go into QuickBooks yet, because the link is still off. What you save stays here. Keep entering in QuickBooks until it's on." }), L.closed ? el("p", { className: "small soft", textContent: `Closed through ${md(L.closed)}. Nothing can be entered on or before that day.` }) : null, form, under); recent(under, box);
+    fill(box, L.live ? null : el("p", { className: "card en-off", textContent: "This doesn't go into QuickBooks yet, because the link is still off. What you save stays here. Keep entering in QuickBooks until it's on." }), L.closed ? el("p", { className: "small soft", textContent: `Closed through ${md(L.closed)}. Nothing can be entered on or before that day.` }) : null, look, form, under); recent(under, box);
   }
 
   // ---------- under the form: what repeats, discounts, newest entries ----------

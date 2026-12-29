@@ -4421,6 +4421,7 @@ $("fixSend").onclick = async () => {
 
 // "Fixed: ..." for anything done since this person last looked (checked when the panel opens and every 5 minutes).
 let fixNoteQ = [], fixPending = 0;
+const fixHidden = new Set();   // Tyler/Claude 12/29 (fix-it #63): requests whose "fixing it" card the person hid
 async function fixCheckDone() {
   if (!me?.person_id) return;
   const rows = await rpc("fix_requests_mine").catch(() => []);
@@ -4432,7 +4433,7 @@ async function fixCheckDone() {
   const landed = (rows || []).filter((r) => !r.seen_at && r.status === "fixed");
   landed.forEach((r) => rpc("fix_request_seen", { p_id: r.id }).catch(() => {}));
   if (landed.length) fixLanding(landed[0]);
-  else if (pend.length) fixWorkShow(pend);
+  else if (pend.length) { const shown = pend.filter((r) => !fixHidden.has(r.id)); if (shown.length) fixWorkShow(shown); else if (!fixLandingOn) show("fixWork", false); }   // Tyler/Claude 12/29 (fix-it #63): "Hide this" on a card that's waited too long
   else if (!fixLandingOn) show("fixWork", false);
   fixNoteQ = (rows || []).filter((r) => !r.seen_at && ["wont_fix", "needs_tyler"].includes(r.status) && r.answer);
   fixNoteNext();
@@ -4456,7 +4457,9 @@ async function fixWorkShow(pend) {
     bar.firstChild.style.width = `${Math.min(97, Math.round(100 * gone / total))}%`;
     if (rem > 0) { left.textContent = `${fmtWait(rem)} left`; note.textContent = `${ahead ? `${ahead} other request${ahead === 1 ? "" : "s"} ahead of yours. ` : ""}Keep going with your order. Reid Buy refreshes by itself when the fix is in.`; }
     else if (gone < (ahead + pend.length) * slow + PUBLISH + 300) { left.textContent = "almost done"; note.textContent = `Taking a little longer than most (they usually take ${fmtWait(per + PUBLISH)}). Keep going; it refreshes by itself.`; }
-    else { left.textContent = `${Math.round(gone / 60)} min so far`; note.textContent = "Taking longer than usual. It may be waiting on the fixer or on Tyler. Keep going; you'll see a note when it's done."; }
+    else { left.textContent = `${Math.round(gone / 60)} min so far`; note.textContent = "Taking longer than usual. It may be waiting on the fixer or on Tyler. Keep going; you'll see a note when it's done.";
+      // Tyler/Claude 12/29 (fix-it #63): never a dead end: after a long wait, let them hide the card and carry on
+      if (!note.querySelector("button")) note.append(" ", el("button", { type: "button", className: "link", textContent: "Hide this", onclick: () => { pend.forEach((r) => fixHidden.add(r.id)); clearInterval(fixEtaTimer); show("fixWork", false); } })); }
   };
   clearInterval(fixEtaTimer); fixEtaTimer = setInterval(() => { if ($("fixWork").hidden || fixLandingOn) { clearInterval(fixEtaTimer); return; } tick(); }, 1000);
   tick();

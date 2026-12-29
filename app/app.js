@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261229j";
+const BUILD = "20261229k";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -97,7 +97,7 @@ document.querySelectorAll("#tabs .grp").forEach((g) => { const k = g.dataset.grp
   if (sideFolds().includes(k)) foldGroup(k, true); });
 // Tap a category's name: a page with an icon for everything in it. It is built from the menu, so a new section shows up by itself.
 let curCat = null;
-const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", jobs: "Every job and where it stands", chart: "All jobs on one time line", all: "Who is working on what", shipping: "What's ready to go, and the driver's paper",
+const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", jobs: "Every job and where it stands", chart: "All jobs on one time line", board: "Where every work order is, and what's late", all: "Who is working on what", shipping: "What's ready to go, and the driver's paper",
   buying: "Orders and shopping lists", receiving: "Count deliveries in", inventory: "What we have and where it is", kanban: "Reorder cards, find and print", cabinet: "Put papers in, find them, check them off", pulls: "Hardware to pull for jobs", hardware: "Supplier numbers, photos and prices",
   money: "What each job costs and makes", owed: "Invoices customers haven't paid", bills: "What we owe and when it's due", bank: "Balances, charges and deposits", profit: "Is the company making money", pay: "Pick what to pay this week", checks: "Checks from the approved list", cash: "Watch money come in and bills come due", ledger: "Every account and every entry", dcheck: "Mistakes and odd things, found for you", comm: "What was earned and what we owe", books: "Everything in accounting, on one page", reports: "Profit and loss, balance sheet, who owes who", lead: "Workflows, rules and settings", perms: "See what you can use, or ask" };
 const catName = (k) => document.querySelector(`#tabs .grp[data-grp="${k}"] .gname span`).textContent;
@@ -130,14 +130,14 @@ function tab(t) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay", "shipping"].includes(t)); document.body.classList.toggle("wider", t === "pay"); kbView();
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping", "board"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay", "shipping", "board"].includes(t)); document.body.classList.toggle("wider", ["pay", "board"].includes(t)); kbView();
   if (sideNarrow()) sideOpen(false);
   desk?.tips();
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ board: () => board().then((b) => b.load()), mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -1556,7 +1556,7 @@ async function scanReader() {
 function scanStop() { scanRun++; scanStream?.getTracks().forEach((t) => t.stop()); scanStream = null; $("scanVid").srcObject = null; }
 async function openScan(mode = "go") {
   scanMode = mode; scanLast = ""; $("scanMsg").textContent = ""; $("scanFound").replaceChildren(); $("scanText").value = "";
-  $("scanTitle").textContent = mode === "pull" ? "Scan the parts you're pulling" : mode === "place" ? `Scan where ${binNo(binIt)} goes` : mode === "wo" ? "Scan the work order" : "Scan"; scanQuick = false; $("scanHint").textContent = "Starting the camera…"; show("scanCam", true);
+  $("scanTitle").textContent = mode === "pull" ? "Scan the parts you're pulling" : mode === "place" ? `Scan where ${binNo(binIt)} goes` : mode === "wo" ? "Scan the work order" : "Scan"; if (mode === "step") board().then((b) => { $("scanTitle").textContent = b.scanTitle(); }); scanQuick = false; $("scanHint").textContent = "Starting the camera…"; show("scanCam", true);
   if (!$("scanDlg").open) $("scanDlg").showModal();
   const run = ++scanRun; if (mode === "go") Promise.all([kb ? null : kbLoad(), $("inventoryTab").hidden ? null : loadInventory()]).catch(() => {});
   try {
@@ -1593,6 +1593,7 @@ async function scanGot(raw) {
   const spot = (link.get("loc") ?? up).toUpperCase(), isSpot = /^BLD\d+-/.test(spot) || spot === "RECEIVING";
   const bn = Number(up.match(/^(?:BIN\s+)?B-?0*(\d{1,5})$/)?.[1]), binId = link.get("bin") ?? (bn ? inv.locations.find((l) => l.no === bn)?.id ?? await rpc("box_by_no", { p_no: bn }).catch(() => null) : null);
   if (scanMode === "wo") return outFound(link.get("wo") ?? link.get("job") ?? t);
+  if (scanMode === "step") return (await board()).scanned(link.get("wo") ?? link.get("job") ?? t, $("scanFound"), $("scanMsg"));
   if (scanMode === "place" && !(binId && binId === binIt.id)) {
     const at = isSpot ? spot : inv.locations.find((l) => l.id === binId && !l.box)?.at; // a shelf label, or a bin that lives on that shelf
     if (binId && !at) { const other = (await rpc("box_labels", { p_receipt: null, p_bin: binId }))[0]; if (other?.full) return scanPlace(other); }
@@ -1620,6 +1621,8 @@ async function scanGot(raw) {
   }
   if (isSpot && noInv) { $("scanMsg").textContent = "That's a shelf. Scan the box first, then the shelf."; return; }
   if (isSpot) { done(); return openLoc(spot).catch((e) => toast(e.message)); }
+  { const wo = link.get("wo") && !link.get("wo").startsWith("mv:") ? link.get("wo") : /^(?:P-)?\d\d-\d{3,4}-\d{1,3}[A-Z]?$/.test(up) ? up : null;
+  if (wo) { const b = await board(); try { await b.open(wo); scanStop(); $("scanDlg").close(); } catch (e) { $("scanMsg").textContent = e.message; } return; } }
   if (ours != null && ours.includes("#")) { done(); location.hash = ours.slice(ours.indexOf("#")); return; }
   const po = up.match(/^(?:PO[- ]?)?(\d{6})$/)?.[1];
   if (po) { await loadReceiving().catch(() => {}); const p = rcv.open?.find((x) => x.po_number === `PO-${po}`); if (p) { done(); return openReceive(p); } if (/^PO/.test(up)) { $("scanMsg").textContent = `PO-${po} isn't waiting to be received.`; return; } }
@@ -1836,6 +1839,7 @@ let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`)
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
 let jobM = null; const jobMod = () => (jobM ??= import(`./jobbooks.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, day: aDay, openTxn, panel: moneyPanel, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)), canBuy: () => !$("buyingTab").hidden })).catch((e) => { jobM = null; throw e; }));
 let jobE = null; const jobEd = () => (jobE ??= import(`./jobedit.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, reload: () => { jobsCache = null; loadJobs().catch(() => {}); } })).catch((e) => { jobE = null; throw e; }));
+let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openScan, goTab: tab })).catch((e) => { boardMod = null; toast("That page didn't load. Try again."); throw e; }));
 let shipMod = null; const ship = () => (shipMod ??= import(`./shipping.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, day: aDay, openJob, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), bill: (id) => jobMod().then((b) => b.bill(id)) })).catch((e) => { shipMod = null; toast("That page didn't load. Try again."); throw e; }));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }
@@ -1878,6 +1882,9 @@ function openFromLink() {
   else if (location.hash === "#buying") tab("buying");
   else if (location.hash === "#receiving") tab("receiving");
   else if (location.hash === "#shipping") tab("shipping");
+  else if (location.hash === "#board") tab("board");
+  else if (location.hash === "#wall") { tab("board"); board().then((b) => b.wall()); }
+  else if (p.get("wo") && !p.get("wo").startsWith("mv:")) board().then((b) => b.open(p.get("wo"))).catch((e) => toast(e.message));
   else if (location.hash === "#inventory") tab("inventory");
   else if (location.hash === "#pulls") tab("pulls");
   else if (p.get("wo")) rpc("pull_list").then((r) => { const o = r?.orders?.find((x) => `mv:${x.id}` === p.get("wo")); if (!o) return toast("To use a work order code, scan the part first and tap Check out."); return tab("pulls").then(() => openPull(o)); }).catch((e) => toast(e.message));

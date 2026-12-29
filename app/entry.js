@@ -39,13 +39,13 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
   const banks = (t) => { const kids = new Set(L.accounts.map((a) => a.n.split(":").slice(0, -1).join(":"))); return L.accounts.filter((a) => a.t === t && !kids.has(a.n)).map((a) => [a.id, a.n.split(":").pop()]); };
 
   const held = {}, stash = () => { if (S?.touched && KINDS[S.kind]) held[S.kind] = S; };
-  async function open(k, id) { stash(); kind = k; S = id ? null : held[k] ?? null; back = !id && !!S; pend = id ?? null; await goTab("entry"); }
+  async function open(k, id, start) { stash(); kind = k; S = id || start ? null : held[k] ?? null; back = !id && !!S; pend = id ?? null; fresh = start ?? null; await goTab("entry"); }
   let back = false;
-  let pend = null;
+  let fresh = null, pend = null;
   async function load() {
     if (kind === "recon") return recon(); if (kind === "close") return closeBooks();
     const box = el("div", { className: "en" }, el("p", { className: "soft", textContent: "Getting it ready..." })), me = ++seq; fill($("entry"), el("h2", { textContent: KINDS[kind][0] }), ...frame(box));
-    try { await lists(); if (pend) { const d = await rpc("acct_doc", { p_id: pend }); pend = null; if (me !== seq) return; useDoc(d); } else if (!S || S.kind !== kind) blank(); if (me === seq) draw(box); } catch (e) { if (me === seq) fill(box, el("p", { className: "soft", textContent: e.message })); }
+    try { await lists(); if (pend) { const d = await rpc("acct_doc", { p_id: pend }); pend = null; if (me !== seq) return; useDoc(d); } else if (fresh) { blank(fresh); fresh = null; } else if (!S || S.kind !== kind) blank(); if (me === seq) draw(box); } catch (e) { if (me === seq) fill(box, el("p", { className: "soft", textContent: e.message })); }
   }
 
   function draw(box) {

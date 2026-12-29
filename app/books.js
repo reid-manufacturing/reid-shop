@@ -121,5 +121,5 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab, acct
     return [table([us ? "Customer" : "Vendor", "Not due yet", "1 to 30 days", "31 to 60", "61 to 90", "Over 90", "Total"], d.rows.map((r) => cells(r.who, K.map((k) => c(r[k])), () => goTab(us ? "owed" : "bills"))), [cells("Total", S, null, "grand"), ...(other ? [cells(`Other entries, not on ${us ? "an invoice" : "a bill"}`, [0, 0, 0, 0, 0, other]), cells("Balance in the books", [0, 0, 0, 0, 0, c(d.ledger)], null, "grand")] : [])]),
       el("p", { className: "small soft", textContent: us ? "Payments and credits not matched to an invoice count as minus." : "Vendor credits not used yet count as minus." })];
   }
-  return { loadHome, loadReports, loadEntry: () => entry().then((e) => e.load()), openEntry: (k, id) => entry().then((e) => e.open(k, id)) };
+  return { loadHome, loadReports, loadEntry: () => entry().then((e) => e.load()), openEntry: (k, id, start) => entry().then((e) => e.open(k, id, start)) };
 };

@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261229h";
+const BUILD = "20261229i";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -74,6 +74,7 @@ function myTabs() {
   rpc("inventory_list").then((r) => show("inventoryTab", !!r?.can_see)).catch(() => {});
   rpc("kanban_list").then((r) => { if (r?.can_see) kb = r; show("kanbanTab", !!r?.can_see); }).catch(() => {});
   rpc("pull_list").then((r) => show("pullsTab", !!r?.can_see)).catch(() => {});
+  rpc("shipping_list").then((r) => show("shippingTab", !!r?.can_see)).catch(() => {});
 }
 
 function fillPeople(sel, keepFirst = false, keepN = 1) {
@@ -96,7 +97,7 @@ document.querySelectorAll("#tabs .grp").forEach((g) => { const k = g.dataset.grp
   if (sideFolds().includes(k)) foldGroup(k, true); });
 // Tap a category's name: a page with an icon for everything in it. It is built from the menu, so a new section shows up by itself.
 let curCat = null;
-const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", jobs: "Every job and where it stands", chart: "All jobs on one time line", all: "Who is working on what",
+const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", jobs: "Every job and where it stands", chart: "All jobs on one time line", all: "Who is working on what", shipping: "What's ready to go, and the driver's paper",
   buying: "Orders and shopping lists", receiving: "Count deliveries in", inventory: "What we have and where it is", kanban: "Reorder cards, find and print", cabinet: "Put papers in, find them, check them off", pulls: "Hardware to pull for jobs", hardware: "Supplier numbers, photos and prices",
   money: "What each job costs and makes", owed: "Invoices customers haven't paid", bills: "What we owe and when it's due", bank: "Balances, charges and deposits", profit: "Is the company making money", pay: "Pick what to pay this week", checks: "Checks from the approved list", cash: "Watch money come in and bills come due", ledger: "Every account and every entry", dcheck: "Mistakes and odd things, found for you", comm: "What was earned and what we owe", books: "Everything in accounting, on one page", reports: "Profit and loss, balance sheet, who owes who", lead: "Workflows, rules and settings", perms: "See what you can use, or ask" };
 const catName = (k) => document.querySelector(`#tabs .grp[data-grp="${k}"] .gname span`).textContent;
@@ -129,14 +130,14 @@ function tab(t) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay"].includes(t)); document.body.classList.toggle("wider", t === "pay"); kbView();
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay", "shipping"].includes(t)); document.body.classList.toggle("wider", t === "pay"); kbView();
   if (sideNarrow()) sideOpen(false);
   desk?.tips();
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -606,8 +607,7 @@ async function openJob(id, quiet = false) {
   $("jBarText").textContent = `${j.progress?.pct ?? 0}% through the work orders · ${j.wos_open} of ${j.wos} still open${j.next_end ? ` · next one due out ${fmtDate(j.next_end)}` : ""}`;
   // Money (owners / accounting only)
   const m = d.money;
-  if (d.money_ok && m) $("jMoney").replaceChildren(moneyPanel(m));
-  else $("jMoney").replaceChildren();
+  jobMod().then((b) => b.draw(j.id, d.money_ok ? m : null)).catch(() => $("jMoney").replaceChildren(...(d.money_ok && m ? [moneyPanel(m)] : [])));
   $("jTasks").replaceChildren(...(d.tasks.length ? d.tasks.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft small", textContent: "No tasks on this job yet." })]));
   $("jWos").replaceChildren(...(d.work_orders.length ? d.work_orders.map((w) => el("div", { className: `step c-${w.color}`, title: COLOR_WORD[w.color] },
     el("div", { style: "flex:1" }, el("b", { textContent: `${w.wo_number} ` }), w.name ?? "",
@@ -1831,6 +1831,8 @@ let cabMod = null; const cab = () => (cabMod ??= import(`./cab.js?v=${BUILD}`).t
 const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, goTab: tab })).then((a) => { txnOpen = a.txnKey; return a; }).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
 let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, acct, links: () => acctLinks, me: () => acctMe })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
+let jobM = null; const jobMod = () => (jobM ??= import(`./jobbooks.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, day: aDay, openTxn, panel: moneyPanel, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)), canBuy: () => !$("buyingTab").hidden })).catch((e) => { jobM = null; throw e; }));
+let shipMod = null; const ship = () => (shipMod ??= import(`./shipping.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, day: aDay, openJob, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), bill: (id) => jobMod().then((b) => b.bill(id)) })).catch((e) => { shipMod = null; toast("That page didn't load. Try again."); throw e; }));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }
   const box = el("div"), q = el("input", { placeholder: us ? "Find a customer or invoice" : "Find a vendor or bill", ariaLabel: "Find", oninput: () => draw() });
@@ -1871,6 +1873,7 @@ function openFromLink() {
   else if (location.hash === "#chart") openChart(); else if (p.get("chart")) openChart(p.get("chart"));
   else if (location.hash === "#buying") tab("buying");
   else if (location.hash === "#receiving") tab("receiving");
+  else if (location.hash === "#shipping") tab("shipping");
   else if (location.hash === "#inventory") tab("inventory");
   else if (location.hash === "#pulls") tab("pulls");
   else if (p.get("wo")) rpc("pull_list").then((r) => { const o = r?.orders?.find((x) => `mv:${x.id}` === p.get("wo")); if (!o) return toast("To use a work order code, scan the part first and tap Check out."); return tab("pulls").then(() => openPull(o)); }).catch((e) => toast(e.message));

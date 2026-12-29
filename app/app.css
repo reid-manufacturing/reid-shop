@@ -293,6 +293,11 @@ a.chip{text-decoration:none}.owe-row.tap{width:100%;background:none;border:0;bor
 .rv-warn{border-left:6px solid #c42b2b}.rv-good{border-left:6px solid var(--ok)}.rv-warn p,.rv-good p{margin:4px 0 0}.rv-add{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;align-items:center;padding-bottom:14px}.rv-add input,.rv-add select{margin:0}.rv-add label{margin:0}
 .lg-d{width:56px;flex:none}.ch-plot{position:relative}.ch-plot svg{display:block;max-width:100%}.ch-one .rv-leg{padding:0 0 6px}.ch-one h3{margin-bottom:0}.ch-one .soft{margin:2px 0 6px}.s1{fill:var(--k-customer);--k:var(--k-customer)}.s2{fill:var(--k-bill);--k:var(--k-bill)}.sbad{fill:var(--k-bad)}.ch-one .sw{border-radius:3px}.bg:hover .hit{fill:light-dark(#0000000a,#ffffff0d)!important}
 @media (max-width:700px){.pay-bar{gap:8px 18px;top:56px}.pay-bar label{width:130px}.pay-bar>.row{margin-left:0}.rv-head{gap:4px 20px}.rv-head>div{min-width:0!important}.rv-day,.rv-cash{font-size:1.35em}}
+.chk-st{border-top:1px dashed currentColor;margin-top:8px;padding-top:8px;display:grid;gap:6px}.chk-st .warn{color:var(--warn)}
+.ck-box input[type=checkbox]{width:20px;height:20px;margin:0;flex:none}.ck-box .row{flex-wrap:wrap;align-items:end}.ck-box .row label{margin:0;flex:0 0 150px}
+#ckPaper{display:none}@page ck{size:letter;margin:0}
+@media print{body.printing-ck>*:not(#ckPaper){display:none!important}body.printing-ck{margin:0;padding:0;background:#fff;color-scheme:light}body.printing-ck #ckPaper{display:block;page:ck;color:#000}
+.ck-page{position:relative;width:8.5in;height:10.98in;overflow:hidden;break-after:page}.ck-page:last-child{break-after:auto}.ck-move{position:absolute;inset:0}.ck-t{position:absolute;font:11pt/1.2 Arial,sans-serif;white-space:pre;color:#000}.ck-words{width:7.2in;overflow:hidden}.ck-r{width:1.6in;text-align:right}.ck-b{font-weight:700}}
 @media print{body.printing-chk>*:not(main),body.printing-chk #checks>*:not(h2):not(.chks),body.printing-chk #crumb{display:none!important}}
 
 /* Kanban: Tyler's own app fills the page */

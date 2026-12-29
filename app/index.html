@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261229l">
+<meta name="build" content="20261230a">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261229l">
-<link rel="stylesheet" href="jobs.css?v=20261229l">
+<link rel="stylesheet" href="app.css?v=20261230a">
+<link rel="stylesheet" href="jobs.css?v=20261230a">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -37,6 +37,7 @@
   </div>
   <div class="grp" data-grp="shop"><button class="gname" title="See everything in Shop"><span>Shop</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-shop" aria-label="Fold Shop"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-shop">
+  <button data-tab="sales" id="salesTab" hidden title="Leads and quotes"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM15 3v4h4M12 9v8M14.500 10.500h-4a1.300 1.300 0 0 0 0 2.700h3a1.300 1.300 0 0 1 0 2.700h-4"/></svg><span class="lbl">Leads and quotes</span> <span id="salesN" class="count" hidden></span></button>
   <button data-tab="jobs" title="Jobs"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v11H3z"/></svg><span class="lbl">Jobs</span></button>
   <button data-tab="board" title="Shop board"><svg viewBox="0 0 24 24"><path d="M3 4h5v16H3zM10 4h5v10h-5zM17 4h4v7h-4z"/></svg><span class="lbl">Shop board</span></button>
   <button id="chartTab" title="Job chart"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12c4 0 4-3 8-3h10M3 12c4 0 4 6 8 6h10"/></svg><span class="lbl">Job chart</span></button>
@@ -89,6 +90,7 @@
   </section>
   <section id="books" hidden></section>
   <section id="shipping" hidden></section>
+  <section id="sales" hidden></section>
   <section id="board" hidden></section>
   <section id="reports" hidden></section>
   <section id="entry" hidden></section>
@@ -708,6 +710,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261229l"></script>
+<script type="module" src="app.js?v=20261230a"></script>
 </body>
 </html>

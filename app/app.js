@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261229b";
+const BUILD = "20261229c";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -63,8 +63,8 @@ async function start() {
 }
 
 // The menu shows only what this person can use. It runs again on the Permissions page, so something just allowed shows up right away.
-let acctLinks = [];
-const acctTabs = () => rpc("acct_home").then((r) => { for (const t of ["money", "owed", "bills", "pay", "checks"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("commTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
+let acctLinks = [], acctMe = null;
+const acctTabs = () => rpc("acct_home").then((r) => { acctMe = r; for (const t of ["money", "owed", "bills", "pay", "checks"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("commTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
   acctLinks = r?.links ?? []; if (r?.comm) { $("commTab").querySelector(".lbl").textContent = r.comm; $("commTab").title = r.comm; } const n = $("dcheckTab").querySelector(".count"); n.textContent = r?.flags ?? 0; n.hidden = !r?.flags; if (curTab === "cat") drawCat(); if (["books", "reports"].includes(curTab)) refresh(); }).catch(() => {});
 function myTabs() {
   acctTabs();
@@ -127,13 +127,13 @@ function tab(t) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports"].includes(t)); kbView();
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry"].includes(t)); kbView();
   if (sideNarrow()) sideOpen(false);
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), cabinet: () => cab().then((c) => c.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -1820,13 +1820,13 @@ async function loadBrief() {
 // ---------- Accounting: read only, copied from QuickBooks and the bank ----------
 const aDay = (s) => s ? new Date(`${s}T12:00`).toLocaleDateString([], { month: "short", day: "numeric", ...(s.slice(0, 4) === String(new Date().getFullYear()) ? {} : { year: "numeric" }) }) : "";
 const aTile = (k, v, cls = "") => el("div", { className: `card tile ${cls}` }, el("div", { className: "soft small", textContent: k }), el("div", { className: "big-n", textContent: v }));
-const aFresh = (at) => el("p", { className: "soft small", textContent: `Copied from QuickBooks ${when(at)}. It copies again every workday at 5:30 PM. Nothing here changes QuickBooks.` });
+const aFresh = (at) => el("p", { className: "soft small", textContent: `Copied from QuickBooks ${when(at)}. It copies again every workday at 5:30 PM.` });
 const aSection = (id, title, ...kids) => fill($(id), el("h2", { textContent: title }), ...kids);
 let acctMod = null; // the bigger accounting pages load the first time one is opened
 let hwMod = null; const hw = () => (hwMod ??= import(`./hw.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, fmtDate, openPart: (id) => invFor(id).catch((e) => toast(e.message)), canPart: () => !$("inventoryTab").hidden })).catch((e) => { hwMod = null; toast("That page didn't load. Try again."); throw e; }));
 let cabMod = null; const cab = () => (cabMod ??= import(`./cab.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, when, fmtDate, openTask, LEVELS })).catch((e) => { cabMod = null; toast("That page didn't load. Try again."); throw e; }));
 const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, goTab: tab })).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
-let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, acct, links: () => acctLinks })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
+let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, acct, links: () => acctLinks, me: () => acctMe })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }

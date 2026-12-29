@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261229i";
+const BUILD = "20261229j";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -572,6 +572,7 @@ $("allColor").onchange = () => loadAll();
 const money = (n) => n == null ? "–" : `$${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 let jobsCache = null, jobsAll = false;
 async function loadJobs() {
+  jobEd().then((b) => b.show()).catch(() => {});
   const all = $("jobShow").value === "all";
   if (!jobsCache || jobsAll !== all) { jobsCache = await rpc("jobs_list", { p_all: all }); jobsAll = all; }
   const q = $("jobFind").value.trim().toLowerCase(), f = $("jobShow").value;
@@ -609,10 +610,12 @@ async function openJob(id, quiet = false) {
   const m = d.money;
   jobMod().then((b) => b.draw(j.id, d.money_ok ? m : null)).catch(() => $("jMoney").replaceChildren(...(d.money_ok && m ? [moneyPanel(m)] : [])));
   $("jTasks").replaceChildren(...(d.tasks.length ? d.tasks.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft small", textContent: "No tasks on this job yet." })]));
-  $("jWos").replaceChildren(...(d.work_orders.length ? d.work_orders.map((w) => el("div", { className: `step c-${w.color}`, title: COLOR_WORD[w.color] },
+  $("jWos").replaceChildren(...(d.work_orders.length ? d.work_orders.map((w) => el("div", { className: `step c-${w.color}`, title: COLOR_WORD[w.color], },
     el("div", { style: "flex:1" }, el("b", { textContent: `${w.wo_number} ` }), w.name ?? "",
       el("div", { className: "soft small", textContent: [w.step, w.material_needed ? `material by ${fmtDate(w.material_needed)}` : null, w.planned_end ? `out ${fmtDate(w.planned_end)}` : null, w.tasks ? `${w.tasks} tasks` : null].filter(Boolean).join(" · ") }),
       el("div", { className: "prog thin" }, el("div", { style: `width:${w.pct}%` }))))) : [el("p", { className: "soft small", textContent: "No work orders." })]));
+  d.work_orders.forEach((w, i) => { $("jWos").children[i].dataset.wo = w.wo_number; });
+  jobEd().then((b) => b.draw(j.id)).catch(() => {});
   $("jActivity").replaceChildren(...(d.activity.length ? d.activity.map((a) => el("div", { className: "ev", style: "text-align:left;cursor:pointer", onclick: () => openTask(a.task_id),
     textContent: `${when(a.at)} · ${a.who ?? ""} · ${a.task}: ${a.kind === "message" ? a.text : a.kind.replace(/_/g, " ") + (a.text ? ` ${a.text}` : "")}` })) : [el("p", { className: "soft small", textContent: "Nothing yet." })]));
   $("jPos").replaceChildren(...(d.pos.length ? d.pos.map((p) => el("div", { className: "person" }, el("b", { textContent: p.po_number }),
@@ -1832,6 +1835,7 @@ const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.def
 let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, acct, links: () => acctLinks, me: () => acctMe })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
 let jobM = null; const jobMod = () => (jobM ??= import(`./jobbooks.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, day: aDay, openTxn, panel: moneyPanel, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)), canBuy: () => !$("buyingTab").hidden })).catch((e) => { jobM = null; throw e; }));
+let jobE = null; const jobEd = () => (jobE ??= import(`./jobedit.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, reload: () => { jobsCache = null; loadJobs().catch(() => {}); } })).catch((e) => { jobE = null; throw e; }));
 let shipMod = null; const ship = () => (shipMod ??= import(`./shipping.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, day: aDay, openJob, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), bill: (id) => jobMod().then((b) => b.bill(id)) })).catch((e) => { shipMod = null; toast("That page didn't load. Try again."); throw e; }));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }

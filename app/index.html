@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261229i">
+<meta name="build" content="20261229j">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261229i">
-<link rel="stylesheet" href="jobs.css?v=20261229i">
+<link rel="stylesheet" href="app.css?v=20261229j">
+<link rel="stylesheet" href="jobs.css?v=20261229j">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -161,6 +161,7 @@
   <section id="jobs" hidden>
     <div class="row between wrap"><h2>Jobs</h2>
       <div class="row wrap">
+        <button id="jobNew" class="btn" hidden>+ New job</button>
         <button id="jobsChart" class="btn">Job chart</button>
         <input id="jobFind" placeholder="Find a job, customer or PM" style="width:260px">
         <select id="jobShow" style="width:auto"><option value="active">Active</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="all">All, including done</option></select>
@@ -414,6 +415,7 @@
       <h2 id="jTitle" style="margin:2px 0"></h2>
       <div id="jMeta" class="soft"></div>
     </div>
+    <span id="jEdit"></span>
     <button id="jChart" class="btn">Job chart</button>
     <button id="jClose" class="link">✕ Close</button>
   </div>
@@ -427,7 +429,7 @@
     <div>
       <div class="row between"><h3>Tasks</h3><button id="jNewTask" class="chip">+ Task for this job</button></div>
       <div id="jTasks"></div>
-      <h3>Work orders</h3>
+      <div class="row between"><h3>Work orders</h3><span id="jAddWo"></span></div>
       <div id="jWos"></div>
       <h3>What's been happening</h3>
       <div id="jActivity" class="thread"></div>
@@ -703,6 +705,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261229i"></script>
+<script type="module" src="app.js?v=20261229j"></script>
 </body>
 </html>

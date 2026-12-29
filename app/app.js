@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230d";
+const BUILD = "20261230e";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -99,7 +99,7 @@ document.querySelectorAll("#tabs .grp").forEach((g) => { const k = g.dataset.grp
   if (sideFolds().includes(k)) foldGroup(k, true); });
 // Tap a category's name: a page with an icon for everything in it. It is built from the menu, so a new section shows up by itself.
 let curCat = null;
-const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", sales: "Who wants work, and what we quoted", jobs: "Every job and where it stands", chart: "All jobs on one time line", board: "Where every work order is, and what's late", all: "Who is working on what", shipping: "What's ready to go, and the driver's paper", installs: "Who installs what, and when",
+const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", sales: "Who wants work, and what we quoted", jobs: "Every job and where it stands", chart: "All jobs on one time line", board: "Where every work order is, and what's late", all: "Who is working on what", shipping: "What's ready to go, and the driver's paper", installs: "Who installs what, and when", clock: "Clock in on a job, and everyone's hours",
   buying: "Orders and shopping lists", receiving: "Count deliveries in", inventory: "What we have and where it is", kanban: "Reorder cards, find and print", cabinet: "Put papers in, find them, check them off", pulls: "Hardware to pull for jobs", hardware: "Supplier numbers, photos and prices",
   money: "What each job costs and makes", owed: "Invoices customers haven't paid", bills: "What we owe and when it's due", bank: "Balances, charges and deposits", profit: "Is the company making money", pay: "Pick what to pay this week", checks: "Checks from the approved list", cash: "Watch money come in and bills come due", ledger: "Every account and every entry", dcheck: "Mistakes and odd things, found for you", comm: "What was earned and what we owe", books: "Everything in accounting, on one page", reports: "Profit and loss, balance sheet, who owes who", lead: "Workflows, rules and settings", perms: "See what you can use, or ask" };
 const catName = (k) => document.querySelector(`#tabs .grp[data-grp="${k}"] .gname span`).textContent;
@@ -132,14 +132,14 @@ function tab(t) {
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping", "installs", "board", "sales"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay", "shipping", "installs", "board", "sales"].includes(t)); document.body.classList.toggle("wider", ["pay", "board", "sales", "installs"].includes(t)); kbView();
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping", "installs", "clock", "board", "sales"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay", "shipping", "installs", "clock", "board", "sales"].includes(t)); document.body.classList.toggle("wider", ["pay", "board", "sales", "installs"].includes(t)); kbView();
   if (sideNarrow()) sideOpen(false);
   desk?.tips();
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ installs: () => installs().then((s) => s.load()), sales: () => sales().then((s) => s.load()), board: () => board().then((b) => b.load()), mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ clock: () => ckl().then((s) => s.load()), installs: () => installs().then((s) => s.load()), sales: () => sales().then((s) => s.load()), board: () => board().then((b) => b.load()), mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -627,7 +627,7 @@ async function openJob(id, quiet = false) {
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
   jobNotes(id);
-  jobFi().then((f) => f.draw(j.id)).catch(() => {}); changes().then((c) => c.draw(j.id)).catch(() => {}); installs().then((c) => c.draw(j.id)).catch(() => {});
+  jobFi().then((f) => f.draw(j.id)).catch(() => {}); changes().then((c) => c.draw(j.id)).catch(() => {}); installs().then((c) => c.draw(j.id)).catch(() => {}); ckl().then((c) => c.drawJob(j.id)).catch(() => {});
   $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for this job", onclick: () => showQr(`${j.job_number} ${j.name ?? ""}`, [{ label: `${j.job_number} ${j.name ?? ""}`, url: `${APP_URL}#job=${j.id}` }]) }));
   if (d.work_orders.length) $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for its work orders", onclick: () => showQr(`Work orders for ${j.job_number}`, d.work_orders.map((w) => ({ label: w.wo_number, sub: w.name ?? "", url: `${APP_URL}#wo=${encodeURIComponent(w.wo_number)}` }))) }));
   rpc("job_forecast", { p_job: id }).then((f) => $("jForecast").replaceChildren(...(f ? [forecastLine(f)] : []))).catch(() => $("jForecast").replaceChildren());
@@ -1559,7 +1559,7 @@ async function scanReader() {
 function scanStop() { scanRun++; scanStream?.getTracks().forEach((t) => t.stop()); scanStream = null; $("scanVid").srcObject = null; }
 async function openScan(mode = "go") {
   scanMode = mode; scanLast = ""; $("scanMsg").textContent = ""; $("scanFound").replaceChildren(); $("scanText").value = "";
-  $("scanTitle").textContent = mode === "pull" ? "Scan the parts you're pulling" : mode === "place" ? `Scan where ${binNo(binIt)} goes` : mode === "wo" ? "Scan the work order" : "Scan"; if (mode === "step") board().then((b) => { $("scanTitle").textContent = b.scanTitle(); }); scanQuick = false; $("scanHint").textContent = "Starting the camera…"; show("scanCam", true);
+  $("scanTitle").textContent = mode === "pull" ? "Scan the parts you're pulling" : mode === "place" ? `Scan where ${binNo(binIt)} goes` : mode === "wo" || mode === "clock" ? "Scan the work order" : "Scan"; if (mode === "step") board().then((b) => { $("scanTitle").textContent = b.scanTitle(); }); scanQuick = false; $("scanHint").textContent = "Starting the camera…"; show("scanCam", true);
   if (!$("scanDlg").open) $("scanDlg").showModal();
   const run = ++scanRun; if (mode === "go") Promise.all([kb ? null : kbLoad(), $("inventoryTab").hidden ? null : loadInventory()]).catch(() => {});
   try {
@@ -1595,6 +1595,7 @@ async function scanGot(raw) {
   const c = card ? kb?.cards.find((x) => x.card === card) : null;
   const spot = (link.get("loc") ?? up).toUpperCase(), isSpot = /^BLD\d+-/.test(spot) || spot === "RECEIVING";
   const bn = Number(up.match(/^(?:BIN\s+)?B-?0*(\d{1,5})$/)?.[1]), binId = link.get("bin") ?? (bn ? inv.locations.find((l) => l.no === bn)?.id ?? await rpc("box_by_no", { p_no: bn }).catch(() => null) : null);
+  if (scanMode === "clock") return (await ckl()).scanned(t, done);
   if (scanMode === "wo") return outFound(link.get("wo") ?? link.get("job") ?? t);
   if (scanMode === "step") return (await board()).scanned(link.get("wo") ?? link.get("job") ?? t, $("scanFound"), $("scanMsg"));
   if (scanMode === "place" && !(binId && binId === binIt.id)) {
@@ -1847,6 +1848,7 @@ let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BU
 let salesMod = null; const sales = () => (salesMod ??= import(`./sales.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, day: aDay, openJob, files: jobFi })).catch((e) => { salesMod = null; toast("That page didn't load. Try again."); throw e; }));
 let coMod = null; const changes = () => (coMod ??= import(`./changes.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { coMod = null; throw e; }));
 let inMod = null; const installs = () => (inMod ??= import(`./installs.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { inMod = null; throw e; }));
+let ckMod = null; const ckl = () => (ckMod ??= import(`./clock.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openScan, sales, mine: () => { if (curTab === "mine") loadMine().catch(() => {}); } })).catch((e) => { ckMod = null; toast("That page didn't load. Try again."); throw e; }));
 let shipMod = null; const ship = () => (shipMod ??= import(`./shipping.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, day: aDay, openJob, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), bill: (id) => jobMod().then((b) => b.bill(id)) })).catch((e) => { shipMod = null; toast("That page didn't load. Try again."); throw e; }));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }
@@ -1891,6 +1893,7 @@ function openFromLink() {
   else if (location.hash === "#shipping") tab("shipping");
   else if (location.hash === "#leads") tab("sales");
   else if (location.hash === "#installs") tab("installs");
+  else if (location.hash === "#clock") tab("clock");
   else if (location.hash === "#board") tab("board");
   else if (location.hash === "#wall") { tab("board"); board().then((b) => b.wall()); }
   else if (p.get("wo") && !p.get("wo").startsWith("mv:")) board().then((b) => b.open(p.get("wo"))).catch((e) => toast(e.message));

@@ -70,6 +70,45 @@ export default ({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFr
     rpc("sync_state").then((r) => { L = r ?? []; draw(); }).catch(() => {}); return box;
   }
 
+  // ---------- Refresh buttons (Tyler 12/30/2026). They only read: nothing gets received, paid or changed. ----------
+  const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), nap = (ms) => new Promise((r) => setTimeout(r, ms)), list = (a) => a.length < 3 ? a.join(" and ") : `${a.slice(0, -1).join(", ")} and ${a.at(-1)}`;
+  const freshBar = (label, idle) => { const b = el("button", { className: "btn ghost", textContent: label }), say = el("span", { className: "soft small", role: "status", textContent: idle ?? "" }); return { b, say, box: el("div", { className: "sync" }, b, say), on(t) { b.disabled = true; b.textContent = "Checking…"; say.textContent = t; }, off(t) { b.disabled = false; b.textContent = label; say.textContent = t; } }; };
+  // Receiving: new scans, emails and Innergy, all at once. One that fails is named, and the others still show.
+  function checkNew(after) {
+    const keys = ["scans", "email", "innergy"], bad = { scans: "New scans didn't get checked. Tyler's PC may be off.", email: "The emails didn't get checked. Try again in a few minutes.", innergy: "Innergy didn't answer, so its orders and receipts may be a little behind." };
+    const u = freshBar("Check for new"), by = (L) => Object.fromEntries((L ?? []).map((x) => [x.k, x]));
+    rpc("sync_state").then((L) => { const t = by(L).innergy?.last; if (t && !u.b.disabled) u.say.textContent = `Innergy last checked ${when(t)}`; }).catch(() => {});
+    u.b.onclick = async () => {
+      if (u.b.disabled) return; u.on("Looking for new scans, emails and Innergy orders…"); const out = {}, t0 = Date.now(); let since = null;
+      try {
+        await Promise.all(keys.map(async (k) => { try { const x = by(await rpc("sync_now", { p_what: k }))[k]; if (!x) throw 0; if (!since || x.asked < since) since = x.asked; } catch { out[k] = "failed"; } }));
+        while (keys.some((k) => !out[k])) { await nap(3000); const s = by(await rpc("sync_state").catch(() => null)), old = Date.now() - t0;
+          for (const k of keys) { const x = s[k]; if (out[k]) continue; if (x?.pc ? x.done && x.done >= x.asked : x && x.state !== "working") out[k] = x.pc || x.state !== "failed" ? "ok" : "failed"; else if (old > (k === "scans" ? 18e4 : 33e4)) out[k] = "failed"; }
+          const left = keys.filter((k) => !out[k]); if (left.length) u.say.textContent = `Still checking ${list(left.map((k) => ({ scans: "new scans", email: "emails", innergy: "Innergy" })[k]))}…`; }
+        await Promise.resolve(after?.()).catch(() => {});
+        const n = since ? await rpc("receiving_news", { p_since: since }) : { slips: [], mails: [], receipts: [] }, f = [];
+        if (n.slips.length) f.push(`${n.slips.length} packing slip${n.slips.length === 1 ? "" : "s"} (${list(n.slips.slice(0, 4).map((x) => x.po ?? `${x.who ?? "one"}, no order found`))})`);
+        if (n.mails.length) f.push(`emails about ${list(n.mails.slice(0, 5))}`); if (n.receipts.length) f.push(`counted in through Innergy: ${list(n.receipts.slice(0, 5))}`);
+        const no = keys.filter((k) => out[k] === "failed").map((k) => bad[k]);
+        u.off([`Checked at ${clock(Date.now())}.`, f.length ? `New: ${f.join("; ")}.` : no.length === 3 ? null : no.length ? "Nothing new from the rest." : "Nothing new.", ...no].filter(Boolean).join(" "));
+      } catch (e) { u.off(`That didn't work: ${e.message}`); }
+    };
+    return u.box;
+  }
+  // Bank and cards: all of them, or one bank. A bank that fails keeps its old balance and its old time.
+  function bankBar(after) {
+    const u = freshBar("Refresh"); let busy = false;
+    u.box.run = async (acctId) => {
+      if (busy) return; busy = true; u.on("Asking for the newest balances and charges…"); u.box.dispatchEvent(new Event("busy"));
+      try { let r = await rpc("bank_refresh", { p_account: acctId ?? null }); const t0 = Date.now();
+        while (r.banks.some((b) => !b.done) && r.state !== "failed" && Date.now() - t0 < 15e4) { await nap(2000); r = await rpc("bank_refresh_state", { p_id: r.id }); }
+        const nm = (b) => `${b.bank} ${list(b.masks)}`, said = r.banks.map((b) => b.ok ? `${nm(b)}: ${b.new ? `${b.new} new` : "nothing new"}.` : b.login ? `${nm(b)} needs to be signed in to again. Ask Claude for a new connect link. The balance shown is the old one.` : `${nm(b)} didn't answer. The balance shown is the old one. Try again in a few minutes.`);
+        u.off(`Checked at ${clock(Date.now())}. ${said.join(" ")}`); await after?.();
+      } catch (e) { u.off(`That didn't work: ${e.message}`); } finally { busy = false; u.box.dispatchEvent(new Event("busy")); }
+    };
+    u.b.onclick = () => u.box.run(); Object.defineProperty(u.box, "busy", { get: () => busy }); return u.box;
+  }
+
   // ---------- A bank or card line that isn't in the books: pick what it was, and the entry opens filled in ----------
   async function enterLine(key, after) {
     const r = await rpc("bank_start", { p_key: key }); let w;
@@ -317,5 +356,5 @@ export default ({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFr
   }
   // What QuickBooks says for every bank and card account, for the Bank page.
   async function bookTiles() { const a = await rpc("acct_accounts").catch(() => null); if (!a) return null; const L = a.rows.filter((x) => ["Bank", "CreditCard"].includes(x.t) && (Number(x.bal) || x.last > plus(iso(new Date()), -400))); return el("div", {}, el("h3", { textContent: "Every account in QuickBooks" }), soft("What the books say. Tap one to see every entry."), el("div", { className: "tiles" }, ...L.map((x) => el("button", { className: "card tile pick", onclick: () => showLedger(x.id) }, el("div", { className: "soft small", textContent: x.n }), el("div", { className: "big-n", textContent: neg(x.bal) }), el("div", { className: "soft small", textContent: x.t === "CreditCard" ? "owed" : "in the books" }))))); }
-  return { enterLine, addName, editList, ITEM_T, openTxn, txnKey: () => dlg.open ? dlg.dataset.key : null, face, addr, syncBar, billTabs, mark, loadPay, loadChecks, loadCash, loadLedger, loadDcheck, loadComm, loadCharts, bookTiles, showLedger, findLedger };
+  return { enterLine, addName, editList, ITEM_T, openTxn, txnKey: () => dlg.open ? dlg.dataset.key : null, face, addr, syncBar, checkNew, bankBar, billTabs, mark, loadPay, loadChecks, loadCash, loadLedger, loadDcheck, loadComm, loadCharts, bookTiles, showLedger, findLedger };
 };

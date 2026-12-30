@@ -70,3 +70,5 @@ dialog.sh-dlg{width:min(680px,98vw)}.sh-dlg .pagehead h2{flex:1;margin:0 0 6px}.
 .sup-sheet{width:8.5in;height:10.98in;display:flex;flex-direction:column;break-after:page}.sup-sheet:last-child{break-after:auto}.sup-half{height:50%;display:flex;align-items:center;justify-content:center}
 @page sup{size:letter;margin:0}@media print{.sup-sheet{page:sup}.sup-l{border-color:#ccc}}
 .ht summary{cursor:pointer;font-weight:700;min-height:32px;display:flex;align-items:center}.ht{padding:8px 16px;margin:8px 0}.ht-steps{padding-left:22px;margin:8px 0}.ht-steps li{margin:6px 0}
+
+#needFind[hidden]{display:none}#needFind{width:100%;max-width:420px;margin:4px 0 8px}

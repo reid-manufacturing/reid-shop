@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230p";
+const BUILD = "20261230q";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -483,19 +483,25 @@ $("sGo").onclick = async () => {
 // ---------- Needs you ----------
 function setNeeds(n) {
   if (!n) return;
-  const c = (n.asks?.length ?? 0) + (n.new?.length ?? 0) + (n.approve?.length ?? 0) + (n.perms?.length ?? 0);
+  const c = n.n ?? (n.asks?.length ?? 0) + (n.new?.length ?? 0) + (n.approve_n ?? 0) + (n.perms?.length ?? 0);
   for (const x of ["needsN", "grpNeeds"]) { $(x).textContent = c; show(x, c > 0); }
 }
+let needFind = "", needRun = 0;
 async function loadNeeds() {
-  const n = await rpc("needs_you"); setNeeds(n);
+  const me = ++needRun, n = await rpc("needs_you", { p_find: needFind }); if (me !== needRun) return; setNeeds(n);
   $("needAsks").replaceChildren(...(n.asks.length ? n.asks.map((a) => el("div", { className: "card ask", onclick: () => openTask(a.task_id) },
     el("div", { className: "title", textContent: `${a.from ?? "Someone"} asks: ${a.question}` }),
     el("div", { className: "meta", textContent: `on "${a.task}" · ${when(a.at)}` }))) : [el("p", { className: "soft", textContent: "No questions waiting on you." })]));
   $("needNew").replaceChildren(...(n.new.length ? n.new.map((t) => taskCard(t)) : [el("p", { className: "soft", textContent: "Nothing new." })]));
   show("needPermsWrap", !!n.perms?.length); fill($("needPerms"), ...(n.perms ?? []).map((a) => pmAsk(a, loadNeeds)));
   show("needApproveWrap", !!state.me.lead);
-  $("needApprove").replaceChildren(...(n.approve.length ? n.approve.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft", textContent: "None waiting." })]));
+  const all = n.found ?? n.approve_n, box = $("needApprove"), more = el("button", { className: "chip", type: "button" }), left = () => { const k = all - box.childElementCount + (more.isConnected ? 1 : 0); more.textContent = `Show ${Math.min(40, k)} more of ${k}`; k > 0 ? box.append(more) : more.remove(); };
+  $("needHowMany").textContent = n.approve_n ? needFind.trim() ? `${n.found} found` : `${n.approve_n} waiting, the most pressing first` : ""; show("needFind", n.approve_n > 10);
+  box.replaceChildren(...(n.approve.length ? n.approve.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft", textContent: needFind.trim() ? "Nothing by that." : "None waiting." })])); if (n.approve.length) left();
+  more.onclick = async () => { more.disabled = true; try { const x = await rpc("needs_you", { p_find: needFind, p_skip: box.childElementCount - 1 }); if (me === needRun) { more.remove(); box.append(...x.approve.map((t) => taskCard(t, { showWho: true }))); x.approve.length ? left() : null; } } catch (e) { toast(e.message); } more.disabled = false; };
 }
+
+let needWait = null; $("needFind").oninput = (e) => { needFind = e.target.value; clearTimeout(needWait); needWait = setTimeout(() => loadNeeds().catch((x) => toast(x.message)), 300); };
 
 // ---------- Permissions (Tyler 12/27): what I can use, what's blocked, ask for it; owners allow it or say no. ----------
 let pm = null, pmView = "", pmWho = null, pmItem = null, pmAsking = null, pmBusy = false;
@@ -2204,9 +2210,10 @@ async function loadLead() {
     t.status === "suggested" && t.suggested_id ? el("div", { className: "acts" },
       el("button", { className: "btn ok", textContent: `Give to ${t.suggested.split(" ")[0]}`, onclick: async () => { try { await rpc("task_assign", { p_task: t.id, p_person: t.suggested_id }); loadLead(); } catch (e) { toast(e.message); } } }),
       el("button", { className: "btn ghost", textContent: "Someone else", onclick: () => openTask(t.id) })) : null);
-  $("slipList").replaceChildren(...((d.slipping ?? []).length ? d.slipping.map((s) => line({ ...s, assignee: s.who }, s.why)) : [el("p", { className: "soft", textContent: "Nothing slipping." })]));
+  const rest = (n, shown, say) => n > shown ? [el("button", { className: "chip", type: "button", textContent: `${say} (${n})`, onclick: () => tab("needs") })] : [];
+  $("slipList").replaceChildren(...((d.slipping ?? []).length ? d.slipping.map((s) => line({ ...s, assignee: s.who }, s.why)).concat(d.slipping_n > d.slipping.length ? [el("p", { className: "soft", textContent: `And ${d.slipping_n - d.slipping.length} more.` })] : []) : [el("p", { className: "soft", textContent: "Nothing slipping." })]));
   const sug = tasks.filter((t) => t.status === "suggested");
-  $("suggestList").replaceChildren(...(sug.length ? sug.map((t) => line(t, t.suggested_why)) : [el("p", { className: "soft", textContent: "None waiting." })]));
+  $("suggestList").replaceChildren(...(sug.length ? sug.map((t) => line(t, t.suggested_why)).concat(rest(d.suggested_n, sug.length, "See them all")) : [el("p", { className: "soft", textContent: "None waiting." })]));
   $("peopleList").replaceChildren(...(d.people ?? []).map((p) => el("div", { className: "card" },
     el("div", { className: "title", textContent: `${p.name} · ${p.open} open` }),
     el("div", { className: "meta", textContent: p.on ? `On: ${p.on}` : "Not clocked in" }),

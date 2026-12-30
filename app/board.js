@@ -1,5 +1,5 @@
 // Shop board, late list, scan-to-move and the wall screen (Tyler 12/29/2026). Tap or scan a work order and it moves to its next step.
-export default ({ $, el, fill, rpc, toast, day, openJob, openScan, goTab, brief }) => {
+export default ({ $, el, fill, rpc, toast, day, openJob, openScan, goTab, brief, stations }) => {
   const LANES = [["draft", "Drafting"], ["ready", "Getting ready"], ["shop", "In production"], ["staged", "Staged"], ["install", "Installing"], ["gone", "Finished, but still open"]];
   let D = null, show = "all", find = "", run = 0, scanTo = null, wallT = [], lock = null;
   const btn = (t, cls, fn, more = {}) => { const b = el("button", { type: "button", className: cls, textContent: t, ...more }); b.onclick = async () => { if (b.disabled) return; b.disabled = true; try { await fn(b); } catch (e) { toast(e.message); } finally { b.disabled = false; } }; return b; };
@@ -60,6 +60,7 @@ export default ({ $, el, fill, rpc, toast, day, openJob, openScan, goTab, brief 
       c.can_move && !r.closed ? el("details", {}, el("summary", { textContent: "Pick a different step" }), all) : null,
       !c.can_move ? soft("Moving work orders isn't turned on for you. You can ask for it on the Permissions page.") : null,
       c.history?.length ? el("details", {}, el("summary", { textContent: "Where it's been" }), ...c.history.map((h) => soft(`${day(h.at.slice(0, 10))} · ${plain(h.step)}${h.who ? ` · ${h.who}` : ""}${h.how === "ship" ? " (shipped)" : ""}`))) : null,
+      r.type === "Production" ? btn("Its stations", "btn ghost", () => stations(r.id)) : null,
       more, btn("Open the job", "link", () => { d.close(); return openJob(r.job_id); }));
     brief(r.job_id, r).then((k) => fill(more, ...k)).catch(() => {});
   }

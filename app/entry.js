@@ -41,7 +41,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
   const held = {}, stash = () => { if (S?.touched && KINDS[S.kind]) held[S.kind] = S; };
   async function open(k, id, start) { stash(); kind = k; S = id || start ? null : held[k] ?? null; back = !id && !!S; pend = id ?? null; fresh = start ?? null; await goTab("entry"); }
   let back = false;
-  let fresh = null, pend = null;
+  let fresh = null, pend = null, poFresh = false, poSay = null;
   async function load() {
     if (kind === "recon") return recon(); if (kind === "close") return closeBooks();
     const box = el("div", { className: "en" }, el("p", { className: "soft", textContent: "Getting it ready..." })), me = ++seq; fill($("entry"), el("h2", { textContent: KINDS[kind][0] }), ...frame(box));
@@ -54,7 +54,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
     const setDue = () => { const t = terms(); if (t && S.date) { S.due = add(S.date, t.days); if (due) due.value = S.due; } hint(); };
     const tip = el("p", { className: "small soft en-tip" }), sum = el("div", { className: "en-sum" });
     const lineSum = () => D.lines.reduce((s, l) => s + r2(num(l.amount)), 0);
-    let due = null, first = true;
+    let due = null, first = true; poSay = null;
     function hint() { const t = terms(); tip.textContent = kind === "bill" && t?.dp > 0 && S.date ? `Pay it by ${md(add(S.date, t.dd))} and save ${money2(r2(num(S.total) * t.dp / 100))}.` : ""; }
     const date = lab("Date", el("input", { type: "date", value: S.date ?? "", required: true, oninput: (e) => { S.date = e.target.value; setDue(); } }));
     const dueBox = () => lab("Due", due = el("input", { type: "date", value: S.due ?? "", oninput: (e) => (S.due = e.target.value) }));
@@ -67,7 +67,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
 
     const again = () => lab("Repeat it", sel(S, "months", [["1", "Every month"], ["3", "Every 3 months"], ["6", "Every 6 months"], ["12", "Every year"]], null, "No"));
     const head = el("div", { className: "en-head" }), body = el("div");
-    if (kind === "bill") head.append(party("vendor", "Vendor"), ref("Bill number", 20), date, lab("Amount due", cash(S, "total", { required: true }, () => { if (D.lines.length === 1 && !D.lines[0].typed) { D.lines[0].amount = S.total; linesUI(); } totals(); hint(); })), termBox(), dueBox(), memo, again());
+    if (kind === "bill") head.append(party("vendor", "Vendor"), ref("Bill number", 20), date, lab("Amount due", cash(S, "total", { required: true }, () => { if (D.lines.length === 1 && !D.lines[0].typed) { D.lines[0].amount = S.total; linesUI(); } totals(); hint(); poSay?.(); })), termBox(), dueBox(), memo, again());
     if (kind === "vendor_credit") head.append(party("vendor", "Vendor"), ref("Credit number", 20), date, memo);
     if (kind === "check") head.append(lab("Bank account", sel(D, "bank", banks("Bank"), null, "Pick one")), party("vendor", "Pay to"), date, D.print ? null : ref("Check number", 11), memo, tick(D.print, (v) => { D.print = v; if (v) S.ref = ""; redraw(); }, "Print it later"), el("p", { className: "small soft wide2", textContent: "To pay a bill, use Pay bills instead, so the bill gets marked paid." }));
     if (kind === "cc_charge" || kind === "cc_credit") head.append(lab("Card", sel(D, "bank", banks("CreditCard"), null, "Pick one")), party("vendor", kind === "cc_charge" ? "Bought from" : "Refund from"), date, ref("Number, if any", 11), memo);
@@ -89,6 +89,34 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
         if (kind === "journal") { const A = maps.anyacct.id.get(l.account), party = A && ["AccountsPayable", "AccountsReceivable"].includes(A.t), d = cash(l, "debit", {}, () => { if (l.debit) { l.credit = ""; cr.value = ""; } totals(); }), cr = cash(l, "credit", {}, () => { if (l.credit) { l.debit = ""; d.value = ""; } totals(); }); return el("div", { className: "en-l jr" }, lab("Account", pick("anyacct", l.account, (x) => { l.account = x?.id ?? null; linesUI(); })), lab("Debit", d), lab("Credit", cr), lab(party ? "Name (needed)" : "Name", pick("who", l.who, (x) => (l.who = x?.id ?? null))), lab("Note", inp(l, "memo", { maxLength: 400 })), del(i)); }
         return el("div", { className: "en-l dep" }, lab("From account", pick("account", l.account, (x) => (l.account = x?.id ?? null))), lab("Amount", cash(l, "amount", {}, totals)), lab("Note", inp(l, "memo", { maxLength: 400 })), del(i)); }));
     }
+    // ---- a bill for an order: what was ordered, what came in, what's on this bill ----
+    const poBox = el("div"), qn = (n) => String(Math.round(num(n) * 1e4) / 1e4);
+    function poLines(o) { // the bill's lines come from the ticks below; an account or job picked by hand is kept
+      const old = new Map(D.lines.filter((l) => l.pk).map((l) => [l.pk, l])), g = new Map(), extra = r2(num(D.po_freight) + num(D.po_tax));
+      for (const x of D.po_lines) { const l = o.lines.find((z) => z.id === x.id); if (!l) continue; const k = l.account ?? "none", e = g.get(k) ?? { sum: 0, what: [] }; e.sum = r2(e.sum + r2(num(x.qty) * num(x.price))); e.what.push(`${qn(x.qty)} ${l.what}`); g.set(k, e); }
+      if (!g.size && extra) g.set(o.lines[0]?.account ?? "none", { sum: 0, what: [] });
+      let big = null; for (const [k, e] of g) if (!big || e.sum > g.get(big).sum) big = k;
+      const mine = L.vendors.find((v) => v.id === S.vendor)?.a ?? null;
+      D.lines = [...g].map(([k, e]) => { const was = old.get(k), acctId = was?.account ?? (k === "none" ? mine : k), cogs = maps.account.id.get(acctId)?.t === "CostOfGoodsSold", ex = k === big ? extra : 0; return { pk: k, account: acctId, job: was ? was.job : cogs ? o.job_id : null, nojob: was?.nojob ?? (cogs && !o.job_id && !o.job), amount: r2(e.sum + ex).toFixed(2), typed: true, memo: `${o.po} ${e.what.join(", ").slice(0, 300)}${ex ? ` + $${ex.toFixed(2)} freight and tax` : ""}`.trim() }; });
+      if (!D.lines.length) D.lines = [line()]; linesUI(); totals();
+    }
+    function poPick(o) { D.po = o.po; D.po_freight = Number(o.billed) > 0 ? "" : qn(o.freight); D.po_tax = Number(o.billed) > 0 ? "" : qn(o.tax); D.po_lines = o.lines.map((l) => ({ l, left: Math.max(0, Number(l.in ?? l.qty) - Number(l.billed)) })).filter((x) => x.left > 0 && !(Number(o.billed) > 0 && !Number(x.l.billed))).map(({ l, left }) => ({ id: l.id, qty: qn(left), price: qn(l.price) }));
+      if (o.vendor && S.vendor !== o.vendor) { S.vendor = o.vendor; const v = L.vendors.find((z) => z.id === o.vendor); if (v?.t && L.terms.some((z) => z.n === v.t)) { D.terms = v.t; S.due = add(S.date, terms().days); } } if (!S.memo) S.memo = [o.po, o.job].filter(Boolean).join(" "); D.lines = [line()]; poFresh = true; S.touched = true; redraw(); }
+    function poUI(list) {
+      const o = list.find((x) => x.po === D.po), find = { q: "" };
+      if (!o) { const look = async () => { const q = find.q.trim().toUpperCase().replace(/^(PO)?-?(?=\d)/, "PO-"); if (!q) return; try { const r = (await rpc("po_to_bill", { p_vendor: null, p_doc: S.id ?? null, p_po: q })).find((x) => x.po === q); r ? poPick(r) : toast(`${q} isn't here, or it was canceled.`); } catch (e) { toast(e.message); } };
+        return fill(poBox, el("h3", { textContent: S.vendor ? "Is it for one of these orders?" : "Orders waiting for a bill" }), ...list.map((x) => { const q = x.lines.reduce((s, l) => s + Number(l.qty), 0), i = x.lines.some((l) => l.in == null) ? null : x.lines.reduce((s, l) => s + Math.min(Number(l.in), Number(l.qty)), 0); return el("div", { className: "owe-row" }, el("span", { className: "body" }, `${x.po}${S.vendor ? "" : ` · ${x.who}`}`, el("span", { className: "soft small", textContent: [md(x.at), x.job, i == null ? "some came in" : i >= q ? "all here" : i > 0 ? `${qn(i)} of ${qn(q)} here` : "not here yet", Number(x.billed) > 0 ? `${money2(x.billed)} already billed` : null].filter(Boolean).join(" · ") })), el("b", { textContent: money2(x.total) }), el("button", { type: "button", className: "chip", textContent: "Use this one", onclick: () => poPick(x) })); }),
+          !list.length ? el("p", { className: "soft small", textContent: S.vendor ? "No orders waiting for a bill from them." : "None. Every order on account has its bill." }) : null, el("div", { className: "po-find" }, inp(find, "q", { placeholder: "Or type a PO number", ariaLabel: "PO number", onkeydown: (e) => { if (e.key === "Enter") { e.preventDefault(); look(); } } }), el("button", { type: "button", className: "chip", textContent: "Find it", onclick: look }))); }
+      D.po_lines ??= []; const foot = el("p", { className: "small" }), gap = el("span"), upd = () => { poLines(o); poSay(); };
+      const say2 = () => { const t = lineSum(), off = r2(num(S.total) - t); foot.textContent = `Comes to ${money2(t)}.${num(S.total) ? "" : " Type the amount on the bill up top to compare."}`; fill(gap, num(S.total) && off > 0 ? el("button", { type: "button", className: "chip", textContent: `Add the other ${money2(off)} as freight`, onclick: () => { D.po_freight = qn(num(D.po_freight) + off); poUI(list); upd(); } }) : null); }; poSay = say2;
+      fill(poBox, el("div", { className: "row between" }, el("h3", { textContent: `What's on this bill from ${o.po}?` }), el("button", { type: "button", className: "link", textContent: "Not from this order", onclick: () => { for (const k of ["po", "po_lines", "po_freight", "po_tax"]) delete D[k]; D.lines = [line()]; redraw(); } })),
+        el("p", { className: "soft small", textContent: [o.who, md(o.at), o.job, `order total ${money2(o.total)}`, Number(o.billed) > 0 ? `already billed ${money2(o.billed)} (${o.bills.map((b) => b.no).filter(Boolean).join(", ")})` : null].filter(Boolean).join(" · ") }),
+        ...o.lines.map((l) => { let x = D.po_lines.find((z) => z.id === l.id); const on = !!x, v = x ?? { id: l.id, qty: qn(Math.max(0, Number(l.in ?? l.qty) - Number(l.billed)) || Number(l.qty)), price: qn(l.price) }, short = l.in != null && Number(l.in) < Number(l.qty);
+          return el("div", { className: "po-l" }, el("label", { className: "tick po-n" }, el("input", { type: "checkbox", checked: on, onchange: (e) => { D.po_lines = D.po_lines.filter((z) => z.id !== l.id); if (e.target.checked) D.po_lines.push(v); poUI(list); upd(); } }), el("span", {}, l.what, el("span", { className: `small blk ${short ? "neg" : "soft"}`, textContent: [`ordered ${qn(l.qty)}`, l.in == null ? "count not written down" : `${qn(l.in)} came in`, Number(l.billed) > 0 ? `${qn(l.billed)} billed before` : null].filter(Boolean).join(" · ") }))), on ? lab("How many", inp(v, "qty", { inputMode: "decimal", className: "num" }, upd)) : null, on ? lab("Each", inp(v, "price", { inputMode: "decimal", className: "num" }, upd)) : null); }),
+        el("div", { className: "po-l" }, el("span", { className: "po-n" }), lab("Freight", inp(D, "po_freight", { inputMode: "decimal", className: "num" }, upd)), lab("Tax", inp(D, "po_tax", { inputMode: "decimal", className: "num" }, upd))), el("div", { className: "row wrap" }, foot, gap)); say2(); if (poFresh) { poFresh = false; upd(); }
+    }
+    if (kind === "bill") rpc("po_to_bill", { p_vendor: S.vendor, p_doc: S.id ?? null, p_po: D.po ?? null }).then((l) => { if (form.isConnected) poUI(l); }).catch((e) => fill(poBox, el("p", { className: "soft small", textContent: e.message })));
+
     const more = (t, x) => el("button", { type: "button", className: "chip", textContent: t, onclick: () => { D.lines.push({ ...line(), ...(EXP.includes(kind) && S.total ? { amount: Math.max(0, r2(num(S.total) - lineSum())).toFixed(2), typed: true } : {}), ...x }); linesUI(); totals(); } });
 
     // sales orders and open invoices for this customer
@@ -108,7 +136,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
     function totals() {
       showCheck();
       const show = (...x) => fill(sum, ...x.filter(Boolean).map(([t, v, bad]) => el("span", { className: bad ? "neg" : "" }, `${t} `, el("b", { textContent: amt(c(v)) }))));
-      if (kind === "bill") { const off = r2(num(S.total) - lineSum()); show(["Lines", lineSum()], off ? ["Still off by", off, true] : null); }
+      if (kind === "bill") { const off = r2(num(S.total) - lineSum()); show(["Lines", lineSum()], off && !(D.po && !num(S.total)) ? ["Still off by", off, true] : null); }
       else if (EXP.includes(kind)) show(["Total", lineSum()]);
       else if (SALE.includes(kind)) { const x = D.lines.filter((l) => l.item).map((l) => [r2(num(l.qty) * num(l.rate)), l.tax]), sub = r2(x.reduce((s, [a]) => s + a, 0)), tax = r2(x.reduce((s, [a, t]) => s + (t ? a : 0), 0) * num(L.rate) / 100); show(["Subtotal", sub], ["Sales tax", tax], ["Total", r2(sub + tax)]); }
       else if (kind === "payment") { const used = r2((D.apply ?? []).reduce((s, a) => s + num(a.amount), 0)), left = r2(num(S.total) - used); show(["On invoices", used], [left < 0 ? "Too much by" : "Not used yet", Math.abs(left), left < 0]); }
@@ -117,22 +145,24 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
     }
 
     let busy = false;
-    async function save(draft, dup) {
+    async function save(draft, dup, seen) {
       if (busy) return; const bad = !draft && form.querySelector("input.bad"); if (bad) { bad.focus(); return say(bad.classList.contains("num") ? "That amount isn't a number. Fix the red box." : "That name isn't on the list. Pick one from the list, or add it."); }
-      const lines = D.lines?.filter((l) => EXP.includes(kind) || kind === "deposit" ? l.account || num(l.amount) : kind === "journal" ? l.account || num(l.debit) || num(l.credit) : l.item || l.desc?.trim()).map(({ typed, left, name, ...l }) => { const n = { ...l }; for (const k of ["amount", "qty", "rate", "debit", "credit"]) if (n[k] != null && n[k] !== "") n[k] = String(num(n[k])); return n; }), { hand, ...raw } = D, data = Object.fromEntries(Object.entries(raw).filter(([k, v]) => v != null && v !== "" && (kind === "payment" ? k !== "terms" : k !== "apply")));
+      const lines = D.lines?.filter((l) => EXP.includes(kind) || kind === "deposit" ? l.account || num(l.amount) : kind === "journal" ? l.account || num(l.debit) || num(l.credit) : l.item || l.desc?.trim()).map(({ typed, left, name, pk, ...l }) => { const n = { ...l }; for (const k of ["amount", "qty", "rate", "debit", "credit"]) if (n[k] != null && n[k] !== "") n[k] = String(num(n[k])); return n; }), { hand, ...raw } = D, data = Object.fromEntries(Object.entries(raw).filter(([k, v]) => v != null && v !== "" && (kind === "payment" ? k !== "terms" : k !== "apply")));
+      if (kind === "bill" && D.po && !draft && !num(S.total)) return say("Type the amount on the bill, so it can be checked against the order.");
       busy = true; for (const b of btns) b.disabled = true;
       try {
+        if (kind === "bill" && D.po && !draft && !seen) { const w = await rpc("bill_match", { p: { id: S.id, po: D.po, po_lines: D.po_lines, vendor: S.vendor, ref: S.ref, total: String(num(S.total)) } }); if (w.length) { data.po_flags = w; D.po_flags = w; return say(w.length === 1 ? w[0] : "This doesn't match the order:", w.length > 1 ? el("ul", { className: "neg small" }, ...w.map((t) => el("li", { textContent: t }))) : null, el("button", { type: "button", className: "chip", textContent: "It's right, save it", onclick: () => save(false, dup, true) })); } delete D.po_flags; delete data.po_flags; }
         const r = await rpc("acct_doc_save", { p: { ...S, taxed: undefined, touched: undefined, kind, total: S.total === "" ? null : String(num(S.total)), draft: !!draft, dup_ok: !!dup, data: { ...data, ...(lines ? { lines } : {}), ...(kind === "payment" && D.apply ? { apply: D.apply.map((a) => ({ ...a, amount: String(num(a.amount)) })) } : {}) } } });
-        if (r.dup) return say(r.msg, el("button", { type: "button", className: "chip", textContent: "Save it anyway", onclick: () => save(false, true) }));
+        if (r.dup) return say(r.msg, el("button", { type: "button", className: "chip", textContent: "Save it anyway", onclick: () => save(false, true, true) }));
         toast(r.st === "waiting" ? "Saved. It goes into QuickBooks next." : "Saved here. It hasn't gone to QuickBooks.", kind === "invoice" && r.id ? { label: "Print or email it", run: () => invoice(`d:${r.id}`) } : null); const keep = { date: S.date, ...(D.bank ? { data: { bank: D.bank } } : {}) }; delete held[kind]; blank(keep); draw(box);
       } catch (e) { say(plain(e.message)); } finally { busy = false; for (const b of btns) b.disabled = false; }
     }
-    const say = (t, ...x) => { fill(msg, el("p", { className: "neg", textContent: t }), ...x); msg.scrollIntoView({ block: "nearest" }); };
+    const say = (t, ...x) => { fill(msg, el("p", { className: "neg", textContent: t }), ...x.filter(Boolean)); msg.scrollIntoView({ block: "nearest" }); };
     const btns = [el("button", { className: "btn", textContent: L.live ? "Save" : "Save here" }), L.live ? el("button", { type: "button", className: "chip", textContent: "Keep as a draft", onclick: () => save(true) }) : null, el("button", { type: "button", className: "chip", textContent: S.id ? "Stop editing" : "Clear", onclick: () => { delete held[kind]; blank(); draw(box); } })].filter(Boolean);
 
     if (kind === "deposit") body.append(side, el("h3", { textContent: "Other money in this deposit" }), grid, more("Add other money"));
     else if (kind === "payment") body.append(side);
-    else if (kind !== "transfer") body.append(...(kind === "invoice" ? [side] : []), grid, el("div", { className: "chips" }, more("Add a line")));
+    else if (kind !== "transfer") body.append(...(kind === "invoice" ? [side] : kind === "bill" ? [poBox] : []), grid, el("div", { className: "chips" }, more("Add a line")));
     form.addEventListener("input", () => { if (!S.id) S.touched = true; }); if (back) { toast("Picked up where you left off."); back = false; }
     form.append(el("b", { textContent: S.id ? `Changing ${KINDS[kind][1]}` : `New: ${KINDS[kind][1]}` }), head, tip, body, sum, msg, el("div", { className: "row en-go" }, ...btns)); linesUI(); totals(); hint();
     fill(box, L.live ? null : el("p", { className: "card en-off", textContent: "This doesn't go into QuickBooks yet, because the link is still off. What you save stays here. Keep entering in QuickBooks until it's on." }), L.closed ? el("p", { className: "small soft", textContent: `Closed through ${md(L.closed)}. Nothing can be entered on or before that day.` }) : null, look, form, under); recent(under, box);

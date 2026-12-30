@@ -1,0 +1,8 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connecting Teams</title></head>
+<body style="font:16px system-ui;padding:24px"><p id="t">Connecting Teams…</p>
+<script>
+// Microsoft sends people back here after they connect Teams. The answer is handed to the app page that asked, then this window closes.
+const q = Object.fromEntries(new URLSearchParams(location.hash.slice(1) || location.search.slice(1))); history.replaceState(null, "", location.pathname);
+const c = new BroadcastChannel("reid-teams"); c.postMessage({ code: q.code, state: q.state, error: q.error, detail: q.error_description });
+setTimeout(() => { document.getElementById("t").textContent = "You can close this window and go back to the Reid app."; window.close(); }, 400);
+</script></body></html>

@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230s";
+const BUILD = "20261230t";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -38,7 +38,7 @@ $("msSignIn").onclick = async () => {
   const { error } = await sb.auth.signInWithOAuth({ provider: "azure", options: { scopes: "email openid profile", redirectTo: location.origin + location.pathname } });
   if (error) $("signinMsg").textContent = `Couldn't start sign-in: ${error.message}`;
 };
-$("signOut").onclick = async () => { await sb.auth.signOut({ scope: "local" }); location.reload(); };
+$("signOut").onclick = async () => { localStorage.removeItem("reidTeams"); await sb.auth.signOut({ scope: "local" }); location.reload(); };
 
 async function start() {
   const { data: { session } } = await sb.auth.getSession();
@@ -2075,7 +2075,12 @@ async function msgCall(body) {
   if (data?.error) throw new Error(data.error);
   return data;
 }
-async function loadMsgs(force, more = false) {
+// Email or Teams: the page remembers which one you used last.
+let tmMod = null; const teams = () => (tmMod ??= import(`./teams.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, toast, myEmail: async () => (await sb.auth.getSession()).data.session?.user?.email ?? "" })).catch((e) => { tmMod = null; toast("That page didn't load. Try again."); throw e; }));
+function msgKind(k) { localStorage.setItem("reidMsgs", k); for (const x of ["mail", "teams"]) { $(`msgT_${x}`).classList.toggle("on", x === k); $(`msgT_${x}`).ariaPressed = x === k; } show("msgMail", k === "mail"); show("msgTeams", k === "teams"); return k === "teams" ? teams().then((t) => t.load()) : loadMail(); }
+$("msgT_mail").onclick = () => msgKind("mail"); $("msgT_teams").onclick = () => msgKind("teams");
+const loadMsgs = (force) => force ? loadMail(true) : msgKind(localStorage.getItem("reidMsgs") === "teams" ? "teams" : "mail");
+async function loadMail(force, more = false) {
   if (msgS.loaded && !force && !more) return;
   if (!more) $("msgList").replaceChildren(el("p", { className: "soft", textContent: "Getting your email…" }));
   try {
@@ -2132,7 +2137,7 @@ async function msgOpen(m, body) {
 $("msgGo").onclick = () => { msgS.q = $("msgQ").value.trim(); loadMsgs(true); };
 $("msgQ").onkeydown = (e) => { if (e.key === "Enter") $("msgGo").click(); };
 $("msgReload").onclick = () => { $("msgQ").value = ""; msgS.q = ""; loadMsgs(true); };
-$("msgMore").onclick = () => loadMsgs(false, true);
+$("msgMore").onclick = () => loadMail(false, true);
 $("msgBox").onchange = () => { msgS.box = $("msgBox").value; msgS.q = ""; $("msgQ").value = ""; loadMsgs(true); };
 
 // Admin: who can read which mailbox.

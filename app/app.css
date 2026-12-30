@@ -382,3 +382,4 @@ dialog.iv{width:min(900px,96vw);max-height:94vh;overflow:auto}
 /* a bill for an order */
 .po-l{display:flex;gap:10px;align-items:end;flex-wrap:wrap;padding:8px 0;border-top:1px solid var(--line)}.po-l .po-n{flex:1 1 260px;min-width:0}.po-l label:not(.tick){flex:0 1 110px}.po-l label:not(.tick) input{width:100%}
 .po-find{display:flex;gap:8px;align-items:center;margin:8px 0}.po-find input{flex:0 1 240px;min-width:0;width:auto}
+.bk-line{display:flex;align-items:center;gap:8px;min-width:0}.bk-line>.owe-row{flex:1;min-width:0}.bk-line>.chip{flex:none}.en-opt{display:block;width:100%;text-align:left;margin:8px 0;cursor:pointer;color:inherit;font:inherit}.en-opt.first{border-color:var(--accent,#2457c5);border-width:2px}.en-off2{flex-basis:100%;align-items:end}.en-off2[hidden]{display:none!important}

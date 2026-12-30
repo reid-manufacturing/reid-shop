@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230o";
+const BUILD = "20261230p";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -112,6 +112,7 @@ function drawCat() {
   if (!all.length) $("catApps").textContent = "Nothing here is turned on for you yet.";
 }
 $("catAsk").onclick = () => tab("perms");
+$("crumbHow").onclick = () => howM().then((h) => h.forTab(curTab)).catch((e) => toast(e.message));
 $("crumb").onclick = () => openCat($("crumb").dataset.cat);
 function sideStart() {
   const min = localStorage.getItem("reidSideMin") === "1";
@@ -132,15 +133,15 @@ function tab(t) {
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
-  const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; }
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping", "installs", "clock", "board", "sales", "due", "review"].forEach((x) => show(x, x === t));
+  const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; } show("crumbHow", !$("crumb").hidden && !["howto", "msgs", "cal", "all", "lead", "comm", "profit", "entry"].includes(t));
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping", "installs", "clock", "board", "sales", "due", "review", "supply", "howto"].forEach((x) => show(x, x === t));
   document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay", "shipping", "installs", "clock", "board", "sales"].includes(t)); document.body.classList.toggle("wider", ["pay", "board", "sales", "installs"].includes(t)); kbView();
   if (sideNarrow()) sideOpen(false);
   desk?.tips();
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ due: () => dueM().then((s) => s.load()), review: () => reviewM().then((s) => s.load()), clock: () => ckl().then((s) => s.load()), installs: () => installs().then((s) => s.load()), sales: () => sales().then((s) => s.load()), board: () => board().then((b) => b.load()), mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ supply: () => supM().then((s) => s.load()), howto: () => howM().then((s) => s.load()), due: () => dueM().then((s) => s.load()), review: () => reviewM().then((s) => s.load()), clock: () => ckl().then((s) => s.load()), installs: () => installs().then((s) => s.load()), sales: () => sales().then((s) => s.load()), board: () => board().then((b) => b.load()), mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => acct().then((a) => a.loadComm()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -1850,6 +1851,8 @@ let jobF = null; const jobFi = () => (jobF ??= import(`./jobfiles.js?v=${BUILD}`
 let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openScan, goTab: tab, brief: (j, w) => jobFi().then((f) => f.brief(j, w)) })).catch((e) => { boardMod = null; toast("That page didn't load. Try again."); throw e; }));
 let salesMod = null; const sales = () => (salesMod ??= import(`./sales.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, day: aDay, openJob, files: jobFi })).catch((e) => { salesMod = null; toast("That page didn't load. Try again."); throw e; }));
 let coMod = null; const changes = () => (coMod ??= import(`./changes.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { coMod = null; throw e; }));
+let supMod = null; const supM = () => (supMod ??= import(`./supply.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sales, parts: () => rpc("inventory_list").then((r) => r?.items ?? []) })).catch((e) => { supMod = null; toast("That page didn't load. Try again."); throw e; }));
+let howMod = null; const howM = () => (howMod ??= import(`./howto.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sales, goTab: tab, tabs: () => Object.fromEntries([...document.querySelectorAll("#tabs .gbox button[data-tab]")].filter((b) => !b.hidden).map((b) => [b.dataset.tab, { group: catName(b.closest(".gbox").id.slice(3)) }])) })).catch((e) => { howMod = null; toast("That page didn't load. Try again."); throw e; }));
 let dueMod = null; const dueM = () => (dueMod ??= import(`./due.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, day: aDay, sales, goTab: tab, count: dueN })).catch((e) => { dueMod = null; toast("That page didn't load. Try again."); throw e; }));
 let rvMod = null; const reviewM = () => (rvMod ??= import(`./review.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, sales })).catch((e) => { rvMod = null; toast("That page didn't load. Try again."); throw e; }));
 let inMod = null; const installs = () => (inMod ??= import(`./installs.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { inMod = null; throw e; }));

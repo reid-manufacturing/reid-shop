@@ -1,0 +1,18 @@
+// How-to (12/29/2026): short steps for each screen. Anyone can improve one, and old versions are kept.
+export default ({ $, el, fill, rpc, toast, sales, goTab, tabs }) => {
+  const soft = (t) => el("div", { className: "soft small", textContent: t }); let L = null, run = 0, find = "";
+  const lines = (b) => (b ?? "").split("\n").map((s) => s.trim().replace(/^\d+[.)]\s*/, "")).filter(Boolean), steps = (h) => el("ol", { className: "ht-steps" }, ...lines(h.body).map((s) => el("li", { textContent: s })));
+  const get = async () => (L ??= await rpc("howtos"));
+  async function load() { const me = ++run; if (!L) fill($("howto"), el("h2", { textContent: "How-to" }), soft("Getting the steps…")); L = null; const S = await sales(); await get(); if (me === run) draw(S); }
+  function draw(S) {
+    const T = tabs(), mine = L.filter((h) => !h.screen || T[h.screen]), box = el("div", {}), q = S.inp({ type: "search", value: find, placeholder: "What do you want to do?", ariaLabel: "Find a how-to" });
+    const list = () => { const w = find.toLowerCase().split(/\s+/).filter((x) => x.length > 1), R = mine.filter((h) => w.every((x) => `${h.title} ${h.body}`.toLowerCase().includes(x))), by = {}; for (const h of R) (by[h.screen ? T[h.screen].group : "From our tasks"] ??= []).push(h);
+      fill(box, ...Object.entries(by).map(([g, H]) => el("section", { className: "sl-sec" }, el("h3", { textContent: g }), ...H.map((h) => el("details", { className: "card ht", open: w.length > 0 && R.length < 4 }, el("summary", { textContent: h.title }), body(S, h)))))); if (!R.length) box.append(soft("Nothing by that. Ask Claude, it can explain any screen.")); };
+    q.oninput = () => { find = q.value; list(); }; list(); fill($("howto"), el("div", { className: "row between wrap" }, el("h2", { textContent: "How-to" }), el("div", { className: "row" }, S.btn("+ New how-to", "btn ghost", () => edit(S)), S.btn("Print them all", "btn", () => S.printPage(el("div", { className: "rv-paper" }, el("h1", { textContent: "How to use the Reid app" }), ...mine.map((h) => el("div", { className: "rv-pj" }, el("b", { textContent: h.title }), steps(h)))), "Reid app how-to")))), q, box);
+  }
+  const body = (S, h, shut) => el("div", {}, steps(h), h.video_url && /^https:/.test(h.video_url) ? el("a", { href: h.video_url, target: "_blank", rel: "noopener noreferrer", textContent: "Watch the video" }) : null, el("div", { className: "row wrap" }, h.screen && !shut ? S.btn("Take me there", "chip", () => goTab(h.screen)) : null, S.btn("Improve it", "link small", () => { shut?.(); edit(S, h); })));
+  async function forTab(t) { const S = await sales(), h = (await get()).find((x) => x.screen === t); if (!h) return goTab("howto"); const p = S.pop(`How to: ${h.title}`, "mini"); p.body.append(body(S, h, () => p.d.close())); }
+  function edit(S, h) { const t = S.inp({ value: h?.title ?? "", maxLength: 200 }), b = el("textarea", { rows: 9, value: lines(h?.body).join("\n"), placeholder: "One step on each line" }), v = S.inp({ value: h?.video_url ?? "", placeholder: "https://…" }), n = S.inp({ placeholder: "Optional", maxLength: 200 });
+    S.form(h ? "Improve the how-to" : "New how-to", [S.lab("Title", t), S.lab("Steps, one on each line", b), S.lab("Video link (optional)", v), h ? S.lab("What did you change?", n) : null], "Save", async () => { if (!b.value.trim()) throw new Error("Type the steps first."); await rpc("sop_save", { p: { id: h?.id ?? "", title: t.value, body: b.value, video_url: v.value, note: n.value } }); L = null; if (!$("howto").hidden) await load(); return "Saved. Everyone sees it now."; }); }
+  return { load, forTab };
+};

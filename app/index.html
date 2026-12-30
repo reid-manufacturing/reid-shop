@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230o">
+<meta name="build" content="20261230p">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230o">
-<link rel="stylesheet" href="jobs.css?v=20261230o">
+<link rel="stylesheet" href="app.css?v=20261230p">
+<link rel="stylesheet" href="jobs.css?v=20261230p">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -54,6 +54,7 @@
   <button data-tab="inventory" id="inventoryTab" hidden title="Inventory"><svg viewBox="0 0 24 24"><path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/></svg><span class="lbl">Inventory</span></button>
   <button data-tab="kanban" id="kanbanTab" hidden title="Kanban"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M8 13h4M8 16.500h7M16 12.500h.01"/></svg><span class="lbl">Kanban</span></button>
   <button data-tab="pulls" id="pullsTab" hidden title="Hardware pulls"><svg viewBox="0 0 24 24"><path d="M9 4h6v3H9zM9 5.500H5V21h14V5.500h-4M8.500 13l2 2 4.500-4.500"/></svg><span class="lbl">Hardware pulls</span></button>
+  <button data-tab="supply" title="Supply labels"><svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8zM7.500 8.500h.01"/></svg><span class="lbl">Supply labels</span></button>
   <button data-tab="hardware" title="Hardware lookup"><svg viewBox="0 0 24 24"><path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.500 15.500L21 21M8 10.500h5M10.500 8v5"/></svg><span class="lbl">Hardware lookup</span></button>
   </div>
   <div class="grp" id="accGrp" data-grp="accounting"><button class="gname" title="See everything in Accounting"><span>Accounting</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-accounting" aria-label="Fold Accounting"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
@@ -74,6 +75,7 @@
   </div>
   <div class="grp" id="offGrp" data-grp="office"><button class="gname" title="See everything in Office"><span>Office</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-office" aria-label="Fold Office"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-office">
+  <button data-tab="howto" title="How-to"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.7.3-1 .8-1 1.700M12 17h.01"/></svg><span class="lbl">How-to</span></button>
   <button data-tab="cabinet" title="File cabinet"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM5 9h14M5 15h14M10 6h4M10 12h4M10 18h4"/></svg><span class="lbl">File cabinet</span></button>
   <button data-tab="lead" id="leadTab" hidden title="Lead"><svg viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4"/></svg><span class="lbl">Lead</span></button>
   </div>
@@ -85,7 +87,7 @@
 <div id="sideShade" class="side-shade" hidden></div>
 
 <main>
-  <button id="crumb" class="link" hidden></button>
+  <button id="crumb" class="link" hidden></button><button id="crumbHow" class="link" hidden>How to use this</button>
   <section id="cat" hidden>
     <h2 id="catName"></h2>
     <div id="catApps" class="apps"></div>
@@ -106,6 +108,8 @@
   <section id="profit" hidden></section>
   <section id="pay" hidden></section>
   <section id="checks" hidden></section>
+  <section id="supply" hidden></section>
+  <section id="howto" hidden></section>
   <section id="due" hidden></section>
   <section id="review" hidden></section>
   <section id="cash" hidden></section>
@@ -727,6 +731,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230o"></script>
+<script type="module" src="app.js?v=20261230p"></script>
 </body>
 </html>

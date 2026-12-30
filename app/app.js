@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230v";
+const BUILD = "20261230w";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1993,6 +1993,8 @@ document.querySelectorAll("#bellDlg [data-pref]").forEach((c) => (c.onchange = a
 
 // ---------- Ask or tell Claude ----------
 const cbHist = [];
+let fixMod = null; const appfix = () => (fixMod ??= import(`./appfix.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, when, build: BUILD })).catch((e) => { fixMod = null; toast("That didn't load. Try again."); throw e; }));
+$("cbApp").onclick = () => appfix().then((a) => a.list()).catch((e) => toast(e.message));
 function cbWhere() { const t = $("taskDlg").open ? openId : null, j = $("jobDlg").open ? openJobId : null; return { task_id: t, job_id: j, po_number: $("rcvDlg").open ? rcvPO?.po_number : $("poDlg").open ? $("poDlg").dataset.po : null, tab: curTab }; }
 // An open window (dialog) blocks everything behind it, so Claude moves into whichever window is on top.
 const cbStack = [];
@@ -2000,7 +2002,7 @@ const cbStack = [];
 let desk = null, deskGo = false;
 const deskLabel = (w) => w.txn ? "this transaction" : w.task_id ? "this task" : w.job_id ? "this job" : w.po_number ? w.po_number : w.tab === "entry" ? $("entry").querySelector("h2")?.textContent ?? "an entry" : w.tab === "cat" ? catName(curCat) : document.querySelector(`#tabs [data-tab="${w.tab}"]`)?.title ?? "";
 function deskStart() { if (deskGo || !acctMe?.owner) return; deskGo = true;
-  import(`./desk.js?v=${BUILD}`).then((m) => { desk = m.default({ $, el, rpc, sb, url: SB_URL, toast, money2, where: () => ({ ...cbWhere(), txn: txnOpen?.() ?? null }), label: deskLabel, tab, openTxn, openJob, openTask, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), openEntry: (k, id) => bks().then((b) => b.openEntry(k, id)), openReport: (k, o) => bks().then((b) => b.openReport(k, o)), billJob: (id) => jobMod().then((m) => m.bill(id)), receive: cbReceive, refresh, SR });
+  import(`./desk.js?v=${BUILD}`).then((m) => { desk = m.default({ $, el, rpc, sb, url: SB_URL, toast, money2, where: () => ({ ...cbWhere(), txn: txnOpen?.() ?? null }), label: deskLabel, tab, openTxn, openJob, openTask, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), openEntry: (k, id) => bks().then((b) => b.openEntry(k, id)), openReport: (k, o) => bks().then((b) => b.openReport(k, o)), billJob: (id) => jobMod().then((m) => m.bill(id)), receive: cbReceive, refresh, SR, appfix });
     show("cbOpen", false); show("cbPanel", false); const home = cbStack.at(-1); if (home) home.append(...desk.nodes); }).catch(() => { deskGo = false; }); }
 let txnOpen = null;
 new MutationObserver((ms) => {
@@ -2023,6 +2025,7 @@ async function cbSend() {
     const { data, error } = await sb.functions.invoke("claude-box", { body: { said, history: cbHist.slice(-8), page: cbWhere() } });
     if (error) { let m = error.message; try { m = (await error.context.json()).error ?? m; } catch (_) {} throw new Error(m); }
     if (data?.error) throw new Error(data.error);
+    const fixes = (data.changes ?? []).length ? await appfix().catch(() => null) : null;
     cbHist.push({ role: "me", text: said }, { role: "claude", text: data.answer });
     wait.replaceChildren(el("div", { className: "cb-text", textContent: data.answer }),
       ...(data.saved ?? []).map((s) => el("div", { className: "pill ok small", textContent: `📌 Saved${s.job ? ` to ${s.job.split(" ")[0]}` : ""}${s.visibility !== "everyone" ? ` (${LEVELS[s.visibility] ?? s.visibility} only)` : ""}` })),
@@ -2034,7 +2037,8 @@ async function cbSend() {
             e.target.disabled = true; e.target.textContent = "Made ✓"; refresh(); } catch (er) { toast(er.message); } } }))),
       ...(data.receive ?? []).map((r) => el("div", { className: "card small" }, el("b", { textContent: `${r.po_number} ${r.vendor}` }),
         el("div", { textContent: r.items.length ? `${r.items.length} item${r.items.length > 1 ? "s" : ""} counted. Not saved yet.` : "Count what came in." }),
-        el("button", { className: "btn ok", textContent: "Check and save", onclick: () => cbReceive(r) }))));
+        el("button", { className: "btn ok", textContent: "Check and save", onclick: () => cbReceive(r) }))),
+      ...(fixes ? data.changes.map((c) => fixes.card(c, deskLabel(cbWhere()))) : []));
     if ((data.saved ?? []).length && $("jobDlg").open) jobNotes(openJobId);
   } catch (e) { wait.replaceChildren(el("span", { className: "warn", textContent: e.message })); }
   finally { $("cbGo").disabled = false; }

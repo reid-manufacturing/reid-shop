@@ -1,8 +1,13 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Connecting Teams</title></head>
-<body style="font:16px system-ui;padding:24px"><p id="t">Connecting Teams…</p>
+<body style="font:18px system-ui;padding:24px;color-scheme:light dark"><p id="t">Connecting Teams…</p><p><a id="go" href="./#teams" hidden style="display:inline-block;padding:14px 20px;border-radius:10px;background:#13204a;color:#fff;text-decoration:none">Open my Teams chats</a></p>
 <script>
-// Microsoft sends people back here after they connect Teams. The answer is handed to the app page that asked, then this window closes.
+// Microsoft sends people back here after they connect Teams. If the app page that asked is awake, it gets the answer and this window closes.
+// If it isn't (phones put it to sleep), the answer is kept for the app, and this window opens the app to finish.
 const q = Object.fromEntries(new URLSearchParams(location.hash.slice(1) || location.search.slice(1))); history.replaceState(null, "", location.pathname);
-const c = new BroadcastChannel("reid-teams"); c.postMessage({ code: q.code, state: q.state, error: q.error, detail: q.error_description });
-setTimeout(() => { document.getElementById("t").textContent = "You can close this window and go back to the Reid app."; window.close(); }, 400);
+const say = (t) => { document.getElementById("t").textContent = t; const g = document.getElementById("go"); g.hidden = false; }, framed = window !== top;
+const c = new BroadcastChannel("reid-teams"); let got = false;
+c.onmessage = (e) => { if (e.data?.got && e.data.got === q.state) { got = true; if (framed) return; window.close(); setTimeout(() => say("Teams is connected."), 700); } };
+if (!q.code && !q.error) { if (!framed) say("Teams sign-in finishes in the Reid app."); }
+else { c.postMessage({ code: q.code, state: q.state, error: q.error, detail: q.error_description });
+  if (!framed) setTimeout(() => { if (got) return; localStorage.setItem("reidTeamsAnswer", JSON.stringify({ code: q.code, state: q.state, error: q.error, detail: q.error_description })); location.replace("./#teams"); }, 1500); }
 </script></body></html>

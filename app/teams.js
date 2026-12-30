@@ -3,9 +3,9 @@
 // everyone sees only their own chats, messages go out under their own name, and nothing is copied to Reid's database.
 // A message goes out only when the person presses Send. If a send fails it is never sent again by itself.
 const TENANT = "28208366-302b-4990-917b-89c1a9319bc9", CLIENT = "8731d9cb-b6d1-493e-94f6-3397ddf2e64a", G = "https://graph.microsoft.com/v1.0";
-const LOGIN = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0`, SCOPE = "openid profile offline_access User.Read Chat.ReadWrite", KEY = "reidTeams";
+const LOGIN = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0`, SCOPE = "openid profile offline_access User.Read Chat.ReadWrite", KEY = "reidTeams", ASK = "reidTeamsAsk", ANS = "reidTeamsAnswer";
 const OURS = /@(reidmfgllc|reidhs|inspiredclosetsokc)\.com$/i;
-export const forget = () => { try { localStorage.removeItem(KEY); } catch (_) { /* nothing saved */ } };
+export const forget = () => { try { [KEY, ASK, ANS].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* nothing saved */ } };
 
 export default function ({ $, el, fill, toast, myEmail }) {
   const box = $("msgTeams"), S = { me: null, chats: [], cur: null, older: null, seen: "", timer: null, q: "", drafts: {}, msgs: new Map(), pics: new Map() };
@@ -23,19 +23,31 @@ export default function ({ $, el, fill, toast, myEmail }) {
   async function ask(quiet) {
     const v = rand(), state = rand(), hint = await myEmail(), ch = b64(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
     const url = `${LOGIN}/authorize?${new URLSearchParams({ client_id: CLIENT, response_type: "code", redirect_uri: back(), response_mode: "fragment", scope: SCOPE, state, code_challenge: ch, code_challenge_method: "S256", login_hint: hint, ...(quiet ? { prompt: "none" } : {}) })}`;
+    // A phone can put this page to sleep or reload it while Microsoft is on the screen, so what's needed to finish is kept here for a few minutes. teams-in.html brings the answer back.
+    if (!quiet) localStorage.setItem(ASK, JSON.stringify({ state, v, who: hint.toLowerCase(), at: Date.now() }));
     const bc = new BroadcastChannel("reid-teams"); let frame = null, win = ask.win ?? null; ask.win = null;
     try {
       const a = await new Promise((ok, no) => {
-        bc.onmessage = (e) => { if (e.data?.state === state) ok(e.data); };
+        bc.onmessage = (e) => { if (e.data?.state === state && !e.data.got) { bc.postMessage({ got: state }); ok(e.data); } };
         if (quiet) { frame = el("iframe", { src: url, hidden: true }); document.body.append(frame); setTimeout(() => no(new Need()), 8000); }
         else { if (win) win.location.href = url; else no(new Error("Your browser blocked the Microsoft window. Allow pop-ups for reidshop.com and try again.")); setTimeout(() => no(new Need("That took too long. Try again.")), 300000); }
       });
+      await finish(a, v, hint);
+    } finally { bc.close(); frame?.remove(); if (!quiet) localStorage.removeItem(ASK); }
+  }
+  async function finish(a, v, hint) {
       if (!a.code) throw new Need(why(a.error, a.detail));
       const t = await token({ grant_type: "authorization_code", code: a.code, redirect_uri: back(), code_verifier: v });
       const me = await (await fetch(`${G}/me?$select=id,displayName,mail,userPrincipalName`, { headers: { Authorization: `Bearer ${t.access}` } })).json();
       if (![me.mail, me.userPrincipalName].some((x) => String(x ?? "").toLowerCase() === t.who)) throw new Need(`That was ${me.mail ?? "a different account"}. Connect with ${hint}, the one you use in the Reid app.`);
       keep({ ...t, id: me.id, name: me.displayName });
-    } finally { bc.close(); frame?.remove(); }
+  }
+  // The answer came back in a fresh page: finish connecting from what was kept. Only for the same person, the same request, and only once.
+  async function pickUp() {
+    let a, k; try { a = JSON.parse(localStorage.getItem(ANS)); k = JSON.parse(localStorage.getItem(ASK)); } catch (_) { /* nothing waiting */ } if (!a) return;
+    localStorage.removeItem(ANS); localStorage.removeItem(ASK); const hint = await myEmail();
+    if (!k || !a.state || a.state !== k.state || k.who !== hint.toLowerCase() || Date.now() - k.at > 600000) throw new Need("That sign-in took too long. Tap Connect Teams once more.");
+    await finish(a, k.v, hint);
   }
   let renewing = null;
   async function access() {
@@ -75,7 +87,7 @@ export default function ({ $, el, fill, toast, myEmail }) {
   // ---------- the page ----------
   function welcome(msg) {
     stop(); S.cur = null; const b = el("button", { className: "btn", textContent: "Connect Teams" }), note = el("p", { className: msg ? "warn small" : "soft small", textContent: msg ?? "" });
-    b.onclick = async () => { ask.win = window.open("about:blank", "reidTeams", "width=520,height=680"); b.disabled = true; note.className = "soft small"; note.textContent = "Finish in the Microsoft window…"; try { await ask(false); await api.load(); } catch (e) { note.className = "warn small"; note.textContent = e.message; b.disabled = false; } };
+    b.onclick = async () => { ask.win = window.open("about:blank", "reidTeams", "width=520,height=680"); b.disabled = true; note.className = "soft small"; note.textContent = "Finish in the Microsoft window…"; try { await ask(false); await api.load(); } catch (e) { if (load()) return api.load(); note.className = "warn small"; note.textContent = e.message; b.disabled = false; } };
     fill(box, el("div", { className: "card tm-hello" }, el("h3", { textContent: "Your Teams chats, right here" }), el("p", { textContent: "Connect once with your Reid Microsoft account. You'll see your own chats, and what you send goes out under your name." }), el("p", { className: "soft small", textContent: "Only you see your chats here. They stay in Teams and aren't copied into the Reid app." }), b, note));
   }
   const trouble = (e) => { if (e.need) welcome(e.message); else toast(e.message); };
@@ -125,6 +137,6 @@ export default function ({ $, el, fill, toast, myEmail }) {
   // New messages show up by themselves while the page is open and in front.
   let n = 0; const stop = () => { clearInterval(S.timer); S.timer = null; };
   function watch() { stop(); n = 0; S.timer = setInterval(async () => { if (document.hidden || !box.offsetParent || S.busy) return; S.busy = true; try { if (S.cur) await thread(S.cur, false); if (++n % 4 === 0) await chats(); } catch (e) { if (e.need) trouble(e); } finally { S.busy = false; } }, 7000); }
-  const api = { load: async () => { if (!load()) return welcome(); try { S.me = (await access()).id; if (!box.querySelector(".tm")) { frame(); fill(listBox, el("p", { className: "soft", textContent: "Getting your chats…" })); } await chats(); watch(); } catch (e) { if (e.need) welcome(e.message); else fill(listBox ?? box, el("p", { className: "warn", textContent: e.message })); } } };
+  const api = { load: async () => { try { await pickUp(); } catch (e) { if (!load()) return welcome(e.message); } if (!load()) return welcome(); try { S.me = (await access()).id; if (!box.querySelector(".tm")) { frame(); fill(listBox, el("p", { className: "soft", textContent: "Getting your chats…" })); } await chats(); watch(); } catch (e) { if (e.need) welcome(e.message); else fill(listBox ?? box, el("p", { className: "warn", textContent: e.message })); } } };
   return api;
 }

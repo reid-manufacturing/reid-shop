@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230za";
+const BUILD = "20261230zb";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1915,6 +1915,7 @@ function openFromLink() {
   else if (location.hash === "#needs") tab("needs");
   else if (location.hash === "#perms") tab("perms");
   else if (location.hash === "#chart") openChart(); else if (p.get("chart")) openChart(p.get("chart"));
+  else if (location.hash === "#teams") { localStorage.setItem("reidMsgs", "teams"); tab("msgs"); }
   else if (location.hash === "#buying") tab("buying");
   else if (location.hash === "#receiving") tab("receiving");
   else if (location.hash === "#shipping") tab("shipping");

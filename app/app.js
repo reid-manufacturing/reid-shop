@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230l";
+const BUILD = "20261230m";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1210,9 +1210,11 @@ $("buyFind").oninput = drawBuying;
 $("poClose").onclick = () => $("poDlg").close();
 
 // ---------- Receiving: count deliveries in (Tyler 12/27). No prices here, so shop people can use it. ----------
-let rcv = { open: [], recent: [] }, rcvPO = null, rcvId = null, rcvSaving = false;
+let rcv = { open: [], recent: [] }, rcvPO = null, rcvId = null, rcvFile = null, rcvSaving = false;
 const qtyTxt = (n, u) => `${Number(n)} ${u ?? ""}`.trim();
-async function loadReceiving() { rcv = await rpc("receiving_list"); rcv.open ??= []; rcv.recent ??= []; show("rcvTell", !!rcv.can_enter); drawReceiving(); }
+let slipMod = null, rcvSync = null; const slips = () => (slipMod ??= import(`./slip.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openReceive, list: () => rcv, when, reload: loadReceiving })).catch((e) => { slipMod = null; throw e; }));
+async function loadReceiving() { rcv = await rpc("receiving_list"); rcv.open ??= []; rcv.recent ??= []; show("rcvTell", !!rcv.can_enter); drawReceiving(); if (rcv.can_enter || rcv.slips?.length) slips().then((s) => s.draw()).catch(() => {});
+  if (rcv.can_enter && !rcvSync) { rcvSync = true; acct().then((a) => fill($("rcvSync"), a.syncBar(["innergy", "email"], () => { if (!$("receiving").hidden) loadReceiving().catch(() => {}); }))).catch(() => { rcvSync = null; }); } }
 function drawReceiving() {
   const q = $("rcvFind").value.trim().toLowerCase(), today = ymd(new Date());
   const hit = (p) => !q || [p.po_number, p.vendor, p.job, p.job_name, p.buyer, p.vendor_order_number, ...p.lines.flatMap((l) => [l.description, l.part])].join(" ").toLowerCase().includes(q);
@@ -1235,7 +1237,7 @@ function drawReceiving() {
         try { await rpc("receiving_undo", { p_receipt: r.id }); toast("Undone."); } catch (er) { toast(er.message); } loadReceiving(); } }) : null)));
 }
 function openReceive(p, filled) {
-  rcvPO = p; rcvId = crypto.randomUUID();
+  rcvPO = p; rcvId = crypto.randomUUID(); rcvFile = filled?.file ?? null;
   $("rcvTitle").textContent = `${p.po_number} · ${p.vendor}`;
   $("rcvInfo").textContent = [p.job && `Job ${p.job}${p.job_name ? ` ${p.job_name}` : ""}`, p.buyer && `Bought by ${p.buyer}`, p.vendor_order_number && `Vendor's order # ${p.vendor_order_number}`].filter(Boolean).join(" · ");
   $("rcvSlip").value = $("rcvNotes").value = $("rcvMsg").textContent = "";
@@ -1255,7 +1257,7 @@ function openReceive(p, filled) {
   show("rcvAll", can); show("rcvSave", can); show("rcvLabelsL", can); $("rcvLabels").value = "each"; $("rcvLines").classList.remove("no-boxes");
   if (filled && can) {
     for (const n of $("rcvLines").querySelectorAll(".rcv-n")) { const f = filled.items.find((i) => i.line === n.dataset.line); if (f) { n.querySelector(".rq").value = f.qty; if (f.damaged) n.querySelector(".rd").value = f.damaged; } }
-    $("rcvSlip").value = filled.slip || ""; $("rcvNotes").value = filled.note || "";
+    $("rcvSlip").value = filled.slip || ""; $("rcvNotes").value = filled.note || ""; if (filled.msg) $("rcvMsg").textContent = filled.msg;
   }
   $("rcvDlg").showModal();
 }
@@ -1269,7 +1271,7 @@ $("rcvSave").onclick = async () => {
   if (over && !confirm("That's more than we ordered. Save it anyway?")) return;
   rcvSaving = true; $("rcvSave").disabled = true; $("rcvMsg").textContent = "";
   try {
-    const r = await rpc("receiving_save", { p: { id: rcvId, po: rcvPO.id, labels: $("rcvLabels").value, lines: rows.map(({ line, qty, damaged, boxes }) => ({ line, qty, damaged, boxes })), slip: $("rcvSlip").value, notes: $("rcvNotes").value, over } });
+    const r = await rpc("receiving_save", { p: { id: rcvId, po: rcvPO.id, labels: $("rcvLabels").value, lines: rows.map(({ line, qty, damaged, boxes }) => ({ line, qty, damaged, boxes })), slip: $("rcvSlip").value, notes: $("rcvNotes").value, over, file: rcvFile } });
     $("rcvDlg").close(); $("rcvFind").value = "";
     toast(r.status === "received" ? `${rcvPO.po_number} is all here.` : `Saved. ${rcvPO.po_number} still has items coming.`);
     loadReceiving().catch((e) => toast(e.message)); if (r.boxes?.length) boxPrint(r.boxes, true).catch((e) => toast(e.message));
@@ -1864,6 +1866,7 @@ async function loadOwing(id) {
     d.loose > 0 ? el("p", { className: "small", textContent: us ? `${money2(d.loose)} came in from customers but isn't matched to an invoice in QuickBooks yet.` : `Vendors owe us ${money2(d.loose)} in credits.` }) : null, aFresh(d.as_of), el("div", { className: "row" }, q), box); draw();
 }
 let bkAcct = null, bkRun = 0, bkMiss = false;
+let bkSync = null;
 async function loadBank() {
   const books = el("div"), box = el("div"), cards = el("div", { className: "tiles" }), q = el("input", { placeholder: "Find a store, check number or amount", ariaLabel: "Find", oninput: () => { clearTimeout(q.t); q.t = setTimeout(go, 300); } });
   const tog = el("button", { className: "chip", hidden: true, onclick: () => { bkMiss = !bkMiss; go(); } });
@@ -1872,7 +1875,7 @@ async function loadBank() {
     const miss = d.rows.filter((r) => r.in === "no").length; tog.hidden = !miss && !bkMiss; tog.textContent = bkMiss ? "Show everything" : `Not in the books yet (${miss})`; tog.classList.toggle("on", bkMiss); if (bkMiss) d.rows = d.rows.filter((r) => r.in === "no");
     let last = null; fill(box, ...(d.rows.length ? d.rows.flatMap((r) => { const head = r.dt !== last ? el("div", { className: "soft small bk-day", textContent: aDay(last = r.dt) }) : null;
       return [head, el("div", { className: "bk-line" }, el("button", { className: "owe-row tap", onclick: () => openTxn(r.k) }, el("span", { className: "body" }, r.who, r.flag ? el("span", { className: `fl ${r.flag}`, title: "Worth a look", textContent: r.flag === "bad" ? "!" : "?" }) : null, el("span", { className: "soft small", textContent: [r.chk ? `check ${r.chk}` : null, `${r.card ? "card" : "checking"} ${r.mask}`, r.pending ? "still pending" : null, r.full_name !== r.who ? r.full_name : null].filter(Boolean).join(" · ") })), el("b", { className: r.amt < 0 ? "pos" : "", textContent: `${r.amt < 0 ? "+" : "-"}${money2(Math.abs(r.amt))}` })), r.in === "no" && d.enter ? el("button", { className: "chip", textContent: "Enter it", onclick: (e) => { e.target.disabled = true; acct().then((a) => a.enterLine(r.k, go)).catch((x) => toast(x.message)).finally(() => (e.target.disabled = false)); } }) : r.in === "wait" ? el("span", { className: "soft small", textContent: "Going into QuickBooks" }) : null)].filter(Boolean); }) : [el("p", { className: "soft", textContent: "Nothing matches." })]), d.rows.length === 200 ? el("p", { className: "soft small", textContent: "Showing the newest 200. Use the search box to find older ones." }) : null); };
-  aSection("bank", "Bank and cards", cards, el("p", { className: "soft small", textContent: "Tap an account to see just that one. This only reads the bank. It can't move money. Citi and Mabrey aren't connected yet." }), books, el("h3", { textContent: "Charges and deposits" }), el("div", { className: "row wrap" }, q, tog), box); acct().then((a) => a.bookTiles()).then((n) => n && fill(books, n)).catch(() => {}); await go();
+  aSection("bank", "Bank and cards", (bkSync ??= await acct().then((a) => a.syncBar(["bank"], () => { if (!$("bank").hidden) loadBank(); })).catch(() => null)), cards, el("p", { className: "soft small", textContent: "Tap an account to see just that one. This only reads the bank. It can't move money. Citi and Mabrey aren't connected yet." }), books, el("h3", { textContent: "Charges and deposits" }), el("div", { className: "row wrap" }, q, tog), box); acct().then((a) => a.bookTiles()).then((n) => n && fill(books, n)).catch(() => {}); await go();
 }
 let plPick = "year";
 async function loadProfit() {

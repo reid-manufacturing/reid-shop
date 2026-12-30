@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zb";
+const BUILD = "20261230zc";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1498,7 +1498,7 @@ async function invCard() {
 }
 
 // ---------- Hardware pulls (Tyler 12/27). Lists come from Microvellum work orders; checking parts off takes them out of stock. ----------
-let pu = null, puMode = "todo", puMax = 40, puIt = null, puD = null, puId = null, puBusy = false; const puQty = new Map();
+let pu = null, puMode = "todo", puMax = 40, puIt = null, puD = null, puId = null, puBusy = false, puIt0 = null; const puQty = new Map();
 const PU_SMALL = /^(screw|do df bumper|bumper|shelf clip)/i;
 async function loadPulls() { pu = await rpc("pull_list"); pu.orders ??= []; drawPulls(); }
 function drawPulls() {
@@ -1516,23 +1516,46 @@ function drawPulls() {
 $("puFind").oninput = () => { puMax = 40; drawPulls(); };
 $("puMore").onclick = () => { puMax += 60; drawPulls(); };
 $("puClose").onclick = () => $("puDlg").close();
-$("puPrint").onclick = () => { document.body.classList.add("printing-pu"); const off = () => document.body.classList.remove("printing-pu"); addEventListener("afterprint", off, { once: true }); $("puLines").querySelectorAll("img").forEach((i) => (i.loading = "eager")); setTimeout(() => print(), 400); };
+$("puPrint").onclick = async () => {
+  const b = $("puPrint"); b.disabled = true; b.textContent = "Getting photos…";
+  try { await puPixP; const imgs = [...$("puLines").querySelectorAll("img")]; imgs.forEach((i) => (i.loading = "eager")); await Promise.race([Promise.all(imgs.map((i) => i.decode().catch(() => {}))), new Promise((r) => setTimeout(r, 9000))]); } finally { b.disabled = false; b.textContent = "Print this list"; }
+  document.body.classList.add("printing-pu"); addEventListener("afterprint", () => document.body.classList.remove("printing-pu"), { once: true }); print();
+};
+// The big photos come after the list, so the list opens fast (Tyler 12/30: at least twice the size, large on paper, one for every part).
+let puPix = new Map(), puPixP = Promise.resolve();
+function loadPuPix(o) {
+  return (puPixP = rpc("pull_photos", { p_order: o.id }).then((r) => { if (puIt !== o) return; puPix = new Map((r.parts ?? []).map((p) => [p.key, { ...p, src: r.files[p.file] }])); drawPull(); }).catch(() => {}));
+}
+const puSrc = (l) => puPix.get(l.key)?.src ?? (l.card_photo ? `${KB_API}/photos/${l.card}.jpg` : /^https:\/\//i.test(l.photo ?? "") ? l.photo : null);
+function puBig(l) {
+  const p = puPix.get(l.key), src = puSrc(l), msg = el("p", { className: "warn", role: "alert" });
+  const pick = el("input", { type: "file", accept: "image/*", style: "display:none", onchange: async () => { const f = pick.files[0]; if (!f) return; go.disabled = true; go.textContent = "Saving…"; msg.textContent = "";
+    try {
+      const b = await createImageBitmap(f).catch(() => { throw new Error("That picture didn't open. Try a JPG or take a new one."); }), k = Math.min(1, 1000 / Math.max(b.width, b.height)), c = el("canvas", { width: Math.max(1, Math.round(b.width * k)), height: Math.max(1, Math.round(b.height * k)) }), x = c.getContext("2d");
+      x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height); const o = puIt;
+      await rpc("pull_photo_add", { p_order: o.id, p_key: l.key, p_data: c.toDataURL("image/jpeg", .82) }); $("puBig").close(); toast("Photo saved. It shows on every list with this part."); await loadPuPix(o);
+    } catch (e) { msg.textContent = e.message; go.disabled = false; go.textContent = "Try again"; } } });
+  const go = el("button", { className: "btn ghost", textContent: src ? "Use a different photo" : "Add a photo", onclick: () => pick.click() });
+  fill($("puBig"), el("div", { className: "row between" }, el("h2", { textContent: l.name, style: "margin:0" }), el("button", { className: "link", textContent: "Close", onclick: () => $("puBig").close() })),
+    src ? el("img", { src, alt: l.name, referrerPolicy: "no-referrer" }) : el("p", { textContent: "There's no photo of this part yet." }), p?.what ? el("p", { textContent: p.what }) : null, p?.note ? el("p", { className: "warn", textContent: p.note }) : null, el("p", { className: "soft small", textContent: l.part ?? "" }), pu.can_enter ? go : null, pick, msg);
+  if (!$("puBig").open) $("puBig").showModal();
+}
 async function openPull(o) {
-  const d = await rpc("pull_order", { p_order: o.id }); puIt = o; puD = d; puId = crypto.randomUUID(); puQty.clear(); puHit = null; $("puMsg").textContent = "";
+  const d = await rpc("pull_order", { p_order: o.id }); puIt = o; puD = d; puId = crypto.randomUUID(); if (puIt0 !== o.id) puPix = new Map(); puIt0 = o.id; puQty.clear(); puHit = null; $("puMsg").textContent = "";
   $("puTitle").textContent = o.name; $("puInfo").textContent = [o.job && `${o.job} ${o.job_name ?? ""}`, o.made_at && `made ${fmtDate(ymd(new Date(o.made_at)))}`].filter(Boolean).join(" · ");
-  drawPull(); if (!$("puDlg").open) $("puDlg").showModal();
+  drawPull(); loadPuPix(o); if (!$("puDlg").open) $("puDlg").showModal();
   // The printed list carries its own code, so parts can be checked out to it by scanning.
   show("puQr", false); (async () => { QR = QR ?? (await import("https://esm.sh/qrcode@1.5.4")).default; const u = await QR.toDataURL(`${APP_URL}#wo=mv:${o.id}`, { width: 300, margin: 1 }); if (puIt === o) { $("puQr").src = u; show("puQr", true); } })().catch(() => {});
 }
 const puLeft = (l) => Math.max(0, Number(l.qty) - Number(l.pulled));
 function drawPull() {
   const can = pu.can_enter, open = puD.lines.filter((l) => puLeft(l) > 0), groups = [["", puD.lines.filter((l) => !PU_SMALL.test(l.name))], ["Screws and small stuff", puD.lines.filter((l) => PU_SMALL.test(l.name))]];
-  const row = (l) => { const left = puLeft(l), src = l.card_photo ? `${KB_API}/photos/${l.card}.jpg` : /^https:\/\//i.test(l.photo ?? "") ? l.photo : null, short = l.on_hand != null && left > 0 && l.on_hand < left;
+  const row = (l) => { const left = puLeft(l), src = puSrc(l), pic = puPix.get(l.key), short = l.on_hand != null && left > 0 && l.on_hand < left;
     const n = el("input", { type: "number", min: "0", step: "any", inputMode: "decimal", className: "noprint", ariaLabel: `How many ${l.name}`, value: puQty.has(l.key) ? puQty.get(l.key) : left, disabled: !puQty.has(l.key), oninput: () => { puQty.set(l.key, n.value); puBtn(); } });
     return el("div", { className: `pu${left <= 0 ? " done" : ""}${l.key === puHit ? " hit" : ""}` },
       can && left > 0 ? el("input", { type: "checkbox", className: "noprint", ariaLabel: `Pulled ${l.name}`, checked: puQty.has(l.key), onchange: (e) => { if (e.target.checked) puQty.set(l.key, left); else puQty.delete(l.key); n.disabled = !e.target.checked; n.value = left; puBtn(); } }) : null,
-      el("span", { className: "pu-box" }), src ? kbImg(src) : el("div", { className: "pu-nopic" }),
-      el("div", { className: "body" }, el("b", { textContent: l.name }), el("div", { className: "soft small", textContent: [l.part, l.note, l.card].filter(Boolean).join(" · ") }),
+      el("span", { className: "pu-box" }), el("button", { className: `pu-pic${src ? "" : " none"}`, type: "button", ariaLabel: `${src ? "See" : "Add"} a photo of ${l.name}`, onclick: () => puBig(l) }, src ? el("img", { src, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => { e.target.parentNode.classList.add("none"); e.target.replaceWith("No photo. Ask the office."); } }) : pu.can_enter ? el("span", {}, el("span", { textContent: "No photo. Ask the office." }), el("span", { className: "noprint pu-add", textContent: "Add one" })) : "No photo. Ask the office."),
+      el("div", { className: "body" }, el("b", { textContent: l.name }), el("div", { className: "soft small pu-part", textContent: [l.part, l.note, l.card].filter(Boolean).join(" · ") }), pic?.what ? el("div", { className: "small pu-what", textContent: pic.what }) : null, pic?.note ? el("div", { className: "small warn pu-note", textContent: pic.note }) : null,
         el("div", { className: `small${short ? " neg" : ""}`, textContent: l.item == null ? "Not in our parts list" : [l.on_hand > 0 ? `${invN(l.on_hand)} in stock` : "None counted in stock", l.bins].filter(Boolean).join(" · ") })),
       el("div", { className: "q" }, el("b", { textContent: invN(l.qty) }), ` ${l.unit || "ea"}`, l.pulled > 0 ? el("div", { className: "soft small", textContent: `${invN(l.pulled)} pulled` }) : null), can && left > 0 ? n : null); };
   fill($("puLines"), ...puD.others.map((x) => el("p", { className: "warn small", textContent: `Hardware was already pulled for this job on "${x.name}" (${when(x.at)}). Make sure this isn't the same parts.` })),

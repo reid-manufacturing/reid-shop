@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230n">
+<meta name="build" content="20261230o">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230n">
-<link rel="stylesheet" href="jobs.css?v=20261230n">
+<link rel="stylesheet" href="app.css?v=20261230o">
+<link rel="stylesheet" href="jobs.css?v=20261230o">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -40,6 +40,7 @@
   <button data-tab="sales" id="salesTab" hidden title="Leads and quotes"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM15 3v4h4M12 9v8M14.500 10.500h-4a1.300 1.300 0 0 0 0 2.700h3a1.300 1.300 0 0 1 0 2.700h-4"/></svg><span class="lbl">Leads and quotes</span> <span id="salesN" class="count" hidden></span></button>
   <button data-tab="jobs" title="Jobs"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v11H3z"/></svg><span class="lbl">Jobs</span></button>
   <button data-tab="board" title="Shop board"><svg viewBox="0 0 24 24"><path d="M3 4h5v16H3zM10 4h5v10h-5zM17 4h4v7h-4z"/></svg><span class="lbl">Shop board</span></button>
+  <button data-tab="review" title="Job review"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/></svg><span class="lbl">Job review</span></button>
   <button id="chartTab" title="Job chart"><svg viewBox="0 0 24 24"><path d="M3 6h18M3 12c4 0 4-3 8-3h10M3 12c4 0 4 6 8 6h10"/></svg><span class="lbl">Job chart</span></button>
   <button data-tab="shipping" id="shippingTab" hidden title="Shipping"><svg viewBox="0 0 24 24"><path d="M2 6h11v10H2zM13 9h4l4 4v3h-8M6.500 16.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM17 16.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4M5 11h5M8 9l2 2-2 2"/></svg><span class="lbl">Shipping</span></button>
   <button data-tab="clock" title="Time clock"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.500 2"/></svg><span class="lbl">Time clock</span></button>
@@ -62,6 +63,7 @@
   <button data-tab="bills" id="billsTab" hidden title="Bills to pay"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M8 3v4M16 3v4M9 15l2 2 4-4"/></svg><span class="lbl">Bills to pay</span></button>
   <button data-tab="pay" id="payTab" hidden title="Pay bills" class="sub"><svg viewBox="0 0 24 24"><path d="M3 7h18v10H3zM12 14.5a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5zM6 10v4M18 10v4"/></svg><span class="lbl">Pay bills</span></button>
   <button data-tab="owed" id="owedTab" hidden title="Owed to us"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v4h4M9 12h7M9 16h5"/></svg><span class="lbl">Owed to us</span></button>
+  <button data-tab="due" id="dueTab" hidden title="What's due"><svg viewBox="0 0 24 24"><path d="M4 5h16v15H4zM4 9h16M8 3v4M16 3v4M9 14l2 2 4-4"/></svg><span class="lbl">What's due</span> <span id="dueN" class="count" hidden></span></button>
   <button data-tab="cash" id="cashTab" hidden title="Cash flow"><svg viewBox="0 0 24 24"><path d="M3 8c3-3 6-3 9 0s6 3 9 0M3 13c3-3 6-3 9 0s6 3 9 0M3 18c3-3 6-3 9 0s6 3 9 0"/></svg><span class="lbl">Cash flow</span></button>
   <button data-tab="bank" id="bankTab" hidden title="Bank and cards"><svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/></svg><span class="lbl">Bank and cards</span></button>
   <button data-tab="ledger" id="ledgerTab" hidden title="General ledger"><svg viewBox="0 0 24 24"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2zM5 18.500A2 2 0 0 1 7 17h12M9 7h6M9 11h6"/></svg><span class="lbl">General ledger</span></button>
@@ -104,6 +106,8 @@
   <section id="profit" hidden></section>
   <section id="pay" hidden></section>
   <section id="checks" hidden></section>
+  <section id="due" hidden></section>
+  <section id="review" hidden></section>
   <section id="cash" hidden></section>
   <section id="ledger" hidden></section>
   <section id="dcheck" hidden></section>
@@ -723,6 +727,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230n"></script>
+<script type="module" src="app.js?v=20261230o"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 // Accounting home and reports (Tyler 12/29/2026): laid out the way people know from QuickBooks. Menus on top, shortcuts on the side, work steps in the middle.
 // Entering things lives in entry.js. This page and the reports only read.
-export default ({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab, acct, links, me, billReady }) => {
+export default ({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab, acct, links, me, billReady, invoice }) => {
   const NS = "http://www.w3.org/2000/svg", c = (n) => Math.round(Number(n ?? 0) * 100), amt = (n) => n < 0 ? `-${money2(-n / 100)}` : money2(n / 100), plain = (n) => amt(n).replace("$", "");
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`, long = (s) => new Date(`${s}T12:00`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" });
   const icon = (d) => { const s = document.createElementNS(NS, "svg"), p = document.createElementNS(NS, "path"); s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", d); s.append(p); return s; };
@@ -12,7 +12,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab, acct
   const ledger = () => acct().then((a) => a.showLedger(null));
   const go = (x) => x.run ? x.run() : x.rep ? openReport(x.rep) : !x.tab ? later(x.n) : !can(x.tab) ? toast(`${x.n} isn't turned on for you. You can ask for it on the Permissions page.`) : goTab(x.tab);
   const T = (n, tab, i) => ({ n, tab, i }), N = (n, kind, i, need = enter) => ({ n, i, need, run: () => entry().then((e) => e.open(kind)) }), R = (n, rep) => ({ n, rep, i: "rep" });
-  let entMod = null; const entry = () => (entMod ??= import(`./entry.js${new URL(import.meta.url).search}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, goTab, amt, c, long, row, table, cells, acct, frame: (box) => [bar(), el("div", { className: "bk-body" }, side(""), box)] })).catch((e) => { entMod = null; toast("That page didn't load. Try again."); throw e; }));
+  let entMod = null; const entry = () => (entMod ??= import(`./entry.js${new URL(import.meta.url).search}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, goTab, amt, c, long, row, table, cells, acct, invoice, frame: (box) => [bar(), el("div", { className: "bk-body" }, side(""), box)] })).catch((e) => { entMod = null; toast("That page didn't load. Try again."); throw e; }));
   const FLOW = [
     ["Vendors", "v", [T("Purchase orders", "buying", "po"), T("Receive inventory", "receiving", "truck"), N("Enter bills", "bill", "bill"), T("Pay bills", "pay", "pay")], true],
     ["Customers", "c", [N("Sales orders", "sales_order", "so"), N("Create invoices", "invoice", "inv"), N("Receive payments", "payment", "recv"), { ...R("Statements", "stmt"), i: "stmt" }], true],

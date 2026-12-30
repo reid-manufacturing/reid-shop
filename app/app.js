@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230m";
+const BUILD = "20261230n";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1980,7 +1980,7 @@ const cbStack = [];
 let desk = null, deskGo = false;
 const deskLabel = (w) => w.txn ? "this transaction" : w.task_id ? "this task" : w.job_id ? "this job" : w.po_number ? w.po_number : w.tab === "entry" ? $("entry").querySelector("h2")?.textContent ?? "an entry" : w.tab === "cat" ? catName(curCat) : document.querySelector(`#tabs [data-tab="${w.tab}"]`)?.title ?? "";
 function deskStart() { if (deskGo || !acctMe?.owner) return; deskGo = true;
-  import(`./desk.js?v=${BUILD}`).then((m) => { desk = m.default({ $, el, rpc, sb, url: SB_URL, toast, money2, where: () => ({ ...cbWhere(), txn: txnOpen?.() ?? null }), label: deskLabel, tab, openTxn, openJob, openTask, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), openEntry: (k, id) => bks().then((b) => b.openEntry(k, id)), receive: cbReceive, refresh, SR });
+  import(`./desk.js?v=${BUILD}`).then((m) => { desk = m.default({ $, el, rpc, sb, url: SB_URL, toast, money2, where: () => ({ ...cbWhere(), txn: txnOpen?.() ?? null }), label: deskLabel, tab, openTxn, openJob, openTask, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), openEntry: (k, id) => bks().then((b) => b.openEntry(k, id)), openReport: (k, o) => bks().then((b) => b.openReport(k, o)), billJob: (id) => jobMod().then((m) => m.bill(id)), receive: cbReceive, refresh, SR });
     show("cbOpen", false); show("cbPanel", false); const home = cbStack.at(-1); if (home) home.append(...desk.nodes); }).catch(() => { deskGo = false; }); }
 let txnOpen = null;
 new MutationObserver((ms) => {

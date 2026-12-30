@@ -69,7 +69,7 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab, acct
   const now = new Date(), y = now.getFullYear(), m = now.getMonth(), D = (a, b, d) => iso(new Date(a, b, d, 12)), Q = Math.floor(m / 3) * 3;
   const SPANS = { month: ["This month", D(y, m, 1), D(y, m + 1, 0)], lastm: ["Last month", D(y, m - 1, 1), D(y, m, 0)], qtr: ["This quarter", D(y, Q, 1), D(y, Q + 3, 0)], lastq: ["Last quarter", D(y, Q - 3, 1), D(y, Q, 0)], ytd: ["This year so far", D(y, 0, 1), iso(now)], year: ["This year", D(y, 0, 1), D(y, 11, 31)], prior: ["Last year", D(y - 1, 0, 1), D(y - 1, 11, 31)] };
   let rep = null, span = "ytd", from = SPANS.ytd[1], to = SPANS.ytd[2], run = 0;
-  const openReport = (k) => { rep = k; goTab("reports"); };
+  const openReport = (k, o) => { rep = k; if (o) { if (o.from) from = o.from; if (o.to) to = o.to; if (o.from || o.to) span = "custom"; basis = o.basis || "accrual"; cmp = o.cmp || ""; } goTab("reports"); };
   const printBtn = () => el("button", { className: "btn", textContent: "Print", onclick: () => { document.body.classList.add("printing-rpt"); const side2 = document.querySelector("#reports .rpt.wide") ? el("style", { textContent: "@page{size:landscape}" }) : null; if (side2) document.head.append(side2); window.addEventListener("afterprint", () => { document.body.classList.remove("printing-rpt"); side2?.remove(); }, { once: true }); print(); } });
   const excel = (paper) => el("button", { className: "btn ghost", textContent: "Excel", onclick: () => import(`./xlsx.js${new URL(import.meta.url).search}`).then((m) => m.save(`${REPORTS[rep][0]} ${iso(new Date())}`, paper)).catch(() => toast("That didn't work. Try again.")) });
   // Side by side: the same report for several stretches of time, one column each.
@@ -168,5 +168,5 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab, acct
     return [table([us ? "Customer" : "Vendor", "Not due yet", "1 to 30 days", "31 to 60", "61 to 90", "Over 90", "Total"], d.rows.map((r) => cells(r.who, K.map((k) => c(r[k])), () => goTab(us ? "owed" : "bills"))), [cells("Total", S, null, "grand"), ...(other ? [cells(`Other entries, not on ${us ? "an invoice" : "a bill"}`, [0, 0, 0, 0, 0, other]), cells("Balance in the books", [0, 0, 0, 0, 0, c(d.ledger) + wait], null, "grand")] : [])]),
       el("p", { className: "small soft", textContent: `${us ? "Payments and credits not matched to an invoice count as minus." : "Vendor credits not used yet count as minus."}${wait ? ` This includes ${amt(wait)} entered here that is still going into QuickBooks.` : ""}` })];
   }
-  return { loadHome, loadReports, loadEntry: () => entry().then((e) => e.load()), openEntry: (k, id, start) => entry().then((e) => e.open(k, id, start)) };
+  return { loadHome, loadReports, loadEntry: () => entry().then((e) => e.load()), openReport, openEntry: (k, id, start) => entry().then((e) => e.open(k, id, start)) };
 };

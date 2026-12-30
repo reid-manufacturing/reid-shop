@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230u";
+const BUILD = "20261230v";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1218,7 +1218,7 @@ $("buyFind").oninput = drawBuying;
 $("poClose").onclick = () => $("poDlg").close();
 
 // ---------- Receiving: count deliveries in (Tyler 12/27). No prices here, so shop people can use it. ----------
-let rcv = { open: [], recent: [] }, rcvPO = null, rcvId = null, rcvFile = null, rcvSaving = false;
+let rcv = { open: [], recent: [] }, rcvPO = null, rcvId = null, rcvFile = null, rcvSlipId = null, rcvSaving = false;
 const qtyTxt = (n, u) => `${Number(n)} ${u ?? ""}`.trim();
 let slipMod = null, rcvSync = null; const slips = () => (slipMod ??= import(`./slip.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openReceive, list: () => rcv, when, reload: loadReceiving })).catch((e) => { slipMod = null; throw e; }));
 async function loadReceiving() { rcv = await rpc("receiving_list"); rcv.open ??= []; rcv.recent ??= []; show("rcvTell", !!rcv.can_enter); drawReceiving(); if (rcv.can_enter || rcv.slips?.length) slips().then((s) => s.draw()).catch(() => {});
@@ -1237,15 +1237,17 @@ function drawReceiving() {
   const rec = rcv.recent.filter((r) => !q || [r.po_number, r.vendor, r.by, ...(r.lines ?? []).map((l) => l.description)].join(" ").toLowerCase().includes(q));
   fill($("rcvRecent"), rec.length ? null : el("p", { className: "soft", textContent: "Nothing in the last 3 weeks." }),
     ...rec.map((r) => el("div", { className: "card" }, el("b", { textContent: r.po_number }), ` ${r.vendor}`,
-      el("div", { className: "soft small", textContent: [r.in_app ? when(r.at) : fmtDate(r.at.slice(0, 10)), r.by ?? "in Innergy", r.slip && `slip ${r.slip}`].filter(Boolean).join(" · ") }),
+      el("div", { className: "soft small", textContent: [r.in_app ? when(r.at) : fmtDate(r.at.slice(0, 10)), r.by ?? (r.auto ? "by itself, from the slip" : "in Innergy"), r.slip && `slip ${r.slip}`].filter(Boolean).join(" · ") }),
       el("div", { className: "small", textContent: (r.lines ?? []).map((l) => `${Number(l.qty)} × ${l.description.slice(0, 60)}${l.damaged > 0 ? ` (${Number(l.damaged)} damaged)` : ""}`).join(", ") }),
+      r.innergy ? el("div", { className: "soft small", textContent: r.innergy === "in" ? "In Innergy too" : r.innergy === "going" ? "Going into Innergy…" : `Not in Innergy yet. ${r.innergy_why ?? ""}` }) : null,
       r.boxes > 0 ? el("button", { className: "link small", textContent: `Print ${r.boxes === 1 ? "its label" : `${r.boxes} labels`}`, onclick: () => rpc("box_labels", { p_receipt: r.id, p_bin: null }).then((b) => b.length ? boxPrint(b) : toast("No boxes left on that one.")).catch((e) => toast(e.message)) }) : null,
-      r.in_app && r.by === state.me.name && Date.now() - Date.parse(r.at) < 864e5 ? el("button", { className: "link small", textContent: "Undo", onclick: async (e) => {
+      r.file ? el("button", { className: "link small", textContent: "See the slip", onclick: async () => { const w = window.open("", "_blank"); try { const { data, error } = await sb.functions.invoke("cabinet", { body: { action: "url", id: r.file } }); if (error || data?.error) throw new Error(data?.error ?? "Couldn't open it."); w ? (w.location = data.url) : (location.href = data.url); } catch (e) { w?.close(); toast(e.message); } } }) : null,
+      (r.auto ? rcv.can_enter && Date.now() - Date.parse(r.at) < 4.9 * 864e5 : r.in_app && r.by === state.me.name && Date.now() - Date.parse(r.at) < 864e5) ? el("button", { className: "link small", textContent: "Undo", onclick: async (e) => {
         if (!confirm(`Undo receiving ${r.po_number}? The counts go back to zero.`)) return; e.target.disabled = true;
-        try { await rpc("receiving_undo", { p_receipt: r.id }); toast("Undone."); } catch (er) { toast(er.message); } loadReceiving(); } }) : null)));
+        try { const u = await rpc("receiving_undo", { p_receipt: r.id }); if (u?.innergy) alert("Undone here. Innergy already has it, so take it back there too: Kiosk, find the PO, Unreceive. If you don't, it comes back here within the hour."); else toast("Undone."); } catch (er) { toast(er.message); } loadReceiving(); } }) : null)));
 }
 function openReceive(p, filled) {
-  rcvPO = p; rcvId = crypto.randomUUID(); rcvFile = filled?.file ?? null;
+  rcvPO = p; rcvId = crypto.randomUUID(); rcvFile = filled?.file ?? null; rcvSlipId = filled?.slip_id ?? null;
   $("rcvTitle").textContent = `${p.po_number} · ${p.vendor}`;
   $("rcvInfo").textContent = [p.job && `Job ${p.job}${p.job_name ? ` ${p.job_name}` : ""}`, p.buyer && `Bought by ${p.buyer}`, p.vendor_order_number && `Vendor's order # ${p.vendor_order_number}`].filter(Boolean).join(" · ");
   $("rcvSlip").value = $("rcvNotes").value = $("rcvMsg").textContent = "";
@@ -1279,7 +1281,7 @@ $("rcvSave").onclick = async () => {
   if (over && !confirm("That's more than we ordered. Save it anyway?")) return;
   rcvSaving = true; $("rcvSave").disabled = true; $("rcvMsg").textContent = "";
   try {
-    const r = await rpc("receiving_save", { p: { id: rcvId, po: rcvPO.id, labels: $("rcvLabels").value, lines: rows.map(({ line, qty, damaged, boxes }) => ({ line, qty, damaged, boxes })), slip: $("rcvSlip").value, notes: $("rcvNotes").value, over, file: rcvFile } });
+    const r = await rpc("receiving_save", { p: { id: rcvId, po: rcvPO.id, labels: $("rcvLabels").value, lines: rows.map(({ line, qty, damaged, boxes }) => ({ line, qty, damaged, boxes })), slip: $("rcvSlip").value, notes: $("rcvNotes").value, over, file: rcvFile, slip_id: rcvSlipId } });
     $("rcvDlg").close(); $("rcvFind").value = "";
     toast(r.status === "received" ? `${rcvPO.po_number} is all here.` : `Saved. ${rcvPO.po_number} still has items coming.`);
     loadReceiving().catch((e) => toast(e.message)); if (r.boxes?.length) boxPrint(r.boxes, true).catch((e) => toast(e.message));

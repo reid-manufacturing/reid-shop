@@ -1,5 +1,5 @@
 // Calls and texts from the office phones (Office@Hand). Read only: it can't call, text or change anything. 12/31/2026
-export default ({ $, el, fill, rpc, toast, sb }) => {
+export default ({ $, el, fill, rpc, toast, sb, openJob }) => {
   const BUCKET = "phone-recordings", SHOW = [["all", "All"], ["calls", "Calls"], ["texts", "Texts"], ["missed", "Missed"], ["rec", "Recorded"]], MISSED = ["Missed", "Rejected", "Voicemail", "No Answer"];
   let q = "", show = "all", who = null, rows = [], d = null, run = 0, wait, playing = null;
   const nice = (n) => { const x = (n ?? "").replace(/\D/g, ""), t = x.length === 11 && x[0] === "1" ? x.slice(1) : x; return t.length === 10 ? `(${t.slice(0, 3)}) ${t.slice(3, 6)}-${t.slice(6)}` : n || "No number"; };
@@ -25,6 +25,15 @@ export default ({ $, el, fill, rpc, toast, sb }) => {
     return box;
   }
   const readIt = (r) => { if (!r.words) return []; const box = el("div"), b = el("button", { type: "button", className: "link small", textContent: "Read the call", onclick: () => words(r, box, b) }); b.setAttribute("aria-expanded", "false"); return [b, box]; };
+  // Which job it's about. Claude files it; a person can fix it.
+  async function onJob(r, id, yes, box) { try { r.jobs = await rpc("talk_answer", { p_kind: r.k, p_id: r.id, p_job: id, p_yes: yes }); jobsOf(r, box); toast(yes ? "It's on that job now." : "Taken off that job."); } catch (e) { toast(e.message); } }
+  function jobsOf(r, box = el("div", { className: "cl-jobs" })) {
+    fill(box, ...(r.jobs ?? []).map((j) => el("span", { className: "cl-job" }, el("button", { type: "button", className: "link small", textContent: `${j.no} ${j.name ?? ""}${j.maybe ? " ?" : ""}`, onclick: () => openJob(j.id) }), j.maybe ? el("button", { type: "button", className: "link small", textContent: "Yes", ariaLabel: `Yes, it's about ${j.name}`, onclick: () => onJob(r, j.id, true, box) }) : null, el("button", { type: "button", className: "link small", textContent: "Not this job", onclick: () => onJob(r, j.id, false, box) }))),
+      el("button", { type: "button", className: "link small", textContent: r.jobs?.length ? "+ Another job" : "+ Put on a job", onclick: (e) => {
+        const hits = el("div"), f = el("input", { type: "search", placeholder: "Job name or number", ariaLabel: "Which job", oninput: () => { clearTimeout(f.t); f.t = setTimeout(async () => { try { const g = f.value.trim().length < 2 ? [] : (await rpc("find_all", { p_q: f.value })).find((x) => x.k === "job")?.rows ?? []; fill(hits, ...g.map((j) => el("button", { type: "button", className: "chip", textContent: j.t, onclick: () => onJob(r, j.id, true, box) }))); } catch (x) { toast(x.message); } }, 300); } });
+        e.target.replaceWith(f, hits); f.focus(); } }));
+    return box;
+  }
   function line(r) {
     const miss = r.k === "call" && r.in && MISSED.includes(r.res), spot = el("div", { className: "cl-play" });
     if (r.rec) { const b = el("button", { type: "button", className: "btn ghost", textContent: "▶ Listen", ariaLabel: `Listen to the call with ${name(r)}`, onclick: () => play(r, spot, b) }); spot.append(b); } else if (r.soon) spot.append(el("span", { className: "soft small", textContent: "Recording is still copying" }));
@@ -32,7 +41,7 @@ export default ({ $, el, fill, rpc, toast, sb }) => {
       el("div", { className: "cl-m" },
         el("div", { className: "cl-top" }, who ? el("b", { textContent: name(r) }) : el("button", { type: "button", className: "link cl-nm", textContent: name(r), title: "See everything with this number", onclick: () => { if (!r.num) return; who = { num: r.num, name: name(r) }; load(); scrollTo(0, 0); } }), el("span", { className: "soft small", textContent: time(r.at) })),
         el("div", { className: "soft small", textContent: [what(r), r.k === "call" && r.sec && !miss ? long(r.sec) : null, r.who, r.nm || r.cid ? nice(r.num) : null].filter(Boolean).join(" · ") }),
-        r.body ? el("p", { className: `cl-body${r.in ? "" : " cl-us"}`, textContent: r.body }) : null, r.sum ? el("p", { className: "cl-sum", textContent: r.sum }) : null, ...(r.pics ?? []).map(pic), spot.childElementCount ? spot : null, ...readIt(r)));
+        r.body ? el("p", { className: `cl-body${r.in ? "" : " cl-us"}`, textContent: r.body }) : null, r.sum ? el("p", { className: "cl-sum", textContent: r.sum }) : null, ...(r.pics ?? []).map(pic), spot.childElementCount ? spot : null, ...readIt(r), jobsOf(r)));
   }
   function draw() {
     const chips = $("clChips"), out = $("clOut"); if (!chips || !d) return;

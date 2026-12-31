@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zr";
+const BUILD = "20261230zs";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -673,6 +673,7 @@ async function openJob(id, quiet = false) {
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
   jobNotes(id);
+  story().then((c) => c.draw(j.id)).catch((e) => fill($("jStory"), el("p", { className: "soft small", textContent: `The story didn't load: ${e.message}` })));
   jobFi().then((f) => f.draw(j.id)).catch(() => {}); payapps().then((c) => c.draw(j.id)).catch(() => {}); changes().then((c) => c.draw(j.id)).catch(() => {}); installs().then((c) => c.draw(j.id)).catch(() => {}); ckl().then((c) => c.drawJob(j.id)).catch(() => {}); mats().then((c) => c.draw(j.id)).catch(() => {}); plans().then((c) => c.draw(j.id)).catch(() => {});
   $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for this job", onclick: () => showQr(`${j.job_number} ${j.name ?? ""}`, [{ label: `${j.job_number} ${j.name ?? ""}`, url: `${APP_URL}#job=${j.id}` }]) }));
   if (d.work_orders.length) $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for its work orders", onclick: () => showQr(`Work orders for ${j.job_number}`, d.work_orders.map((w) => ({ label: w.wo_number, sub: w.name ?? "", url: `${APP_URL}#wo=${encodeURIComponent(w.wo_number)}` }))) }));
@@ -1951,8 +1952,9 @@ let commMod = null; const commM = () => (commMod ??= import(`./comm.js?v=${BUILD
 let dueMod = null; const dueM = () => (dueMod ??= import(`./due.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, day: aDay, sales, goTab: tab, count: dueN })).catch((e) => { dueMod = null; toast("That page didn't load. Try again."); throw e; }));
 let rvMod = null; const reviewM = () => (rvMod ??= import(`./review.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, sales })).catch((e) => { rvMod = null; toast("That page didn't load. Try again."); throw e; }));
 let inMod = null; const installs = () => (inMod ??= import(`./installs.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { inMod = null; throw e; }));
+let storyMod = null; const story = () => (storyMod ??= import(`./story.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openTxn, openPaper: (id) => jobFi().then((f) => f.openFile(id)) })).catch((e) => { storyMod = null; throw e; }));
 let phMod = null; const phM = () => (phMod ??= import(`./photos.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, when, openJob, files: jobFi })).catch((e) => { phMod = null; toast("That page didn't load. Try again."); throw e; }));
-let clMod = null; const clM = () => (clMod ??= import(`./calls.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb })).catch((e) => { clMod = null; toast("That page didn't load. Try again."); throw e; }));
+let clMod = null; const clM = () => (clMod ??= import(`./calls.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openJob })).catch((e) => { clMod = null; toast("That page didn't load. Try again."); throw e; }));
 let hlMod = null; const hlM = () => (hlMod ??= import(`./health.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, when })).catch((e) => { hlMod = null; toast("That page didn't load. Try again."); throw e; }));
 let dayMod = null; const dayM = () => (dayMod ??= import(`./day.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openTask, goTab: tab, stations: (wo) => stns().then((s) => s.open(wo)).catch((e) => toast(e.message)), flow: () => tab("flow") })).catch((e) => { dayMod = null; toast("That page didn't load. Try again."); throw e; }));
 let flowMod = null; const flowM = () => (flowMod ??= import(`./flow.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, goTab: tab })).catch((e) => { flowMod = null; toast("That page didn't load. Try again."); throw e; }));

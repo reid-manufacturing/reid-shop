@@ -30,7 +30,7 @@ export default ({ $, el, fill, rpc, toast, money2, fmtDate, openPart, canPart })
     if (d) return draw();
     fill(list, el("p", { className: "soft", textContent: "Loading…" })); d = await rpc("hw_list");
     for (const x of d.rows) { x.h = plain([x.n, x.p, x.s, x.si, x.sn, x.b, x.f, x.mt, x.sp, x.mf].filter(Boolean).join(" ")); (x.s ? M : N).push(x); }
-    note.textContent = `Our hardware part numbers matched to Richelieu, Würth and Häfele. Prices are from ${fmtDate(d.priced_on)}, so check the supplier's site before you order.`; draw();
+    note.textContent = `Our hardware part numbers matched to Richelieu, Würth and Häfele. Most prices are from 11/9/26. Newer ones show their own date. Check the supplier's site before you order.`; draw();
     rpc("hw_photos").then((r) => { for (const p of r) for (const n of p.rows) pics.set(n, p.img); draw(); }).catch(() => {});
   }
   return { load };

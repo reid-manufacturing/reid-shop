@@ -4,17 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zk">
+<meta name="build" content="20261230zl">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zk">
-<link rel="stylesheet" href="jobs.css?v=20261230zk">
-<link rel="stylesheet" href="day.css?v=20261230zk">
-<link rel="stylesheet" href="flow.css?v=20261230zk">
-<link rel="stylesheet" href="comm.css?v=20261230zk">
-<link rel="stylesheet" href="cab.css?v=20261230zk">
-<link rel="stylesheet" href="worth.css?v=20261230zk">
+<link rel="stylesheet" href="app.css?v=20261230zl">
+<link rel="stylesheet" href="jobs.css?v=20261230zl">
+<link rel="stylesheet" href="day.css?v=20261230zl">
+<link rel="stylesheet" href="flow.css?v=20261230zl">
+<link rel="stylesheet" href="comm.css?v=20261230zl">
+<link rel="stylesheet" href="cab.css?v=20261230zl">
+<link rel="stylesheet" href="worth.css?v=20261230zl">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -46,6 +46,7 @@
   <div class="gbox" id="gb-shop">
   <button data-tab="sales" id="salesTab" hidden title="Leads and quotes"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM15 3v4h4M12 9v8M14.500 10.500h-4a1.300 1.300 0 0 0 0 2.700h3a1.300 1.300 0 0 1 0 2.700h-4"/></svg><span class="lbl">Leads and quotes</span> <span id="salesN" class="count" hidden></span></button>
   <button data-tab="jobs" title="Jobs"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v11H3z"/></svg><span class="lbl">Jobs</span></button>
+  <button data-tab="photos" title="Job photos"><svg viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg><span class="lbl">Job photos</span></button>
   <button data-tab="flow" title="Job flow"><svg viewBox="0 0 24 24"><path d="M3 7h18M3 17h18M6 5v4M12 5v4M18 5v4M9 14h5l3 3-3 3H9z"/></svg><span class="lbl">Job flow</span></button>
   <button data-tab="board" title="Shop board"><svg viewBox="0 0 24 24"><path d="M3 4h5v16H3zM10 4h5v10h-5zM17 4h4v7h-4z"/></svg><span class="lbl">Shop board</span></button>
   <button data-tab="stations" title="Stations"><svg viewBox="0 0 24 24"><path d="M3 5h7v6H3zM14 13h7v6h-7zM10 8h5v5M14 16H8v-5"/></svg><span class="lbl">Stations</span></button>
@@ -100,6 +101,7 @@
   </div>
   <div class="grp" data-grp="me"><button class="gname" title="See everything in Me"><span>Me</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-me" aria-label="Fold Me"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-me">
+  <button data-tab="health" id="healthTab" hidden title="Is it working?"><svg viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span class="lbl">Is it working?</span></button>
   <button data-tab="perms" id="permsTab" title="Permissions"><svg viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8.500 11V7.500a3.500 3.500 0 0 1 7 0V11M12 14.500v2"/></svg><span class="lbl">Permissions</span></button>
   </div>
 </nav>
@@ -120,6 +122,8 @@
   <section id="sales" hidden></section>
   <section id="board" hidden></section>
   <section id="day" hidden></section>
+  <section id="photos" hidden></section>
+  <section id="health" hidden></section>
   <section id="flow" hidden></section>
   <section id="stations" hidden></section>
   <section id="reports" hidden></section>
@@ -769,6 +773,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zk"></script>
+<script type="module" src="app.js?v=20261230zl"></script>
 </body>
 </html>

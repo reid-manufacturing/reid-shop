@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zx";
+const BUILD = "20261230zy";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -647,9 +647,10 @@ async function loadJobs() {
   const q = $("jobFind").value.trim().toLowerCase(), f = $("jobShow").value;
   let list = jobsCache.filter((j) => !q || [j.job_number, j.name, j.customer, j.pm].join(" ").toLowerCase().includes(q));
   if (f === "red" || f === "orange") list = list.filter((j) => j.color === f);
-  $("jobList").replaceChildren(...(list.length ? list.slice(0, 200).map(jobCard) : [el("p", { className: "soft", textContent: "No jobs match." })]));
+  const held = await nxt().then((n) => n.holds()).catch(() => ({}));
+  $("jobList").replaceChildren(...(list.length ? list.slice(0, 200).map((j) => jobCard(j, held[j.id])) : [el("p", { className: "soft", textContent: "No jobs match." })]));
 }
-function jobCard(j) {
+function jobCard(j, held) {
   const m = j.money;
   const card = el("div", { className: `card task c-${j.color}`, title: COLOR_WORD[j.color] ?? "" },
     el("div", { className: "body", onclick: () => openJob(j.id) },
@@ -657,6 +658,7 @@ function jobCard(j) {
         j.tasks_late ? el("span", { className: "pill urgent", textContent: `${j.tasks_late} late` }) : null),
       el("div", { className: "meta", textContent: [j.customer, j.pm ? `PM ${j.pm}` : null, j.step, j.next_end ? `next out ${fmtDate(j.next_end)}` : null,
         `${j.wos_open}/${j.wos} work orders open`, j.tasks_open ? `${j.tasks_open} tasks` : null].filter(Boolean).join(" · ") }),
+      held ? el("div", { className: "hold-line", textContent: `✋ HOLD: ${held.why}` }) : null,
       m && m.contract ? el("div", { className: "meta", textContent: `Contract ${money(m.contract)} · billed ${money(m.billed)} · cost so far ${money(m.actual_cost)}` }) : null),
     el("div", { className: "prog" }, el("div", { style: `width:${j.progress?.pct ?? 0}%` })),
     el("div", { className: "barlabel", textContent: `${j.progress?.pct ?? 0}%` }));
@@ -694,6 +696,7 @@ async function openJob(id, quiet = false) {
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
   jobNotes(id);
+  nxt().then((n) => n.draw(j.id)).catch(() => {});
   mvM().then((m) => m.job($("jMv"), j.id)).catch(() => {});
   story().then((c) => c.draw(j.id)).catch((e) => fill($("jStory"), el("p", { className: "soft small", textContent: `The story didn't load: ${e.message}` })));
   jobFi().then((f) => f.draw(j.id)).catch(() => {}); payapps().then((c) => c.draw(j.id)).catch(() => {}); changes().then((c) => c.draw(j.id)).catch(() => {}); installs().then((c) => c.draw(j.id)).catch(() => {}); ckl().then((c) => c.drawJob(j.id)).catch(() => {}); mats().then((c) => c.draw(j.id)).catch(() => {}); plans().then((c) => c.draw(j.id)).catch(() => {});
@@ -1982,6 +1985,7 @@ const talkOn = (ta, what) => { const spot = el("div"); sayMod().then((s) => spot
 for (const [id, what] of [["pMsg", () => `a message to coworkers on the task "${$("pTitle").textContent}"`], ["hNote", "a short note to a coworker who is getting this task"], ["nDetails", () => `the details of a new task called "${$("nTitle")?.value ?? ""}"`]]) if ($(id)) $(id).after(talkOn($(id), what));
 $("msgNew").onclick = () => openWrite({}); $("jMail").onclick = () => openWrite({ job: openJobId, title: $("jTitle").textContent });
 document.addEventListener("close", () => sayM?.then((s) => s.quiet()), true);
+let nextM = null; const nxt = () => (nextM ??= import(`./next.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openTask, changed: () => { if (!$("board").hidden) board().then((b) => b.load()).catch(() => {}); if (!$("jobs")?.hidden) loadJobs().catch(() => {}); } })).catch((e) => { nextM = null; throw e; }));
 let storyMod = null; const story = () => (storyMod ??= import(`./story.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openTxn, openPaper: (id) => jobFi().then((f) => f.openFile(id)) })).catch((e) => { storyMod = null; throw e; }));
 let phMod = null; const phM = () => (phMod ??= import(`./photos.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, when, openJob, files: jobFi })).catch((e) => { phMod = null; toast("That page didn't load. Try again."); throw e; }));
 let clMod = null; const clM = () => (clMod ??= import(`./calls.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openJob })).catch((e) => { clMod = null; toast("That page didn't load. Try again."); throw e; }));
@@ -1995,7 +1999,7 @@ let payMod = null; const payapps = () => (payMod ??= import(`./payapp.js?v=${BUI
 let planMod = null; const plans = () => (planMod ??= import(`./plan.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, money2, openJob, sales, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)) })).catch((e) => { planMod = null; throw e; }));
 let exMod = null; const extra = () => (exMod ??= import(`./extra.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, day: aDay, goTab: tab, sales, item: (id) => ml().then((x) => x.open(id)) })).catch((e) => { exMod = null; throw e; }));
 let mtMod = null; const mats = () => (mtMod ??= import(`./materials.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, when, openJob, sales })).catch((e) => { mtMod = null; throw e; }));
-let shipMod = null; const ship = () => (shipMod ??= import(`./shipping.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, day: aDay, openJob, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), bill: (id) => jobMod().then((b) => b.bill(id)) })).catch((e) => { shipMod = null; toast("That page didn't load. Try again."); throw e; }));
+let shipMod = null; const ship = () => (shipMod ??= import(`./shipping.js?v=${BUILD}`).then((m) => m.default({ held: () => nxt().then((n) => n.holds()), $, el, fill, rpc, sb, toast, money2, day: aDay, openJob, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), bill: (id) => jobMod().then((b) => b.bill(id)) })).catch((e) => { shipMod = null; toast("That page didn't load. Try again."); throw e; }));
 async function loadOwing(id) {
   const us = id === "owed", title = us ? "Owed to us" : "Bills to pay"; let d; try { d = await rpc(us ? "acct_owed" : "acct_bills"); } catch (e) { return aSection(id, title, el("p", { className: "soft", textContent: e.message })); }
   const box = el("div"), q = el("input", { placeholder: us ? "Find a customer or invoice" : "Find a vendor or bill", ariaLabel: "Find", oninput: () => draw() });

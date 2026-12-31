@@ -1,15 +1,16 @@
 // Shipping (Tyler 12/29/2026): what's ready to go, one paper for the driver, mark it shipped, then bill it.
 // Work orders still come from Innergy every hour, so what ships is kept in our own list and nothing here changes Innergy.
-export default ({ $, el, fill, rpc, sb, toast, money2, day, openJob, openFile, bill }) => {
+export default ({ held, $, el, fill, rpc, sb, toast, money2, day, openJob, openFile, bill }) => {
   let D = null, picks = new Set(), run = 0;
   const soft = (t, c = "") => el("p", { className: `soft small ${c}`, textContent: t }), n_ = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const btn = (t, run, cls = "chip") => { const b = el("button", { type: "button", className: cls, textContent: t }); b.onclick = async () => { b.disabled = true; try { await run(); } catch (e) { toast(e.message); } finally { b.disabled = false; } }; return b; };
   const step = (s) => (s ?? "").replace(/^[\d.]+\s*-?\s*/, ""), wo = (w) => (w.name ?? "").trim() || w.no, jobLine = (w) => [w.job?.replace(/^P-/, ""), w.job_name?.trim()].filter(Boolean).join(" ");
   const root = $("shipping"), list = el("div"), bar = el("div", { className: "card sh-bar", hidden: true });
 
+  let holds = {}; const stop = (ids) => { const w = [...new Set(ids.map((i) => holds[i]).filter((h) => h?.ship).map((h) => h.why))].join("; "); return w ? el("div", { className: "hold-line", textContent: `✋ HOLD, don't let it leave: ${w}` }) : null; };
   async function load() {
     const me = ++run; if (!D) fill(root, el("h2", { textContent: "Shipping" }), soft("Getting the list…"));
-    const d = await rpc("shipping_list"); if (me !== run) return; D = d;
+    const [d, H] = await Promise.all([rpc("shipping_list"), held().catch(() => ({}))]); if (me !== run) return; D = d; holds = H;
     if (!d.can_see) return fill(root, el("h2", { textContent: "Shipping" }), el("p", { textContent: "This isn't turned on for you. You can ask for it on the Permissions page." }));
     picks = new Set([...picks].filter((id) => d.ready.some((w) => w.id === id))); draw();
   }
@@ -24,12 +25,12 @@ export default ({ $, el, fill, rpc, sb, toast, money2, day, openJob, openFile, b
   }
   function pickRow(w) {
     const c = el("input", { type: "checkbox", checked: picks.has(w.id), disabled: !D.can_enter, ariaLabel: `Ship ${w.no}`, onchange: () => { c.checked ? picks.add(w.id) : picks.delete(w.id); drawBar(); } });
-    return el("div", { className: "owe-row sh-row" }, el("label", { className: "sh-pick" }, D.can_enter ? c : null, el("span", { className: "body" }, el("b", { textContent: wo(w) }), el("span", { className: "soft small", textContent: [w.no, w.customer].filter(Boolean).join(" · ") }), w.part?.length ? el("span", { className: "small", textContent: `Part of it already went on ${w.part.join(", ")}` }) : null)),
+    return el("div", { className: "owe-row sh-row" }, el("label", { className: "sh-pick" }, D.can_enter ? c : null, el("span", { className: "body" }, stop([w.job_id]), el("b", { textContent: wo(w) }), el("span", { className: "soft small", textContent: [w.no, w.customer].filter(Boolean).join(" · ") }), w.part?.length ? el("span", { className: "small", textContent: `Part of it already went on ${w.part.join(", ")}` }) : null)),
       el("span", { className: "amt" }, el("span", { className: w.late > 0 ? "neg" : "", textContent: w.late > 0 ? `${n_(w.late, "day")} late` : w.due ? `Due ${day(w.due)}` : "No date" }), el("span", { className: "soft small", textContent: step(w.step) }), w.total ? el("span", { className: "soft small", title: "The whole job's order total", textContent: `${money2(w.total)} job` }) : null), el("button", { type: "button", className: "link sh-job", textContent: jobLine(w), onclick: () => openJob(w.job_id) }));
   }
   function drawBar() { const P = D.ready.filter((w) => picks.has(w.id)); bar.hidden = !P.length; fill(bar, el("b", { textContent: `${P.length} picked` }), el("button", { type: "button", className: "link", textContent: "Clear", onclick: () => { picks.clear(); draw(); } }), el("button", { type: "button", className: "btn", textContent: "Make a shipment", onclick: () => form(null, P) })); }
   const head = (s) => el("div", { className: "sh-head" }, el("b", { textContent: s.to_name }), el("span", { className: "soft small", textContent: [`Shipment ${s.no}`, n_(s.pieces, "piece"), s.carrier, s.tracking, s.more ? "part of the order" : null].filter(Boolean).join(" · ") }), ...s.wos.map((w) => el("span", { className: "small", textContent: `${wo(w)} · ${w.no}` })));
-  const goingCard = (s) => el("div", { className: "card sh-card" }, head(s), D.can_enter ? el("div", { className: "chips" }, btn("Mark shipped", async () => shipped(s), "btn"), btn("Print the bill of lading", async () => paper(s)), btn("Change", async () => form(s, s.wos)), sure("Cancel it", "Yes, cancel it", async () => { await set({ id: s.id, do: "cancel" }); toast("Canceled. The work orders are back on the list."); })) : null);
+  const goingCard = (s) => el("div", { className: "card sh-card" }, stop(s.wos.map((w) => w.job_id)), head(s), D.can_enter ? el("div", { className: "chips" }, btn("Mark shipped", async () => shipped(s), "btn"), btn("Print the bill of lading", async () => paper(s)), btn("Change", async () => form(s, s.wos)), sure("Cancel it", "Yes, cancel it", async () => { await set({ id: s.id, do: "cancel" }); toast("Canceled. The work orders are back on the list."); })) : null);
   function shippedCard(s) {
     const old = s.wos.filter((w) => w.behind);
     return el("div", { className: "card sh-card" }, el("div", { className: "sh-top" }, head(s), el("b", { textContent: day(s.shipped_on) })),

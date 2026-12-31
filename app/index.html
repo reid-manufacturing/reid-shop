@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zi">
+<meta name="build" content="20261230zj">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zi">
-<link rel="stylesheet" href="jobs.css?v=20261230zi">
-<link rel="stylesheet" href="comm.css?v=20261230zi">
+<link rel="stylesheet" href="app.css?v=20261230zj">
+<link rel="stylesheet" href="jobs.css?v=20261230zj">
+<link rel="stylesheet" href="day.css?v=20261230zj">
+<link rel="stylesheet" href="flow.css?v=20261230zj">
+<link rel="stylesheet" href="comm.css?v=20261230zj">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -32,6 +34,7 @@
 <nav id="tabs" class="side" aria-label="Main menu" hidden>
   <div class="grp" data-grp="mywork"><button class="gname" title="See everything in My work"><span>My work</span><span id="grpNeeds" class="count" hidden></span></button><button class="gfold" aria-expanded="true" aria-controls="gb-mywork" aria-label="Fold My work"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-mywork">
+  <button data-tab="day" title="Today"><svg viewBox="0 0 24 24"><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.400 1.400M17 17l1.400 1.400M5.600 18.400L7 17M17 7l1.400-1.400M8 12a4 4 0 1 0 8 0a4 4 0 1 0-8 0"/></svg><span class="lbl">Today</span></button>
   <button data-tab="mine" class="on" title="My tasks"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span class="lbl">My tasks</span></button>
   <button data-tab="needs" title="Needs you"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3zM12 10v4M12 16.5v.5"/></svg><span class="lbl">Needs you</span> <span id="needsN" class="count" hidden></span></button>
   <button data-tab="msgs" title="Messages"><svg viewBox="0 0 24 24"><path d="M3 6h18v12H3zM3 7l9 7 9-7"/></svg><span class="lbl">Messages</span></button>
@@ -41,6 +44,7 @@
   <div class="gbox" id="gb-shop">
   <button data-tab="sales" id="salesTab" hidden title="Leads and quotes"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM15 3v4h4M12 9v8M14.500 10.500h-4a1.300 1.300 0 0 0 0 2.700h3a1.300 1.300 0 0 1 0 2.700h-4"/></svg><span class="lbl">Leads and quotes</span> <span id="salesN" class="count" hidden></span></button>
   <button data-tab="jobs" title="Jobs"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v11H3z"/></svg><span class="lbl">Jobs</span></button>
+  <button data-tab="flow" title="Job flow"><svg viewBox="0 0 24 24"><path d="M3 7h18M3 17h18M6 5v4M12 5v4M18 5v4M9 14h5l3 3-3 3H9z"/></svg><span class="lbl">Job flow</span></button>
   <button data-tab="board" title="Shop board"><svg viewBox="0 0 24 24"><path d="M3 4h5v16H3zM10 4h5v10h-5zM17 4h4v7h-4z"/></svg><span class="lbl">Shop board</span></button>
   <button data-tab="stations" title="Stations"><svg viewBox="0 0 24 24"><path d="M3 5h7v6H3zM14 13h7v6h-7zM10 8h5v5M14 16H8v-5"/></svg><span class="lbl">Stations</span></button>
   <button data-tab="review" title="Job review"><svg viewBox="0 0 24 24"><path d="M5 3h14v18H5zM8 8h8M8 12h8M8 16h5"/></svg><span class="lbl">Job review</span></button>
@@ -112,6 +116,8 @@
   <section id="clock" hidden></section>
   <section id="sales" hidden></section>
   <section id="board" hidden></section>
+  <section id="day" hidden></section>
+  <section id="flow" hidden></section>
   <section id="stations" hidden></section>
   <section id="reports" hidden></section>
   <section id="entry" hidden></section>
@@ -757,6 +763,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zi"></script>
+<script type="module" src="app.js?v=20261230zj"></script>
 </body>
 </html>

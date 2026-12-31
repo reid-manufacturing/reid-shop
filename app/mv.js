@@ -60,6 +60,6 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab }) => {
     const k = s.p.filter((p) => !p[5]).length; return el("figure", { className: "mv-sheet" }, v, el("figcaption", {}, el("b", { textContent: s.n }), el("span", { className: "small soft", textContent: [`${inch(s.l)} × ${inch(s.w)}`, many(k, "piece"), s.y ? `${Math.round(s.y * 100)}% used` : "", s.f && `file ${s.f}`].filter(Boolean).join(" · ") })));
   }
   // On a job's page: its Microvellum work orders, if it has any.
-  async function job(at, id) { if (!at) return; fill(at); const r = await rpc("mv_list", { p_job: id }); if (!at.isConnected || !r?.orders?.length) return; const go = (o) => { const b = row(o); b.onclick = () => { cur = o.id; openTab(); open(o.id); }; return b; }; fill(at, el("details", { className: "card" }, el("summary", {}, el("b", { textContent: `In Microvellum (${many(r.orders.length, "work order")})` })), ...r.orders.map(go))); }
+  async function job(at, id) { if (!at) return; fill(at); const r = await rpc("mv_list", { p_job: id }); if (!at.isConnected || !r?.orders?.length) return; const go = (o) => { const b = row(o); b.onclick = () => { at.closest("dialog")?.close(); cur = o.id; openTab(); open(o.id); }; return b; }; fill(at, el("details", { className: "card" }, el("summary", {}, el("b", { textContent: `In Microvellum (${many(r.orders.length, "work order")})` })), ...r.orders.map(go))); }
   return { load, open, job };
 };

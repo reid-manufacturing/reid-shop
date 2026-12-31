@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zy";
+const BUILD = "20261230zz";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -322,7 +322,7 @@ $("wSend").onclick = async () => { // the one tap that sends. It goes from the p
     const { data, error } = await sb.functions.invoke("task-write", { body: { op: "send", ...writeOn(), reply_id: reply?.reply_id ?? null, to: $("wTo").value, cc: $("wCc").value, subject: $("wSubj").value, body: $("wBody").value } });
     let d = data; if (error) { try { d = await error.context.json(); } catch { throw new Error("I can't tell if that went out. Check your Sent folder before you send it again."); } }
     if (!d?.sent) { if (d?.reply_id) reply = { ...(reply ?? {}), reply_id: d.reply_id }; throw new Error(d?.error ?? "It wasn't sent."); }
-    $("writeDlg").close(); toast(`Sent to ${d.to.join(", ")}.`); if (writeTask?.id && $("taskDlg").open && openId === writeTask.id) openTask(openId, true);
+    $("writeDlg").close(); toast(`Sent to ${d.to.join(", ")}.`); writeTask?.sent?.(); if (writeTask?.id && $("taskDlg").open && openId === writeTask.id) openTask(openId, true);
   } catch (e) { $("wMsg").textContent = e.message; } finally { sending = false; b.disabled = false; b.textContent = "Send it"; }
 };
 $("wCopy").onclick = async () => { await navigator.clipboard.writeText($("wBody").value); toast("Copied."); };
@@ -1979,9 +1979,9 @@ let howMod = null; const howM = () => (howMod ??= import(`./howto.js?v=${BUILD}`
 let commMod = null; const commM = () => (commMod ??= import(`./comm.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2 })).catch((e) => { commMod = null; toast("That page didn't load. Try again."); throw e; }));
 let dueMod = null; const dueM = () => (dueMod ??= import(`./due.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, day: aDay, sales, goTab: tab, count: dueN })).catch((e) => { dueMod = null; toast("That page didn't load. Try again."); throw e; }));
 let rvMod = null; const reviewM = () => (rvMod ??= import(`./review.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, sales })).catch((e) => { rvMod = null; toast("That page didn't load. Try again."); throw e; }));
-let inMod = null; const installs = () => (inMod ??= import(`./installs.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { inMod = null; throw e; }));
+let inMod = null; const installs = () => (inMod ??= import(`./installs.js?v=${BUILD}`).then((m) => m.default({ BUILD, sb, openWrite, talkOn, changes, $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { inMod = null; throw e; }));
 let sayM = null; const sayMod = () => (sayM ??= import(`./say.js?v=${BUILD}`).then((m) => m.default({ el, sb, toast, SR })).catch((e) => { sayM = null; throw e; }));
-const talkOn = (ta, what) => { const spot = el("div"); sayMod().then((s) => spot.replaceWith(s.talk(ta, what))).catch(() => {}); return spot; };
+const talkOn = (ta, what, o) => { const spot = el("div"); sayMod().then((s) => spot.replaceWith(s.talk(ta, what, o))).catch(() => {}); return spot; };
 for (const [id, what] of [["pMsg", () => `a message to coworkers on the task "${$("pTitle").textContent}"`], ["hNote", "a short note to a coworker who is getting this task"], ["nDetails", () => `the details of a new task called "${$("nTitle")?.value ?? ""}"`]]) if ($(id)) $(id).after(talkOn($(id), what));
 $("msgNew").onclick = () => openWrite({}); $("jMail").onclick = () => openWrite({ job: openJobId, title: $("jTitle").textContent });
 document.addEventListener("close", () => sayM?.then((s) => s.quiet()), true);

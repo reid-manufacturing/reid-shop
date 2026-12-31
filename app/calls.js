@@ -13,11 +13,18 @@ export default ({ $, el, fill, rpc, toast, sb }) => {
     link(r.rec).then((src) => { playing?.pause(); const a = el("audio", { src, controls: true, className: "cl-audio", onplay: () => { if (playing !== a) playing?.pause(); playing = a; } }); a.setAttribute("aria-label", `Recording, ${name(r)}, ${time(r.at)}`); fill(spot, a); a.play().catch(() => {}); })
       .catch((e) => { b.disabled = false; b.textContent = "▶ Listen"; toast(e.message); });
   }
+  function words(r, spot, b) {
+    if (spot.dataset.open) { delete spot.dataset.open; fill(spot); b.textContent = "Read the call"; b.setAttribute("aria-expanded", "false"); return; }
+    b.disabled = true;
+    rpc("call_words", { p_id: r.id }).then((t) => { spot.dataset.open = "1"; b.textContent = "Hide the words"; b.setAttribute("aria-expanded", "true"); fill(spot, el("div", { className: "cl-words" }, ...String(t ?? "Nothing written yet.").split("\n").map((x) => { const i = x.indexOf(": "); return i > 0 && i < 40 ? el("p", {}, el("b", { textContent: `${x.slice(0, i)}: ` }), x.slice(i + 2)) : el("p", { textContent: x }); })), el("div", { className: "soft small", textContent: "Written by computer, so some words will be wrong. Listen if it matters." })); })
+      .catch((e) => toast(e.message)).finally(() => { b.disabled = false; });
+  }
   function pic(p) {
     const box = el("div", { className: "cl-pic" }, el("span", { className: "soft small", textContent: "Picture…" }));
     link(p.path).then((src) => fill(box, el("a", { href: src, target: "_blank", rel: "noopener noreferrer" }, /^image\//.test(p.type ?? "") ? el("img", { src, alt: "Picture in this text", loading: "lazy" }) : el("span", { textContent: "Open the attachment" })))).catch(() => fill(box, el("span", { className: "soft small", textContent: "The picture didn't open." })));
     return box;
   }
+  const readIt = (r) => { if (!r.words) return []; const box = el("div"), b = el("button", { type: "button", className: "link small", textContent: "Read the call", onclick: () => words(r, box, b) }); b.setAttribute("aria-expanded", "false"); return [b, box]; };
   function line(r) {
     const miss = r.k === "call" && r.in && MISSED.includes(r.res), spot = el("div", { className: "cl-play" });
     if (r.rec) { const b = el("button", { type: "button", className: "btn ghost", textContent: "▶ Listen", ariaLabel: `Listen to the call with ${name(r)}`, onclick: () => play(r, spot, b) }); spot.append(b); } else if (r.soon) spot.append(el("span", { className: "soft small", textContent: "Recording is still copying" }));
@@ -25,7 +32,7 @@ export default ({ $, el, fill, rpc, toast, sb }) => {
       el("div", { className: "cl-m" },
         el("div", { className: "cl-top" }, who ? el("b", { textContent: name(r) }) : el("button", { type: "button", className: "link cl-nm", textContent: name(r), title: "See everything with this number", onclick: () => { if (!r.num) return; who = { num: r.num, name: name(r) }; load(); scrollTo(0, 0); } }), el("span", { className: "soft small", textContent: time(r.at) })),
         el("div", { className: "soft small", textContent: [what(r), r.k === "call" && r.sec && !miss ? long(r.sec) : null, r.who, r.nm || r.cid ? nice(r.num) : null].filter(Boolean).join(" · ") }),
-        r.body ? el("p", { className: `cl-body${r.in ? "" : " cl-us"}`, textContent: r.body }) : null, r.sum ? el("p", { className: "small", textContent: r.sum }) : null, ...(r.pics ?? []).map(pic), spot.childElementCount ? spot : null));
+        r.body ? el("p", { className: `cl-body${r.in ? "" : " cl-us"}`, textContent: r.body }) : null, r.sum ? el("p", { className: "cl-sum", textContent: r.sum }) : null, ...(r.pics ?? []).map(pic), spot.childElementCount ? spot : null, ...readIt(r)));
   }
   function draw() {
     const chips = $("clChips"), out = $("clOut"); if (!chips || !d) return;

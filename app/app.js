@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zp";
+const BUILD = "20261230zq";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -68,7 +68,19 @@ let acctLinks = [], acctMe = null;
 const dueN = (n) => { $("dueN").textContent = n; show("dueN", n > 0); };
 const acctTabs = () => (rpc("calls_can").then((x) => show("callsTab", x === true)).catch(() => {}), rpc("acct_home")).then((r) => { acctMe = r; deskStart(); for (const t of ["money", "owed", "bills", "pay"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "worth", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("dueTab", !!r?.money); if (r?.money) rpc("due_count").then(dueN).catch(() => {}); show("commTab", !!r?.owner); show("healthTab", !!r?.owner); show("weborderTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
   acctLinks = r?.links ?? []; if (r?.comm) { $("commTab").querySelector(".lbl").textContent = r.comm; $("commTab").title = r.comm; } const n = $("dcheckTab").querySelector(".count"); n.textContent = r?.flags ?? 0; n.hidden = !r?.flags; if (curTab === "cat") drawCat(); if (["books", "reports"].includes(curTab)) refresh(); }).catch(() => {});
+// Something the app depends on stopped: why, and what to do. Clears itself when it's fixed. 12/31/2026
+const alertBar = async () => {
+  const A = await rpc("alerts_mine").catch(() => null); if (!Array.isArray(A)) return; let hid = {}; try { hid = JSON.parse(localStorage.getItem("reidAlertsHid") ?? "{}"); } catch { /* start over */ }
+  const L = A.filter((a) => hid[a.key] !== `${a.title}|${ymd(new Date())}`);
+  fill($("alertBar"), ...L.map((a) => el("div", { className: "al-one" }, el("div", { className: "al-t" }, el("b", { textContent: `⚠ ${a.title}` }), el("span", { className: "soft small", textContent: `Since ${when(a.since)}` })),
+    el("p", {}, el("b", { textContent: "Why: " }), a.why), el("p", {}, el("b", { textContent: "What to do: " }), a.todo),
+    el("div", { className: "row wrap" }, /^https:/.test(a.link ?? "") ? el("a", { className: "btn", href: a.link, target: "_blank", rel: "noopener noreferrer", textContent: a.link_name || "Open" }) : null,
+      el("button", { type: "button", className: "btn ghost", textContent: "Hide until tomorrow", onclick: () => { hid[a.key] = `${a.title}|${ymd(new Date())}`; localStorage.setItem("reidAlertsHid", JSON.stringify(hid)); alertBar(); } })))));
+  $("alertBar").hidden = !L.length;
+};
+setInterval(() => { if (state.me && !document.hidden) alertBar(); }, 300000);
 function myTabs() {
+  alertBar();
   acctTabs();
   rpc("reid_buy_me").then((b) => show("buyingTab", !!b?.can_buy)).catch(() => {});
   rpc("receiving_list").then((r) => show("receivingTab", !!r?.can_see)).catch(() => {});

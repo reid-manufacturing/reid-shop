@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zm";
+const BUILD = "20261230zn";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -46,7 +46,7 @@ async function start() {
   let trouble = null; for (let i = 0; i < 4; i++) { try { state.me = await rpc("portal_link_me"); trouble = null; break; } catch (e) { trouble = e; await new Promise((r) => setTimeout(r, 1500 * (i + 1))); } }
   if (trouble) { show("signin"); $("signinMsg").textContent = "The app can't reach the database right now. Your sign-in is fine. Wait a minute, then refresh the page."; show("signOut"); return; }
   if (!state.me) { show("signin"); $("signinMsg").textContent = "You're signed in, but your account isn't set up in Reid's system yet. Ask Tyler."; show("signOut"); return; }
-  $("whoName").textContent = state.me.name; show("signOut"); show("tabs"); show("menuBtn"); document.body.classList.add("has-side"); sideStart();
+  $("whoName").textContent = state.me.name; show("signOut"); show("tabs"); show("menuBtn"); document.body.classList.add("has-side"); sideStart(); import(`./es.js?v=${BUILD}`).then((m) => m.start()).catch(() => {});
   show("leadTab", !!state.me.lead);
   myTabs();
   state.people = await rpc("people_list");
@@ -1927,7 +1927,7 @@ let webMod = null; const webM = () => (webMod ??= import(`./weborder.js?v=${BUIL
 let salesMod = null; const sales = () => (salesMod ??= import(`./sales.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, day: aDay, openJob, files: jobFi, quick: quickM, follow: (box, id, again) => extra().then((x) => x.lead(box, id, again)).catch(() => {}) })).catch((e) => { salesMod = null; toast("That page didn't load. Try again."); throw e; }));
 let coMod = null; const changes = () => (coMod ??= import(`./changes.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { coMod = null; throw e; }));
 let supMod = null; const supM = () => (supMod ??= import(`./supply.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sales, parts: () => rpc("inventory_list").then((r) => r?.items ?? []) })).catch((e) => { supMod = null; toast("That page didn't load. Try again."); throw e; }));
-let howMod = null; const howM = () => (howMod ??= import(`./howto.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sales, goTab: tab, tabs: () => Object.fromEntries([...document.querySelectorAll("#tabs .gbox button[data-tab]")].filter((b) => !b.hidden).map((b) => [b.dataset.tab, { group: catName(b.closest(".gbox").id.slice(3)) }])) })).catch((e) => { howMod = null; toast("That page didn't load. Try again."); throw e; }));
+let howMod = null; const howM = () => (howMod ??= import(`./howto.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sales, goTab: tab, guides: (S, T) => import(`./guides.js?v=${BUILD}`).then((g) => g.default({ el, S, T })), tabs: () => Object.fromEntries([...document.querySelectorAll("#tabs .gbox button[data-tab]")].filter((b) => !b.hidden).map((b) => [b.dataset.tab, { group: catName(b.closest(".gbox").id.slice(3)) }])) })).catch((e) => { howMod = null; toast("That page didn't load. Try again."); throw e; }));
 let commMod = null; const commM = () => (commMod ??= import(`./comm.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2 })).catch((e) => { commMod = null; toast("That page didn't load. Try again."); throw e; }));
 let dueMod = null; const dueM = () => (dueMod ??= import(`./due.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, day: aDay, sales, goTab: tab, count: dueN })).catch((e) => { dueMod = null; toast("That page didn't load. Try again."); throw e; }));
 let rvMod = null; const reviewM = () => (rvMod ??= import(`./review.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, sales })).catch((e) => { rvMod = null; toast("That page didn't load. Try again."); throw e; }));

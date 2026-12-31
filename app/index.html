@@ -4,15 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zj">
+<meta name="build" content="20261230zk">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zj">
-<link rel="stylesheet" href="jobs.css?v=20261230zj">
-<link rel="stylesheet" href="day.css?v=20261230zj">
-<link rel="stylesheet" href="flow.css?v=20261230zj">
-<link rel="stylesheet" href="comm.css?v=20261230zj">
+<link rel="stylesheet" href="app.css?v=20261230zk">
+<link rel="stylesheet" href="jobs.css?v=20261230zk">
+<link rel="stylesheet" href="day.css?v=20261230zk">
+<link rel="stylesheet" href="flow.css?v=20261230zk">
+<link rel="stylesheet" href="comm.css?v=20261230zk">
+<link rel="stylesheet" href="cab.css?v=20261230zk">
+<link rel="stylesheet" href="worth.css?v=20261230zk">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -86,6 +88,7 @@
   <button data-tab="ledger" id="ledgerTab" hidden title="General ledger"><svg viewBox="0 0 24 24"><path d="M5 3h12a2 2 0 0 1 2 2v16H7a2 2 0 0 1-2-2zM5 18.500A2 2 0 0 1 7 17h12M9 7h6M9 11h6"/></svg><span class="lbl">General ledger</span></button>
   <button data-tab="dcheck" id="dcheckTab" hidden title="Double-check"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.500-3.300 7.700-8 9-4.700-1.300-8-4.500-8-9V6zM8.500 12l2.500 2.500 4.500-5"/></svg><span class="lbl">Double-check</span><span class="count" hidden></span></button>
   <button data-tab="profit" id="profitTab" hidden title="Profit and loss"><svg viewBox="0 0 24 24"><path d="M4 20V4M4 20h16M8 16l4-5 3 3 5-7"/></svg><span class="lbl">Profit and loss</span></button>
+  <button data-tab="worth" id="worthTab" hidden title="Own and owe"><svg viewBox="0 0 24 24"><path d="M3 12h18M6 12V5M10 12V8M14 12V4M18 12V7M6 12v5M10 12v8M14 12v4M18 12v6"/></svg><span class="lbl">Own and owe</span></button>
   <button data-tab="money" id="moneyTab" hidden title="Job money"><svg viewBox="0 0 24 24"><path d="M12 3v18M16.500 7c-1-1.300-2.500-2-4.500-2-2.500 0-4.500 1.200-4.500 3.300 0 4.700 9.500 2.300 9.500 7 0 2.200-2 3.700-5 3.700-2.300 0-4-.8-5-2.300"/></svg><span class="lbl">Job money</span></button>
   <button data-tab="comm" id="commTab" hidden title="Commission"><svg viewBox="0 0 24 24"><path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c.500-4 3.500-6 8-6M17 15v6M19 16.500c-.500-.700-3.500-.800-3.500.600s3.500.600 3.500 2.100-3 1.300-3.500.500"/></svg><span class="lbl">Commission</span></button>
   </div>
@@ -125,6 +128,7 @@
   <section id="bills" hidden></section>
   <section id="bank" hidden></section>
   <section id="profit" hidden></section>
+  <section id="worth" hidden></section>
   <section id="pay" hidden></section>
   <section id="checks" hidden></section>
   <section id="supply" hidden></section>
@@ -243,6 +247,7 @@
     <div id="buyHelp" class="card askme" hidden></div>
     <div id="buyTiles" class="tiles"></div>
     <div id="buyAsks"></div>
+    <div id="buyMore"></div>
     <div id="buyLists"></div>
     <div class="row between"><h3>Orders</h3><input id="buyFind" placeholder="Find a PO, vendor, job or buyer" style="width:260px"></div>
     <div id="buyFilter" class="chips"></div>
@@ -465,6 +470,7 @@
   </div>
   <div class="prog wide"><div id="jBar"></div></div>
   <div id="jBarText" class="soft small"></div>
+  <div id="jCatch"></div>
   <div id="jMoney"></div>
   <div id="jPlan"></div>
   <div id="jPay"></div>
@@ -763,6 +769,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zj"></script>
+<script type="module" src="app.js?v=20261230zk"></script>
 </body>
 </html>

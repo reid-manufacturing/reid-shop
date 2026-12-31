@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zz";
+const BUILD = "20261230zza";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -284,7 +284,7 @@ $("hGo").onclick = async () => {
 let writeTask = null, reply = null, words = null;
 // t is a task, or {job}, or {mail}, or nothing for a brand new email. ready = Claude already wrote it (from the side panel).
 let sending = false;
-const writeOn = () => ({ task: writeTask?.id ?? null, job: writeTask?.job ?? null, ...(writeTask?.mail ? { mail: writeTask.mail } : {}) });
+const writeOn = () => ({ task: writeTask?.id ?? null, job: writeTask?.job ?? null, ...(writeTask?.mail ? { mail: writeTask.mail } : {}), ...(writeTask?.about ? { about: writeTask.about } : {}) });
 async function openWrite(t, ready = null) {
   writeTask = t ?? {}; reply = null; t = writeTask;
   $("wTask").textContent = t.title ?? ""; $("wSaid").value = ""; $("wMsg").textContent = "";
@@ -307,7 +307,7 @@ async function draft(useSaid) {
     const { data, error } = await sb.functions.invoke("task-write", { body: { ...writeOn(), said, tone: $("wTone").value } });
     if (error || data?.error) throw new Error(data?.error ?? error.message);
     reply = data;
-    $("wTo").value = data.to ?? ""; $("wSubj").value = data.subject ?? ""; $("wBody").value = data.body ?? "";
+    $("wTo").value = data.to || writeTask?.to || ""; $("wSubj").value = data.subject ?? ""; $("wBody").value = data.body ?? "";
     $("wHeard").textContent = said && data.heard && data.heard !== said ? `Heard: "${data.heard}"` : "";
     show("wStep1", false); show("wStep2"); $("wMsg").textContent = "";
   } catch (e) { $("wMsg").textContent = e.message; }
@@ -698,6 +698,7 @@ async function openJob(id, quiet = false) {
   jobNotes(id);
   nxt().then((n) => n.draw(j.id)).catch(() => {});
   mvM().then((m) => m.job($("jMv"), j.id)).catch(() => {});
+  $("jSale").hidden = true; rpc("job_sale", { p_job: j.id }).then((x) => { if (x && openJobId === j.id) { $("jSale").hidden = false; $("jSale").onclick = () => sales().then((s) => s.open(x.id, "story")).catch((e) => toast(e.message)); } }).catch(() => {});
   story().then((c) => c.draw(j.id)).catch((e) => fill($("jStory"), el("p", { className: "soft small", textContent: `The story didn't load: ${e.message}` })));
   jobFi().then((f) => f.draw(j.id)).catch(() => {}); payapps().then((c) => c.draw(j.id)).catch(() => {}); changes().then((c) => c.draw(j.id)).catch(() => {}); installs().then((c) => c.draw(j.id)).catch(() => {}); ckl().then((c) => c.drawJob(j.id)).catch(() => {}); mats().then((c) => c.draw(j.id)).catch(() => {}); plans().then((c) => c.draw(j.id)).catch(() => {});
   $("jFlow").append(el("button", { className: "chip", textContent: "▦ QR for this job", onclick: () => showQr(`${j.job_number} ${j.name ?? ""}`, [{ label: `${j.job_number} ${j.name ?? ""}`, url: `${APP_URL}#job=${j.id}` }]) }));
@@ -1972,7 +1973,7 @@ let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BU
 let quickMod = null; const quickM = () => (quickMod ??= import(`./quickquote.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, money2, sales: () => sales() })).catch((e) => { quickMod = null; toast("That page didn't load. Try again."); throw e; }));
 let mvMod = null; const mvM = () => (mvMod ??= import(`./mv.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, openJob: (id) => { tab("jobs"); return openJob(id); }, openTab: () => tab("mv"), build: BUILD })).catch((e) => { mvMod = null; toast("That page didn't load. Try again."); throw e; }));
 let webMod = null; const webM = () => (webMod ??= import(`./weborder.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, quick: quickM, sales: () => sales() })).catch((e) => { webMod = null; toast("That page didn't load. Try again."); throw e; }));
-let salesMod = null; const sales = () => (salesMod ??= import(`./sales.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, day: aDay, openJob, files: jobFi, quick: quickM, follow: (box, id, again) => extra().then((x) => x.lead(box, id, again)).catch(() => {}) })).catch((e) => { salesMod = null; toast("That page didn't load. Try again."); throw e; }));
+let salesMod = null; const sales = () => (salesMod ??= import(`./sales.js?v=${BUILD}`).then((m) => m.default({ BUILD, sb, openWrite, talkOn, story: (o) => import(`./story.js?v=${BUILD}`).then((x) => x.default({ $, el, fill, rpc, toast, sb, openTxn, openPaper: (id) => jobFi().then((f) => f.openFile(id)), ...o })), $, el, fill, rpc, toast, money, money2, when, day: aDay, openJob, files: jobFi, quick: quickM, follow: (box, id, again) => extra().then((x) => x.lead(box, id, again)).catch(() => {}) })).catch((e) => { salesMod = null; toast("That page didn't load. Try again."); throw e; }));
 let coMod = null; const changes = () => (coMod ??= import(`./changes.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { coMod = null; throw e; }));
 let supMod = null; const supM = () => (supMod ??= import(`./supply.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sales, parts: () => rpc("inventory_list").then((r) => r?.items ?? []) })).catch((e) => { supMod = null; toast("That page didn't load. Try again."); throw e; }));
 let howMod = null; const howM = () => (howMod ??= import(`./howto.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sales, goTab: tab, guides: (S, T) => import(`./guides.js?v=${BUILD}`).then((g) => g.default({ el, S, T })), tabs: () => Object.fromEntries([...document.querySelectorAll("#tabs .gbox button[data-tab]")].filter((b) => !b.hidden).map((b) => [b.dataset.tab, { group: catName(b.closest(".gbox").id.slice(3)) }])) })).catch((e) => { howMod = null; toast("That page didn't load. Try again."); throw e; }));

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid Buy</title>
-<meta name="reid-buy-version" content="1.0.55">
+<meta name="reid-buy-version" content="1.0.56">
 <meta name="robots" content="noindex">
 <script>
   // Reid Buy screens (Tyler 12/15/2026). They only work inside the Reid Buy Chrome add-on.
@@ -225,6 +225,9 @@
       <button id="copyPo" class="chip on-dark">Copy</button>
     </div>
 
+    <!-- Tyler 12/31: one tap when the buyer finished checkout on the store page themselves. -->
+    <button id="boughtIt" class="wide bought-it bought-top" hidden title="Marks this PO ordered and saves its items. I look up the order number, photos and part numbers.">✓ I already checked out</button>
+
     <div id="paidBox" class="card" hidden>
       <div class="lbl req-lbl">Paid with <span id="paidReq" class="req">pick one</span></div>
       <div id="paidChips" class="chips"></div>
@@ -251,6 +254,7 @@
           <button id="coPlace" class="primary wide" hidden>✦ Place order</button>
         </div>
         <div class="two"><button id="coAgain" class="primary" hidden>▶ Keep going</button><button id="coDone" class="primary" hidden>I did it myself - continue</button><button id="coStop" class="ghost">Pause</button></div>
+        <button id="coBought" class="wide bought-it" hidden>✓ I already checked out</button>
       </div>
       <!-- Tyler 12/7: PO screen is the PO number, Read cart and the Claude chat. These stay in the code, out of sight. -->
       <div class="two" hidden>

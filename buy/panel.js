@@ -2031,6 +2031,7 @@ function renderIssued() {
   else st.textContent = `${current.vendor || ""}${current.mode === "cart" ? ` · ${money(current.total)}` : " · give this number to the vendor"}`;
 
   show("cartSteps", current.mode === "cart" && !ordered && !current.finishing);
+  show("boughtIt", current.status === "approved" && current.mode === "cart");
   if (current.mode === "cart" && !ordered) loadPoLines(); else show("poLines", false);
   const flow = current.mode === "cart" && !ordered;
   if (ordered && wz && WZ_ORDER[wz.i] === "buy" && chatLive()) {
@@ -2141,14 +2142,14 @@ function coStop(msg) {
   coPlaceFor = null; cancelPlace().catch(() => {});
   if (msg === "") { show("coBox", false); $("coLog").replaceChildren(); show("coReady", false); $("coStart").disabled = false; return; }
   if (msg) $("coStatus").textContent = msg;
-  $("coStart").disabled = false; show("coAgain", false); show("coDone", false); show("coStop", false);   // Tyler/Claude 12/17: no Keep going button; typing to Claude carries on
+  $("coStart").disabled = false; show("coAgain", false); show("coDone", false); show("coStop", false); show("coBought", false);   // Tyler/Claude 12/17: no Keep going button; typing to Claude carries on
   $("coStop").textContent = "Pause";
 }
 // Tyler/fixer 12/17 (fix-it #32): when checkout stops and hands back, show real buttons so the buyer never has to know what to type:
 // Keep going (try the step again), I did it myself - continue (look at the page as it is now), Stop. Typing stays optional.
 function coHandBack(msg) {
   coStop(msg);
-  show("coAgain"); show("coDone"); show("coStop");
+  show("coAgain"); show("coDone"); show("coStop"); show("coBought");
   $("coStop").textContent = "Stop";
 }
 async function waitForTab(tabId, ms = 8000) {
@@ -2495,6 +2496,63 @@ async function captureOrder(tabId, { fromCheckout = false, quiet = false } = {})
   finally { capturing = false; }
 }
 $("coStart").onclick = runCheckout;
+
+// ---------------- "I already checked out" (Tyler 12/31) ----------------
+// The buyer finished on the store page themselves. One tap marks the PO ordered with the items it already has; nothing is
+// typed again. If the thank-you page is still open it's read first. The order number, date, photos and part numbers are
+// then looked up from the store's order list and the emails, after the panel has moved on.
+const saysBought = (t) => {
+  const s = t.trim().toLowerCase();
+  if (s.length > 200 || /\?\s*$/.test(s) || /\b(not|never|haven't|havent|didn't|didnt|can't|cant|couldn't|couldnt|won't|wont|if|when|before|until|want|wanna|going to|gonna|let me|i'll|will|please|can you|could you)\b/.test(s)) return false;
+  return /\b(already|just|went ahead and|finally)\s+(checked|ordered|bought|purchased|placed|paid)\b/.test(s)
+    || /\b(i|we)('ve| have)?\s+(checked (it |this |that )?out|placed (it|the|my|this|that)\b|(ordered|bought|purchased|finished) (it|this|that|them)\b)/.test(s)
+    || /\b(checked (it )?out|ordered|bought|purchased|did|finished) .{0,20}\b(myself|by hand)\b/.test(s)
+    || /\b(it'?s|it is|it was|its been|it's been|order'?s|order is|order was|order has been|that'?s) (already )?(ordered|bought|purchased|placed)\b/.test(s);
+};
+let buying = false;
+async function boughtIt() {
+  if (buying || !current?.po_id || current.status === "ordered") return;
+  buying = true;
+  const id = current.po_id, po = { ...current }, btns = [$("boughtIt"), $("coBought")];
+  btns.forEach((b) => { b.disabled = true; b.textContent = "Saving…"; });
+  try {
+    if (coWorking() || coPlaceFor) coStop("You checked out. Saving it…");
+    if (po.status !== "approved" && po.status !== "cancelled") { say("This PO is still waiting for approval.", "warn"); return; }
+    let done = false;
+    const t = await activeTab().catch(() => null);
+    if (t?.id && po.status === "approved" && (looksLikeConfirmation(t.url || "", t.title || "") || await saysConfirmed(t.id)))
+      done = await Promise.race([captureOrder(t.id, { quiet: true }), sleep(25000).then(() => false)]);
+    if (current?.po_id !== id) return;
+    if (!done && current.status !== "ordered") {
+      const r = await rpc("reid_buy_bought_it", { p_po: id });
+      if (current?.po_id !== id) return;
+      await markOrdered(r.vendor_order_number || "", { byHand: true });
+    }
+    fillAfterBought(po);
+  } catch (e) { say(`Couldn't save it: ${e.message}. Tap “I already checked out” again.`, "bad"); if (current?.po_id === id) show("coBought"); }
+  finally { buying = false; btns.forEach((b) => { b.disabled = false; b.textContent = "✓ I already checked out"; }); }
+}
+$("boughtIt").onclick = boughtIt;
+$("coBought").onclick = boughtIt;
+// Runs on its own: the panel may already be on the next purchase.
+async function fillAfterBought(po) {
+  let got = [];
+  try {
+    const have = await select(`purchase_orders?id=eq.${po.po_id}&select=vendor_order_number,vendor_id,site_domain`).catch(() => null);
+    const row = have?.[0] || {};
+    if (!row.vendor_order_number && (row.site_domain || po.domain)) {
+      const s = await select(`vendor_sites?domain=eq.${encodeURIComponent(row.site_domain || po.domain)}&select=orders_url`).catch(() => null);
+      if (/^https:\/\//.test(s?.[0]?.orders_url || "")) {
+        const page = await readInBackground(s[0].orders_url).catch(() => null);
+        if (page?.text) { const r = await service({ action: "find_order", po_id: po.po_id, ...page }).catch(() => null); got = r?.filled || []; }
+      }
+    }
+    const r = await poFill({ action: "check", po: po.po_number }).catch(() => null);
+    for (const x of r?.results || []) got.push(...(x.filled || []));
+  } catch (_) {}
+  if (got.length) say(`${po.po_number}: filled in ${[...new Set(got)].join(", ")}.`, "ok");
+  loadRecent();
+}
 
 // ---------------- Ready to purchase: one question at a time ----------------
 // 1 tax-exempt on this site  2 who's it for  3 what's it for (job + WO / shop supplies / machine / office)
@@ -3151,7 +3209,7 @@ function wzRender() {
       opt("✦", "Yes, check out for me", "I fill in checkout; you tap Place order at the end", pick(() => wzBuy(true)), true),
       opt("🛒", "I'll check out myself", `Put ${wz.poNumber} in the PO box. I'll catch the confirmation.`, pick(() => { wzBuy(false); chatBubble("claude", el("div", { textContent: `OK. Put ${wz.poNumber} in the PO box when you check out. I'll catch the confirmation page by myself.` })); })),
       opt("↻", "I changed the cart", "I'll read it again and update the PO", pick(() => { closeWiz(); coInChat(); rereadCart(); })),
-      opt("📦", "I already ordered it", "Tell me what you ordered", pick(() => { closeWiz(); tellOpen = true; renderIssued(); $("tellBox").scrollIntoView({ behavior: "smooth" }); })),
+      opt("✓", "I already checked out", "I save the items and look up the rest", pick(() => { closeWiz(); boughtIt(); })),
       opt("✕", "Don't need it", `Void ${wz.poNumber} and clear the screen`, pick(() => { closeWiz(); voidCurrent(); })));
   }
 }
@@ -3606,6 +3664,7 @@ async function coSend() {
   if (!current?.po_id) { coInChat(); coLog("Claude: I don't have a PO open to work on. Open the PO first, then tell me again.", true); return; }
   $("coSay").value = ""; grow($("coSay"));
   coInChat(); coLog(`You: ${text}`, true);
+  if (saysBought(text)) { boughtIt(); return; }   // Tyler 12/31: "I told it that but it never registered it"
   // Tyler 12/7: asking "do you have all the part numbers and photos?" made Claude start filling out the page.
   // Questions get an answer here and nothing on the page changes; only instructions go to the checkout.
   if (isQuestion(text)) { await coAnswer(text); if (!coWorking()) show("coAgain"); return; }
@@ -3918,6 +3977,7 @@ function cardMic(field, onDone, opts = {}) {
 function voiceAnswer(text) {
   const live = chatLive();
   if (!live || !wz || !text) return;
+  if (WZ_ORDER[wz.i] === "buy" && saysBought(text)) { $("chatText").value = ""; grow($("chatText")); boughtIt(); return; }
   if (wz.onVoice) { $("chatText").value = ""; grow($("chatText")); wz.onVoice(text); return; }
   live.querySelectorAll(".big-opt.heard").forEach((b) => b.classList.remove("heard"));
   const opts = [...live.querySelectorAll(".big-opt:not(:disabled)")];
@@ -4085,7 +4145,7 @@ async function markOrdered(orderNo, r = {}) {
       row("Total", Number(f.total) > 0 ? money(f.total) : ""),
       row("Arriving", f.expected_date ? new Date(f.expected_date + "T12:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" }) : ""),
       r.vendor_changed ? el("div", { className: "bought-note", textContent: `Bought at ${r.vendor_changed.to}, not ${r.vendor_changed.from}: the PO now says ${r.vendor_changed.to}.` }) : null,
-      el("div", { className: "bought-note", textContent: "Saved on the PO. It goes to Innergy and accounting from here." })));
+      el("div", { className: "bought-note", textContent: r.byHand && !orderNo ? "Items, photos and part numbers are saved. I'm looking up the order number now. Nothing else for you to do." : "Saved on the PO. It goes to Innergy and accounting from here." })));
   }
   if (current.paid_with_source !== "buyer") {   // the card may already be on the PO (read at Place order): don't ask again
     const pr = await select(`purchase_orders?id=eq.${current.po_id}&select=paid_with,paid_with_source`).catch(() => null);
@@ -4127,7 +4187,7 @@ async function clearForNew(note = "", kind = "") {
 // Ask the database what really happened to the PO on screen. Returns false if it cleared the panel.
 let settling = false, lastSettle = 0;
 async function settleCurrent() {
-  if (!current?.po_id || settling || coWorking() || capturing) return true;
+  if (!current?.po_id || settling || coWorking() || capturing || buying) return true;
   settling = true; lastSettle = Date.now();
   try {
     const id = current.po_id;
@@ -4228,6 +4288,20 @@ async function loadRecent() {
         current = { po_id: r.id, po_number: r.po_number, status: r.status, total: r.total, mode: r.quick ? "quick" : "cart", finishing: true,
           domain: r.site_domain, vendor: r.vendor, job: r.job_number || "", wo: "", purpose: r.purpose, issued_at: r.issued_at };
         await store.set("currentPO", current); renderIssued();
+      };
+      li.append(b);
+    }
+    // Tyler 12/31: bought it yourself, or it was voided by the clock and you really did buy it: say so from the list too.
+    const lately = Date.now() - Date.parse(r.issued_at || 0) < 14 * 864e5 && /^PO-\d+$/.test(r.po_number);
+    if (Number(r.line_count) > 0 && (r.status === "approved" || (r.status === "cancelled" && lately)) && r.id !== current?.po_id) {
+      const b = el("button", { className: "chip", textContent: r.status === "cancelled" ? "I did buy this" : "✓ I checked out" });
+      let arm = 0;
+      b.onclick = async () => {   // a small button in a list: two taps, so a stray one can't mark it
+        if (Date.now() - arm > 4000) { arm = Date.now(); b.textContent = "Tap again: it's bought"; setTimeout(() => { if (b.isConnected && !buying) b.textContent = r.status === "cancelled" ? "I did buy this" : "✓ I checked out"; }, 4000); return; }
+        if (current?.po_id && current.status !== "ordered") { say(`Finish ${current.po_number} first, or tap Start another.`, "warn"); return; }
+        current = { po_id: r.id, po_number: r.po_number, status: r.status, total: r.total, mode: "cart", domain: r.site_domain, vendor: r.vendor,
+          job: r.job_number || "", wo: "", purpose: r.purpose, issued_at: r.issued_at };
+        buyChosen = r.id; await store.set("currentPO", current); renderIssued(); boughtIt();
       };
       li.append(b);
     }

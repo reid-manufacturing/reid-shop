@@ -4,11 +4,12 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zv";
+const BUILD = "20261230zw";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
 
+const { default: makeGroups, AREAS } = await import(`./groups.js?v=${BUILD}`);
 const SB_URL = "https://xqwqdhlbdzmsuhrhnuml.supabase.co";
 const SB_KEY = "sb_publishable_CoGJIaDSV7QQzuokGwvN5A_2JNGETj1";
 export const sb = window.__sb ?? (await import("https://esm.sh/@supabase/supabase-js@2")).createClient(SB_URL, SB_KEY, { auth: { persistSession: true, detectSessionInUrl: true, flowType: "pkce" } });
@@ -177,6 +178,7 @@ function live() {
           .on("postgres_changes", { event: "*", schema: "public", table: "tasks" }, kick).subscribe(); } catch {}
 }
 // ---------- My tasks ----------
+for (const x of ["pArea", "nArea", "allArea"]) $(x).append(...AREAS.map((a) => el("option", { value: a[0], textContent: `${a[1]} ${a[2]}` })));
 async function loadMine() {
   const d = await rpc("tasks_mine");
   Object.assign(state, { tasks: d.tasks ?? [], clock: d.clock, kinds: d.kinds ?? [] });
@@ -193,12 +195,11 @@ async function loadMine() {
         ...state.tasks.filter((t) => t.id !== c?.task_id).map((t) => el("option", { value: t.id, textContent: t.title.slice(0, 60) })),
         c?.task_id || !c ? el("option", { value: "none", textContent: "Something not on my list" }) : null),
       c ? el("button", { className: "btn ghost", textContent: "Clock out", onclick: () => clockTo(null, "end_of_day") }) : null));
-  const list = $("myList");
-  list.replaceChildren(...state.tasks.map((t, n) => taskCard(t, { drag: true, next: n === 0 })));
-  show("mineEmpty", !state.tasks.length);
-  dragSort(list, async (ids) => { try { await rpc("task_reorder", { p_person: state.me.id, p_ids: ids }); } catch (e) { toast(e.message); loadMine(); } });
+  $("quickBox").open = !state.tasks.length; grp().draw(d); show("mineEmpty", !state.tasks.length && !Object.keys(d.done_today ?? {}).length);
   loadQuick(); loadComing(); loadBrief();
 }
+
+let grpMod = null; const grp = () => (grpMod ??= makeGroups({ $, el, fill, rpc, toast, taskCard, openTask, dragSort, refresh: () => refresh(), state }));
 
 // Drag to reorder a list of cards.
 function dragSort(list, save) {
@@ -394,14 +395,14 @@ async function done(id) {
 // ---------- New task ----------
 $("newTask").onclick = () => {
   ["nTitle", "nDetails", "nJob", "nDue"].forEach((i) => ($(i).value = ""));
-  $("nPri").value = "normal"; $("nWho").value = state.me.id; $("newMsg").textContent = ""; $("nStart").value = ""; levelOptions($("nVis"));
+  $("nPri").value = "normal"; $("nArea").value = ""; $("nWho").value = state.me.id; $("newMsg").textContent = ""; $("nStart").value = ""; levelOptions($("nVis"));
   $("newDlg").showModal(); $("nTitle").focus();
 };
 $("newGo").onclick = async () => {
   if (!$("nTitle").value.trim()) { $("newMsg").textContent = "Say what needs to be done."; return; }
   try {
     await rpc("task_create", { p: { title: $("nTitle").value, details: $("nDetails").value, job_number: $("nJob").value, due_on: $("nDue").value,
-      priority: $("nPri").value, assignee_id: state.me.can_assign ? $("nWho").value : "", starts_on: $("nStart").value, visibility: $("nVis").value } });
+      priority: $("nPri").value, assignee_id: state.me.can_assign ? $("nWho").value : "", starts_on: $("nStart").value, visibility: $("nVis").value, area: $("nArea").value } });
     $("newDlg").close(); toast("Added."); refresh();
   } catch (e) { $("newMsg").textContent = e.message; }
 };
@@ -471,10 +472,10 @@ async function openTask(id, quiet = false) {
     ...d.members.map((m) => el("div", { className: "person" }, m.name, ` · ${m.role} `,
       d.can_work || m.id === state.me.id ? el("button", { className: "link small", textContent: "remove", onclick: () => member(m.id, null) }) : null)));
   show("pAddPerson", d.can_work);
-  $("pStart").value = t.starts_on ?? ""; $("pDue").value = t.due_on ?? ""; $("pPri").value = t.priority ?? "normal";
+  $("pStart").value = t.starts_on ?? ""; $("pDue").value = t.due_on ?? ""; $("pPri").value = t.priority ?? "normal"; $("pArea").value = t.area ?? "other"; $("pAreaWrap").hidden = !!t.parent_id;
   levelOptions($("pVis")); if (![...$("pVis").options].some((o) => o.value === t.visibility)) $("pVis").append(el("option", { value: t.visibility, textContent: LEVELS[t.visibility] }));
   $("pVis").value = t.visibility;
-  ["pStart", "pDue", "pPri", "pVis"].forEach((x) => ($(x).disabled = !d.can_work));
+  ["pStart", "pDue", "pPri", "pVis", "pArea"].forEach((x) => ($(x).disabled = !d.can_work));
   $("pTime").textContent = d.time.minutes ? `Time on it: ${hm(d.time.minutes)} (${d.time.by_person.map((b) => `${b.name} ${hm(b.minutes)}`).join(", ")})` : "No time clocked yet.";
   rpc("task_time_log", { p_task: id }).then((lg) => { if (!lg || !lg.by_person.length) return;
     $("pTime").replaceChildren(
@@ -510,6 +511,7 @@ const setField = (k, v) => rpc("task_set", { p_task: openId, p: { [k]: v } }).th
 $("pStart").onchange = (e) => setField("starts_on", e.target.value);
 $("pDue").onchange = (e) => setField("due_on", e.target.value);
 $("pPri").onchange = (e) => setField("priority", e.target.value);
+$("pArea").onchange = (e) => setField("area", e.target.value);
 $("pVis").onchange = (e) => setField("visibility", e.target.value);
 
 // How-to editor
@@ -529,19 +531,21 @@ function setNeeds(n) {
   const c = n.n ?? (n.asks?.length ?? 0) + (n.new?.length ?? 0) + (n.approve_n ?? 0) + (n.perms?.length ?? 0);
   for (const x of ["needsN", "grpNeeds"]) { $(x).textContent = c; show(x, c > 0); }
 }
-let needFind = "", needRun = 0;
+let needFind = "", needRun = 0, needArea = null; const NEED = 10; // ten at a time: 500 at once is too many to look at
 async function loadNeeds() {
-  const me = ++needRun, n = await rpc("needs_you", { p_find: needFind }); if (me !== needRun) return; setNeeds(n);
+  const me = ++needRun, n = await rpc("needs_you", { p_find: needFind, p_area: needArea, p_limit: NEED }); if (me !== needRun) return; setNeeds(n);
   $("needAsks").replaceChildren(...(n.asks.length ? n.asks.map((a) => el("div", { className: "card ask", onclick: () => openTask(a.task_id) },
     el("div", { className: "title", textContent: `${a.from ?? "Someone"} asks: ${a.question}` }),
     el("div", { className: "meta", textContent: `on "${a.task}" · ${when(a.at)}` }))) : [el("p", { className: "soft", textContent: "No questions waiting on you." })]));
   $("needNew").replaceChildren(...(n.new.length ? n.new.map((t) => taskCard(t)) : [el("p", { className: "soft", textContent: "Nothing new." })]));
   show("needPermsWrap", !!n.perms?.length); fill($("needPerms"), ...(n.perms ?? []).map((a) => pmAsk(a, loadNeeds)));
   show("needApproveWrap", !!state.me.lead);
-  const all = n.found ?? n.approve_n, box = $("needApprove"), more = el("button", { className: "chip", type: "button" }), left = () => { const k = all - box.childElementCount + (more.isConnected ? 1 : 0); more.textContent = `Show ${Math.min(40, k)} more of ${k}`; k > 0 ? box.append(more) : more.remove(); };
-  $("needHowMany").textContent = n.approve_n ? needFind.trim() ? `${n.found} found` : `${n.approve_n} waiting, the most pressing first` : ""; show("needFind", n.approve_n > 10);
+  const all = n.found ?? n.approve_n, box = $("needApprove"), more = el("button", { className: "chip", type: "button" }), left = () => { const k = all - box.childElementCount + (more.isConnected ? 1 : 0); more.textContent = `Show ${Math.min(NEED, k)} more of ${k}`; k > 0 ? box.append(more) : more.remove(); };
+  $("needHowMany").textContent = n.approve_n ? needFind.trim() ? `${n.found} found` : `${n.found ?? n.approve_n} waiting, the most pressing first` : "";
+  const ar = n.areas ?? {}, ac = (k, t, c) => el("button", { type: "button", className: `chip${needArea === k ? " on" : ""}`, ariaPressed: String(needArea === k), textContent: `${t} (${c})`, onclick: () => { needArea = k; loadNeeds().catch((x) => toast(x.message)); } });
+  $("needAreas").replaceChildren(...(n.approve_n > 10 ? [ac(null, "All", Object.values(ar).reduce((a, b) => a + b, 0)), ...AREAS.filter((a) => ar[a[0]] || needArea === a[0]).map((a) => ac(a[0], `${a[1]} ${a[2]}`, ar[a[0]] ?? 0))] : [])); show("needFind", n.approve_n > 10);
   box.replaceChildren(...(n.approve.length ? n.approve.map((t) => taskCard(t, { showWho: true })) : [el("p", { className: "soft", textContent: needFind.trim() ? "Nothing by that." : "None waiting." })])); if (n.approve.length) left();
-  more.onclick = async () => { more.disabled = true; try { const x = await rpc("needs_you", { p_find: needFind, p_skip: box.childElementCount - 1 }); if (me === needRun) { more.remove(); box.append(...x.approve.map((t) => taskCard(t, { showWho: true }))); x.approve.length ? left() : null; } } catch (e) { toast(e.message); } more.disabled = false; };
+  more.onclick = async () => { more.disabled = true; try { const x = await rpc("needs_you", { p_find: needFind, p_area: needArea, p_limit: NEED, p_skip: box.childElementCount - 1 }); if (me === needRun) { more.remove(); box.append(...x.approve.map((t) => taskCard(t, { showWho: true }))); x.approve.length ? left() : null; } } catch (e) { toast(e.message); } more.disabled = false; };
 }
 
 // ---------- What Claude cleared off the list, with why, and one tap to put it back ----------
@@ -625,11 +629,12 @@ async function loadAll() {
   const f = $("allColor").value;
   let list = allWho ? d.tasks.filter((t) => t.assignee_id === allWho).sort((a, b) => (a.sort_order ?? 1e9) - (b.sort_order ?? 1e9)) : d.tasks.filter((t) => !t.parent_id);
   if (f === "none") list = list.filter((t) => !t.assignee_id); else if (f) list = list.filter((t) => t.color === f);
+  if ($("allArea").value) list = list.filter((t) => t.area === $("allArea").value);
   const lead = !!(state.me.lead && allWho);
   $("allList").replaceChildren(...(list.length ? list.map((t, n) => taskCard(t, { showWho: !allWho, drag: lead, next: !!allWho && n === 0 })) : [el("p", { className: "soft", textContent: "Nothing here." })]));
   if (lead) dragSort($("allList"), async (ids) => { try { await rpc("task_reorder", { p_person: allWho, p_ids: ids }); } catch (e) { toast(e.message); } });
 }
-$("allColor").onchange = () => loadAll();
+$("allColor").onchange = $("allArea").onchange = () => loadAll();
 
 
 // ---------- Jobs: every job is a box with its own dashboard ----------
@@ -1933,11 +1938,13 @@ async function volunteer(t) {
 async function loadBrief() {
   let b; try { b = await rpc("my_brief"); } catch (_) { return; }
   if (!b) return;
+  { const on = new Set(state.tasks.map((t) => t.id)), n = new Date(), day = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, "0")}-${String(n.getDate()).padStart(2, "0")}`, whole = state.tasks.filter((t) => !on.has(t.parent_id)); // steps aren't counted beside their task
+    b.late = whole.filter((t) => t.due_on && t.due_on < day).length; b.due_today = whole.filter((t) => t.due_on === day).length; }
   const bits = [b.to_accept ? `${b.to_accept} to accept` : null, b.asks ? `${b.asks} question${b.asks > 1 ? "s" : ""} for you` : null,
     b.late ? `${b.late} late` : null, b.due_today ? `${b.due_today} due today` : null, b.ready ? `${b.ready} ready to start` : null].filter(Boolean);
   const hr = new Date().getHours();
   fill($("brief"), el("b", { textContent: `${hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Evening"}, ${state.me.name.split(" ")[0]}. ` }),
-    bits.length ? bits.join(" · ") : "Nothing waiting on you.", b.next ? el("div", { className: "soft small", textContent: `Next up: ${b.next}` }) : null,
+    bits.length ? bits.join(" · ") : "Nothing waiting on you.",
     b.to_accept || b.asks ? el("button", { className: "link small", textContent: "See what needs you →", onclick: () => tab("needs") }) : null);
   show("brief", true);
 }

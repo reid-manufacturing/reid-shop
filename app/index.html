@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zs">
+<meta name="build" content="20261230zt">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zs">
-<link rel="stylesheet" href="jobs.css?v=20261230zs">
-<link rel="stylesheet" href="quick.css?v=20261230zs">
-<link rel="stylesheet" href="day.css?v=20261230zs">
-<link rel="stylesheet" href="flow.css?v=20261230zs">
-<link rel="stylesheet" href="comm.css?v=20261230zs">
-<link rel="stylesheet" href="cab.css?v=20261230zs">
-<link rel="stylesheet" href="worth.css?v=20261230zs">
+<link rel="stylesheet" href="app.css?v=20261230zt">
+<link rel="stylesheet" href="jobs.css?v=20261230zt">
+<link rel="stylesheet" href="quick.css?v=20261230zt">
+<link rel="stylesheet" href="day.css?v=20261230zt">
+<link rel="stylesheet" href="flow.css?v=20261230zt">
+<link rel="stylesheet" href="comm.css?v=20261230zt">
+<link rel="stylesheet" href="cab.css?v=20261230zt">
+<link rel="stylesheet" href="worth.css?v=20261230zt">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -199,9 +199,10 @@
       <select id="msgBox" hidden></select>
       <input id="msgQ" placeholder="Search your email…" style="flex:1;min-width:180px">
       <button id="msgGo" class="btn ghost">Search</button>
+      <button id="msgNew" class="btn">✉️ Write an email</button>
       <button id="msgReload" class="link small">↻ Newest</button>
     </div>
-    <p class="soft small">Your email, read straight from Microsoft 365 (nothing is changed there). Replies open in your own Outlook. Calls, voicemail and texts will join this list once the phone feed is connected.</p>
+    <p class="soft small">Your email, read straight from Microsoft 365 . Tap Reply, say what you want, and Claude writes it. Nothing goes out until you press Send.</p>
     <div id="msgList"></div>
     <button id="msgMore" class="btn ghost" hidden>Older</button>
     </div>
@@ -508,7 +509,7 @@
       <h3>Time</h3>
       <div id="jTime" hidden></div>
       <div id="jClock"></div>
-      <h3>Emails about this job</h3>
+      <div class="row between"><h3>Emails about this job</h3><button type="button" id="jMail" class="chip">✉️ Write an email</button></div>
       <div id="jEmails"></div>
     </div>
   </div>
@@ -771,9 +772,10 @@
     <div id="wStep2" hidden>
       <p id="wHeard" class="soft"></p>
       <label>To <input id="wTo"></label>
+      <label>Copy (optional) <input id="wCc"></label>
       <label>Subject <input id="wSubj"></label>
       <label>Email (change anything) <textarea id="wBody" rows="10"></textarea></label>
-      <div class="row end"><button type="button" id="wBack" class="link">↺ Say it again</button><button type="button" id="wCopy" class="btn ghost">Copy</button><button type="button" id="wOpen" class="btn ok">Open in Outlook to send</button></div>
+      <div class="row end"><button type="button" id="wBack" class="link">↺ Say it again</button><button type="button" id="wCopy" class="btn ghost">Copy</button><button type="button" id="wOpen" class="btn ghost">Open in Outlook</button><button type="button" id="wSend" class="btn ok">Send it</button></div>
     </div>
     <p id="wMsg" class="warn"></p>
     <div class="row end"><button value="cancel" class="link">Close</button></div>
@@ -781,6 +783,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zs"></script>
+<script type="module" src="app.js?v=20261230zt"></script>
 </body>
 </html>

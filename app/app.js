@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zs";
+const BUILD = "20261230zt";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -66,7 +66,7 @@ async function start() {
 // The menu shows only what this person can use. It runs again on the Permissions page, so something just allowed shows up right away.
 let acctLinks = [], acctMe = null;
 const dueN = (n) => { $("dueN").textContent = n; show("dueN", n > 0); };
-const acctTabs = () => (rpc("calls_can").then((x) => show("callsTab", x === true)).catch(() => {}), rpc("acct_home")).then((r) => { acctMe = r; deskStart(); for (const t of ["money", "owed", "bills", "pay"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "worth", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("dueTab", !!r?.money); if (r?.money) rpc("due_count").then(dueN).catch(() => {}); show("commTab", !!r?.owner); show("healthTab", !!r?.owner); show("weborderTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
+const acctTabs = () => (rpc("calls_can").then((x) => show("callsTab", x === true)).catch(() => {}), rpc("acct_home")).then((r) => { acctMe = r; document.body.classList.toggle("own", !!r?.owner); deskStart(); for (const t of ["money", "owed", "bills", "pay"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "worth", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("dueTab", !!r?.money); if (r?.money) rpc("due_count").then(dueN).catch(() => {}); show("commTab", !!r?.owner); show("healthTab", !!r?.owner); show("weborderTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
   acctLinks = r?.links ?? []; if (r?.comm) { $("commTab").querySelector(".lbl").textContent = r.comm; $("commTab").title = r.comm; } const n = $("dcheckTab").querySelector(".count"); n.textContent = r?.flags ?? 0; n.hidden = !r?.flags; if (curTab === "cat") drawCat(); if (["books", "reports"].includes(curTab)) refresh(); }).catch(() => {});
 // The big name on top, so nobody works under somebody else's sign-in by mistake (Tyler 12/31/2026). Each person keeps their own color.
 const meBig = (me) => {
@@ -243,6 +243,7 @@ function taskCard(t, o = {}) {
       !mine && t.status === "suggested" && t.suggested_id && state.me.lead ? el("button", { className: "btn ok", textContent: `Give to ${t.suggested.split(" ")[0]}`,
         onclick: async () => { try { await rpc("task_assign", { p_task: t.id, p_person: t.suggested_id }); refresh(); } catch (e) { toast(e.message); } } }) : null),
     el("div", { className: "tools" },
+      !["done", "skipped", "cancelled"].includes(t.status) ? el("button", { className: "chip do-it", textContent: "✦ Have Claude do it", onclick: () => claudeDo(t) }) : null,
       t.has_email ? el("button", { className: "chip", textContent: "📧 Read email", onclick: () => readEmail(t.id) }) : null,
       el("button", { className: "chip", textContent: t.has_email ? "✉️ Reply" : "✉️ Write email", onclick: () => openWrite(t) }),
       mine || state.me.can_assign ? el("button", { className: "chip", textContent: "👉 Hand off", onclick: () => openHand(t) }) : null,
@@ -280,8 +281,11 @@ $("hGo").onclick = async () => {
 
 // ---------- Write an email with Claude (talk or type, or let Claude answer) ----------
 let writeTask = null, reply = null, words = null;
-async function openWrite(t) {
-  writeTask = t; reply = null;
+// t is a task, or {job}, or {mail}, or nothing for a brand new email. ready = Claude already wrote it (from the side panel).
+let sending = false;
+const writeOn = () => ({ task: writeTask?.id ?? null, job: writeTask?.job ?? null, ...(writeTask?.mail ? { mail: writeTask.mail } : {}) });
+async function openWrite(t, ready = null) {
+  writeTask = t ?? {}; reply = null; t = writeTask;
   $("wTask").textContent = t.title ?? ""; $("wSaid").value = ""; $("wMsg").textContent = "";
   show("wStep1"); show("wStep2", false); stopMic();
   $("wNoEmail").hidden = !!t.has_email;
@@ -289,7 +293,9 @@ async function openWrite(t) {
   if (!words) { try { words = await rpc("comms_words"); } catch { words = {}; } }
   $("wPhrases").replaceChildren(...(words.phrases ?? []).map((p) => el("button", { type: "button", className: "chip", textContent: p,
     onclick: () => { const a = $("wSaid"); a.value = (a.value.trim() ? a.value.trim() + " " : "") + p + " "; a.focus(); } })));
-  $("writeDlg").showModal();
+  $("wCc").value = "";
+  if (ready) { $("wTo").value = ready.to ?? ""; $("wSubj").value = ready.subject ?? ""; $("wBody").value = ready.body ?? ""; $("wHeard").textContent = ""; show("wStep1", false); show("wStep2"); }
+  if (!$("writeDlg").open) $("writeDlg").showModal();
 }
 async function draft(useSaid) {
   stopMic();
@@ -297,7 +303,7 @@ async function draft(useSaid) {
   if (useSaid && !said) { $("wMsg").textContent = "Tap 🎤 and say what you want, or type it. Or let Claude answer it."; return; }
   $("wMsg").textContent = "Claude is writing…"; $("wFromSaid").disabled = $("wAuto").disabled = true;
   try {
-    const { data, error } = await sb.functions.invoke("task-write", { body: { task: writeTask.id, said, tone: $("wTone").value } });
+    const { data, error } = await sb.functions.invoke("task-write", { body: { ...writeOn(), said, tone: $("wTone").value } });
     if (error || data?.error) throw new Error(data?.error ?? error.message);
     reply = data;
     $("wTo").value = data.to ?? ""; $("wSubj").value = data.subject ?? ""; $("wBody").value = data.body ?? "";
@@ -309,6 +315,15 @@ async function draft(useSaid) {
 $("wFromSaid").onclick = () => draft(true);
 $("wAuto").onclick = () => draft(false);
 $("wBack").onclick = () => { show("wStep1"); show("wStep2", false); };
+$("wSend").onclick = async () => { // the one tap that sends. It goes from the person's own address and lands in their Sent folder.
+  if (sending) return; sending = true; const b = $("wSend"); b.disabled = true; b.textContent = "Sending…"; $("wMsg").textContent = "";
+  try {
+    const { data, error } = await sb.functions.invoke("task-write", { body: { op: "send", ...writeOn(), reply_id: reply?.reply_id ?? null, to: $("wTo").value, cc: $("wCc").value, subject: $("wSubj").value, body: $("wBody").value } });
+    let d = data; if (error) { try { d = await error.context.json(); } catch { throw new Error("I can't tell if that went out. Check your Sent folder before you send it again."); } }
+    if (!d?.sent) { if (d?.reply_id) reply = { ...(reply ?? {}), reply_id: d.reply_id }; throw new Error(d?.error ?? "It wasn't sent."); }
+    $("writeDlg").close(); toast(`Sent to ${d.to.join(", ")}.`); if (writeTask?.id && $("taskDlg").open && openId === writeTask.id) openTask(openId, true);
+  } catch (e) { $("wMsg").textContent = e.message; } finally { sending = false; b.disabled = false; b.textContent = "Send it"; }
+};
 $("wCopy").onclick = async () => { await navigator.clipboard.writeText($("wBody").value); toast("Copied."); };
 $("wOpen").onclick = async () => {
   // Opens a new email in the person's own Outlook with this filled in; they look it over and press Send there.
@@ -326,13 +341,13 @@ let mic = null;
 function stopMic() { if (mic) { mic.onend = null; mic.stop(); mic = null; } $("wMic").classList.remove("live"); $("wMic").textContent = "🎤 Talk"; }
 $("wMic").onclick = () => {
   if (!SR) { $("wMsg").textContent = "Voice needs Chrome or Edge. You can type it instead."; return; }
-  if (mic) return stopMic();
+  if (mic) { stopMic(); return $("wSaid").value.trim() ? draft(true) : undefined; }
   const box = $("wSaid"), start = box.value.trim() ? box.value.trim() + " " : "";
   mic = new SR(); mic.lang = "en-US"; mic.continuous = true; mic.interimResults = true;
   mic.onresult = (e) => { let txt = ""; for (const r of e.results) txt += r[0].transcript; box.value = start + txt; };
   mic.onerror = (e) => { $("wMsg").textContent = e.error === "not-allowed" ? "Allow the microphone for this site, then try again." : ""; stopMic(); };
   mic.onend = () => stopMic();
-  mic.start(); $("wMic").classList.add("live"); $("wMic").textContent = "⏹ Stop"; $("wMsg").textContent = "Listening… say what you want to tell them.";
+  mic.start(); $("wMic").classList.add("live"); $("wMic").textContent = "⏹ Done, write it"; $("wMsg").textContent = "Listening… say what you want to tell them.";
 };
 
 // Clock onto a task (or nothing). If I'm leaving an unfinished task, ask why first.
@@ -417,6 +432,7 @@ async function openTask(id, quiet = false) {
     el("button", { className: "chip", textContent: "▦ QR", onclick: () => showQr(t.title, [{ label: t.title, url: `${APP_URL}#task=${t.id}` }]) }),
     t.workflow_id && !t.parent_id ? el("button", { className: "chip", textContent: "🗺 Timeline / map", onclick: () => openFlow(t.id, t.title) }) : null,
     d.can_work && t.status !== "done" ? el("button", { className: "btn ok", textContent: pg.steps && pg.done < pg.steps ? "Done (whole task)" : "Done", onclick: () => done(t.id) }) : null,
+    !["done", "skipped", "cancelled"].includes(t.status) ? el("button", { className: "chip do-it", textContent: "✦ Have Claude do it", onclick: () => claudeDo(t) }) : null,
     t.has_email ? el("button", { className: "chip", textContent: "📧 Read email", onclick: () => readEmail(t.id) }) : null,
     el("button", { className: "chip", textContent: t.has_email ? "✉️ Reply" : "✉️ Write email", onclick: () => openWrite(t) }),
     mine || state.me.can_assign ? el("button", { className: "chip", textContent: "👉 Hand off", onclick: () => openHand(t) }) : null,
@@ -1940,7 +1956,7 @@ const openTxn = (k) => acct().then((a) => a.openTxn(k));
 let worthMod = null; const worthM = () => (worthMod ??= import(`./worth.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, openTxn, goTab: (t) => { scrollTo(0, 0); return tab(t); } })).catch((e) => { worthMod = null; toast(e.message); throw e; }));
 let jobM = null; const jobMod = () => (jobM ??= import(`./jobbooks.js?v=${BUILD}`).then((m) => m.default({ planNext: (id) => plans().then((p) => p.next(id)), $, el, fill, rpc, toast, money, money2, day: aDay, openTxn, panel: moneyPanel, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)), canBuy: () => !$("buyingTab").hidden })).catch((e) => { jobM = null; throw e; }));
 let jobE = null; const jobEd = () => (jobE ??= import(`./jobedit.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, reload: () => { jobsCache = null; loadJobs().catch(() => {}); } })).catch((e) => { jobE = null; throw e; }));
-let jobF = null; const jobFi = () => (jobF ??= import(`./jobfiles.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, when, LEVELS, openPaper: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)) })).catch((e) => { jobF = null; throw e; }));
+let jobF = null; const jobFi = () => (jobF ??= import(`./jobfiles.js?v=${BUILD}`).then((m) => m.default({ talkOn, $, el, fill, rpc, sb, toast, when, LEVELS, openPaper: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)) })).catch((e) => { jobF = null; throw e; }));
 let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openScan, goTab: tab, brief: (j, w) => jobFi().then((f) => f.brief(j, w)), stations: (wo) => stns().then((s) => s.open(wo)) })).catch((e) => { boardMod = null; toast("That page didn't load. Try again."); throw e; }));
 let quickMod = null; const quickM = () => (quickMod ??= import(`./quickquote.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, money2, sales: () => sales() })).catch((e) => { quickMod = null; toast("That page didn't load. Try again."); throw e; }));
 let webMod = null; const webM = () => (webMod ??= import(`./weborder.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, quick: quickM, sales: () => sales() })).catch((e) => { webMod = null; toast("That page didn't load. Try again."); throw e; }));
@@ -1952,6 +1968,11 @@ let commMod = null; const commM = () => (commMod ??= import(`./comm.js?v=${BUILD
 let dueMod = null; const dueM = () => (dueMod ??= import(`./due.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, day: aDay, sales, goTab: tab, count: dueN })).catch((e) => { dueMod = null; toast("That page didn't load. Try again."); throw e; }));
 let rvMod = null; const reviewM = () => (rvMod ??= import(`./review.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, sales })).catch((e) => { rvMod = null; toast("That page didn't load. Try again."); throw e; }));
 let inMod = null; const installs = () => (inMod ??= import(`./installs.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { inMod = null; throw e; }));
+let sayM = null; const sayMod = () => (sayM ??= import(`./say.js?v=${BUILD}`).then((m) => m.default({ el, sb, toast, SR })).catch((e) => { sayM = null; throw e; }));
+const talkOn = (ta, what) => { const spot = el("div"); sayMod().then((s) => spot.replaceWith(s.talk(ta, what))).catch(() => {}); return spot; };
+for (const [id, what] of [["pMsg", () => `a message to coworkers on the task "${$("pTitle").textContent}"`], ["hNote", "a short note to a coworker who is getting this task"], ["nDetails", () => `the details of a new task called "${$("nTitle")?.value ?? ""}"`]]) if ($(id)) $(id).after(talkOn($(id), what));
+$("msgNew").onclick = () => openWrite({}); $("jMail").onclick = () => openWrite({ job: openJobId, title: $("jTitle").textContent });
+document.addEventListener("close", () => sayM?.then((s) => s.quiet()), true);
 let storyMod = null; const story = () => (storyMod ??= import(`./story.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openTxn, openPaper: (id) => jobFi().then((f) => f.openFile(id)) })).catch((e) => { storyMod = null; throw e; }));
 let phMod = null; const phM = () => (phMod ??= import(`./photos.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, when, openJob, files: jobFi })).catch((e) => { phMod = null; toast("That page didn't load. Try again."); throw e; }));
 let clMod = null; const clM = () => (clMod ??= import(`./calls.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openJob })).catch((e) => { clMod = null; toast("That page didn't load. Try again."); throw e; }));
@@ -2105,9 +2126,10 @@ const cbStack = [];
 let desk = null, deskGo = false;
 const deskLabel = (w) => w.txn ? "this transaction" : w.task_id ? "this task" : w.job_id ? "this job" : w.po_number ? w.po_number : w.tab === "entry" ? $("entry").querySelector("h2")?.textContent ?? "an entry" : w.tab === "cat" ? catName(curCat) : document.querySelector(`#tabs [data-tab="${w.tab}"]`)?.title ?? "";
 function deskStart() { if (deskGo || !acctMe?.owner) return; deskGo = true;
-  import(`./desk.js?v=${BUILD}`).then((m) => { desk = m.default({ $, el, rpc, sb, url: SB_URL, toast, money2, where: () => ({ ...cbWhere(), txn: txnOpen?.() ?? null }), label: deskLabel, tab, openTxn, openJob, openTask, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), openEntry: (k, id) => bks().then((b) => b.openEntry(k, id)), openReport: (k, o) => bks().then((b) => b.openReport(k, o)), billJob: (id) => jobMod().then((m) => m.bill(id)), receive: cbReceive, refresh, SR, appfix });
+  import(`./desk.js?v=${BUILD}`).then((m) => { desk = m.default({ $, el, rpc, sb, url: SB_URL, toast, money2, where: () => ({ ...cbWhere(), txn: txnOpen?.() ?? null }), label: deskLabel, tab, openTxn, openJob, openTask, openFile: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)), openEntry: (k, id) => bks().then((b) => b.openEntry(k, id)), openReport: (k, o) => bks().then((b) => b.openReport(k, o)), billJob: (id) => jobMod().then((m) => m.bill(id)), receive: cbReceive, refresh, SR, appfix, writeMail: (c) => openWrite(c.task_id ? { id: c.task_id, title: c.subject, has_email: true } : { title: c.subject }, c), finishTask: (id, note) => rpc("task_done", { p_task: id, p_note: note || null }) });
     show("cbOpen", false); show("cbPanel", false); const home = cbStack.at(-1); if (home) home.append(...desk.nodes); }).catch(() => { deskGo = false; }); }
 let txnOpen = null;
+function claudeDo(t) { if (desk) return desk.doTask(t); cbStart(`Do this task for me: ${t.title}`); }
 new MutationObserver((ms) => {
   for (const { target: d } of ms) { if (d.tagName !== "DIALOG") continue; const i = cbStack.indexOf(d); if (i >= 0) cbStack.splice(i, 1); if (d.open) cbStack.push(d); }
   const home = cbStack.at(-1) ?? document.body;
@@ -2186,7 +2208,7 @@ async function msgCall(body) {
   return data;
 }
 // Email or Teams: the page remembers which one you used last.
-let tmMod = null; const teams = () => (tmMod ??= import(`./teams.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, toast, myEmail: async () => (await sb.auth.getSession()).data.session?.user?.email ?? "" })).catch((e) => { tmMod = null; toast("That page didn't load. Try again."); throw e; }));
+let tmMod = null; const teams = () => (tmMod ??= import(`./teams.js?v=${BUILD}`).then((m) => m.default({ talkOn, $, el, fill, toast, myEmail: async () => (await sb.auth.getSession()).data.session?.user?.email ?? "" })).catch((e) => { tmMod = null; toast("That page didn't load. Try again."); throw e; }));
 function msgKind(k) { localStorage.setItem("reidMsgs", k); for (const x of ["mail", "teams"]) { $(`msgT_${x}`).classList.toggle("on", x === k); $(`msgT_${x}`).ariaPressed = x === k; } show("msgMail", k === "mail"); show("msgTeams", k === "teams"); return k === "teams" ? teams().then((t) => t.load()) : loadMail(); }
 $("msgT_mail").onclick = () => msgKind("mail"); $("msgT_teams").onclick = () => msgKind("teams");
 const loadMsgs = (force) => force ? loadMail(true) : msgKind(localStorage.getItem("reidMsgs") === "teams" ? "teams" : "mail");
@@ -2235,7 +2257,8 @@ async function msgOpen(m, body) {
       x.attachments.length ? el("div", { className: "soft small", textContent: `📎 ${x.attachments.join(", ")}` }) : null,
       el("pre", { className: "msg-text", textContent: x.body }),
       el("div", { className: "row wrap" },
-        el("a", { className: "btn ghost", href: x.web, target: "_blank", rel: "noopener", textContent: "Open in Outlook to reply" }),
+        el("button", { className: "btn", textContent: "✉️ Reply", onclick: () => openWrite({ title: x.subject, has_email: true, mail: { from: x.from.name || x.from.addr, from_addr: x.from.addr, subject: x.subject, at: x.at, body: x.body.slice(0, 8000) } }) }),
+        el("a", { className: "btn ghost", href: x.web, target: "_blank", rel: "noopener", textContent: "Open in Outlook" }),
         el("button", { className: "btn ghost", textContent: "☑ Make it a task", onclick: async (e) => {
           e.target.disabled = true;
           try { const r = await msgCall({ op: "task", mailbox: msgS.box, id: m.id }); toast("Task made. It's on your list.", { label: "Open", run: () => openTask(r.task_id) }); e.target.textContent = "Task made ✓"; }

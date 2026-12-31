@@ -7,7 +7,7 @@ const LOGIN = `https://login.microsoftonline.com/${TENANT}/oauth2/v2.0`, SCOPE =
 const OURS = /@(reidmfgllc|reidhs|inspiredclosetsokc)\.com$/i;
 export const forget = () => { try { [KEY, ASK, ANS].forEach((k) => localStorage.removeItem(k)); } catch (_) { /* nothing saved */ } };
 
-export default function ({ $, el, fill, toast, myEmail }) {
+export default function ({ talkOn, $, el, fill, toast, myEmail }) {
   const box = $("msgTeams"), S = { me: null, chats: [], cur: null, older: null, seen: "", timer: null, q: "", drafts: {}, msgs: new Map(), pics: new Map() };
   const back = () => new URL("teams-in.html", location.href.split("#")[0].split("?")[0]).href;
   const b64 = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""), rand = () => b64(crypto.getRandomValues(new Uint8Array(32)));
@@ -111,7 +111,7 @@ export default function ({ $, el, fill, toast, myEmail }) {
     log = el("div", { className: "tm-log" }, el("p", { className: "soft", textContent: "Getting messages…" }));
     said = el("textarea", { rows: 2, placeholder: `Message ${title(c)}`, ariaLabel: "Your message", value: S.drafts[c.id] ?? "", onkeydown: (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing && matchMedia("(pointer:fine)").matches) { e.preventDefault(); send(); } } });
     sendB = el("button", { className: "btn", textContent: "Send", onclick: send });
-    fill(threadBox, el("div", { className: "tm-head" }, el("button", { className: "link tm-back", textContent: "← Chats", onclick: () => { S.drafts[c.id] = said.value; S.cur = null; box.firstChild.classList.remove("open"); list(); } }), el("div", {}, el("b", { textContent: title(c) }), outside(c) ? el("span", { className: "pill warn small", textContent: "people outside Reid" }) : null, el("div", { className: "soft small", textContent: others(c).map((m) => m.displayName).filter(Boolean).join(", ") })), /^https:/.test(c.webUrl ?? "") ? el("a", { className: "small", href: c.webUrl, target: "_blank", rel: "noopener noreferrer", textContent: "Open in Teams" }) : null), log, el("div", { className: "tm-say" }, said, sendB));
+    fill(threadBox, el("div", { className: "tm-head" }, el("button", { className: "link tm-back", textContent: "← Chats", onclick: () => { S.drafts[c.id] = said.value; S.cur = null; box.firstChild.classList.remove("open"); list(); } }), el("div", {}, el("b", { textContent: title(c) }), outside(c) ? el("span", { className: "pill warn small", textContent: "people outside Reid" }) : null, el("div", { className: "soft small", textContent: others(c).map((m) => m.displayName).filter(Boolean).join(", ") })), /^https:/.test(c.webUrl ?? "") ? el("a", { className: "small", href: c.webUrl, target: "_blank", rel: "noopener noreferrer", textContent: "Open in Teams" }) : null), log, el("div", { className: "tm-say" }, said, sendB), talkOn(said, "a Teams chat message to a coworker or contact"));
     try { await thread(c, true); } catch (e) { if (S.cur?.id === c.id) fill(log, el("p", { className: "warn", textContent: e.message })); if (e.need) trouble(e); }
   }
   const line = (m) => { const mine = m.from?.user?.id === S.me, r = {}; (m.reactions ?? []).forEach((x) => { const k = EMO[x.reactionType] ?? (/^[a-z]+$/i.test(x.reactionType) ? "🙂" : x.reactionType); r[k] = (r[k] ?? 0) + 1; });

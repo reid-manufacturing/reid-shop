@@ -78,7 +78,7 @@ export default (h) => {
   }
 
   // ---------- What's been paid ----------
-  const how = (p) => p.typ === "Bill Pmt -CCard" || p.typ === "Credit Card Charge" ? `On ${p.acct}` : /^\d{4,6}$/.test(p.ref ?? "") ? `Check ${p.ref}` : "Online or from the bank";
+  const how = (p) => p.typ === "Bill Pmt -CCard" || p.typ === "Credit Card Charge" ? `On ${p.acct}` : /^\d{4,6}$/.test(p.ref ?? "") ? `Check ${p.ref}` : p.out ? "Check, not printed yet" : "Online or from the bank";
   function drawPaid(d) {
     const box = el("div"), n_ = el("div"), q = el("input", { type: "search", value: pFind, placeholder: "Find a vendor, bill number, check number or amount", ariaLabel: "Find a payment", oninput: () => { clearTimeout(q.t); q.t = setTimeout(() => { pFind = q.value; go(); }, 350); } });
     const payRow = (p) => { const chk = /^\d{4,6}$/.test(p.ref ?? "") && !/Card|CCard/.test(p.typ), one = p.bills.length === 1 ? p.bills[0] : null;

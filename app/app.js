@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzb";
+const BUILD = "20261230zzc";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1962,7 +1962,7 @@ const aSection = (id, title, ...kids) => fill($(id), el("h2", { textContent: tit
 let acctMod = null; // the bigger accounting pages load the first time one is opened
 let hwMod = null; const hw = () => (hwMod ??= import(`./hw.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, fmtDate, openPart: (id) => invFor(id).catch((e) => toast(e.message)), canPart: () => !$("inventoryTab").hidden })).catch((e) => { hwMod = null; toast("That page didn't load. Try again."); throw e; }));
 let cabMod = null; const cab = () => (cabMod ??= import(`./cab.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money2, when, fmtDate, openTask, LEVELS })).catch((e) => { cabMod = null; toast("That page didn't load. Try again."); throw e; }));
-const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, invoice, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)) })).then((a) => { txnOpen = a.txnKey; return a; }).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
+const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, invoice, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)) })).then((a) => { txnOpen = a.txnKey; return a; }).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
 let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, invoice, acct, billReady: (box) => plans().then((p) => p.ready(box)), links: () => acctLinks, me: () => acctMe })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
 let worthMod = null; const worthM = () => (worthMod ??= import(`./worth.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, openTxn, goTab: (t) => { scrollTo(0, 0); return tab(t); } })).catch((e) => { worthMod = null; toast(e.message); throw e; }));

@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zc";
+const BUILD = "20261230zd";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -100,17 +100,20 @@ document.querySelectorAll("#tabs .grp").forEach((g) => { const k = g.dataset.grp
   if (sideFolds().includes(k)) foldGroup(k, true); });
 // Tap a category's name: a page with an icon for everything in it. It is built from the menu, so a new section shows up by itself.
 let curCat = null;
-const ABOUT = { mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", sales: "Who wants work, and what we quoted", jobs: "Every job and where it stands", chart: "All jobs on one time line", board: "Where every work order is, and what's late", stations: "Pick your station, clock in on a job, send it on", all: "Who is working on what", shipping: "What's ready to go, and the driver's paper", installs: "Who installs what, and when", clock: "Clock in on a job, and everyone's hours",
+const ABOUT = { list_all: "Every part, with photo, price and where to buy it", list_hardware: "Hinges, slides, pulls, screws and more", list_sheet: "Panels, laminate and veneer", list_edge: "Every edge banding we use", list_supplies: "Finish, packing, tools and office", list_products: "The cabinets we build", mine: "Your list, and the clock", needs: "Things waiting on you", msgs: "Talk to people here", cal: "Your days and due dates", sales: "Who wants work, and what we quoted", jobs: "Every job and where it stands", chart: "All jobs on one time line", board: "Where every work order is, and what's late", stations: "Pick your station, clock in on a job, send it on", all: "Who is working on what", shipping: "What's ready to go, and the driver's paper", installs: "Who installs what, and when", clock: "Clock in on a job, and everyone's hours",
   buying: "Orders and shopping lists", receiving: "Count deliveries in", inventory: "What we have and where it is", kanban: "Reorder cards, find and print", cabinet: "Put papers in, find them, check them off", pulls: "Hardware to pull for jobs", hardware: "Supplier numbers, photos and prices",
   money: "What each job costs and makes", owed: "Invoices customers haven't paid", bills: "What we owe and when it's due", bank: "Balances, charges and deposits", profit: "Is the company making money", pay: "Pick what to pay this week", checks: "Checks from the approved list", cash: "Watch money come in and bills come due", ledger: "Every account and every entry", dcheck: "Mistakes and odd things, found for you", comm: "What was earned and what we owe", books: "Everything in accounting, on one page", reports: "Profit and loss, balance sheet, who owes who", lead: "Workflows, rules and settings", perms: "See what you can use, or ask" };
 const catName = (k) => document.querySelector(`#tabs .grp[data-grp="${k}"] .gname span`).textContent;
 const openCat = (k) => { if (k === "accounting" && !$("booksTab").hidden) { tab("books"); return scrollTo(0, 0); } curCat = k; tab("cat"); scrollTo(0, 0); }; // Accounting has its own home page
 function drawCat() {
   const all = [...$(`gb-${curCat}`).querySelectorAll("button:not([hidden])")]; $("catName").textContent = catName(curCat); $("catApps").dataset.cat = curCat;
-  fill($("catApps"), ...all.map((b) => { const n = b.querySelector(".count:not([hidden])"); return el("button", { className: "app", onclick: () => b.click() }, el("span", { className: "ico" }, b.querySelector("svg").cloneNode(true)), el("b", { textContent: b.querySelector(".lbl").textContent }), el("span", { className: "soft small", textContent: ABOUT[b.dataset.tab ?? "chart"] ?? "" }), n ? el("span", { className: "count", textContent: n.textContent }) : null); }));
+  fill($("catApps"), ...all.map((b) => { const n = b.querySelector(".count:not([hidden])"); return el("button", { className: "app", onclick: () => b.click() }, el("span", { className: "ico" }, b.querySelector("svg").cloneNode(true)), el("b", { textContent: b.querySelector(".lbl").textContent }), el("span", { className: "soft small", textContent: ABOUT[b.dataset.list ? `list_${b.dataset.list}` : b.dataset.tab ?? "chart"] ?? "" }), n ? el("span", { className: "count", textContent: n.textContent }) : null); }));
   const L = curCat === "accounting" ? acctLinks : []; $("catLinks").hidden = !L.length; fill($("catLinks"), L.length ? el("h3", { textContent: "More things we use" }) : null, el("div", { className: "chips" }, ...L.map((x) => el("a", { className: "chip", href: x.u, target: "_blank", rel: "noopener", textContent: x.n, title: x.w ?? "" }))));
   if (!all.length) $("catApps").textContent = "Nothing here is turned on for you yet.";
 }
+// The Lists menu opens one screen at the list that was tapped.
+let mlMod = null; const ml = () => (mlMod ??= import(`./lists.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, fmtDate, openPart: (id) => invFor(id), openCard: (c) => kbCard(c) })).catch((e) => { mlMod = null; toast("That page didn't load. Refresh and try again."); throw e; }));
+const openList = async (k) => { try { const s = await ml(); if (curTab !== "lists") { tab("lists"); } await s.go(k); scrollTo(0, 0); } catch (e) { toast(e.message); } if (sideNarrow()) sideOpen(false); };
 $("catAsk").onclick = () => tab("perms");
 $("crumbHow").onclick = () => howM().then((h) => h.forTab(curTab)).catch((e) => toast(e.message));
 $("crumb").onclick = () => openCat($("crumb").dataset.cat);
@@ -127,21 +130,21 @@ $("menuBtn").onclick = () => {
 $("sideShade").onclick = () => sideOpen(false);
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && document.body.classList.contains("side-open")) { sideOpen(false); $("menuBtn").focus(); } });
 matchMedia("(max-width:900px)").addEventListener("change", () => sideOpen(false));
-document.querySelectorAll("#tabs .gbox button").forEach((b) => (b.onclick = () => b.id === "chartTab" ? (sideOpen(false), openChart()) : tab(b.dataset.tab)));
+document.querySelectorAll("#tabs .gbox button").forEach((b) => (b.onclick = () => b.id === "chartTab" ? (sideOpen(false), openChart()) : b.dataset.list ? openList(b.dataset.list) : tab(b.dataset.tab)));
 function tab(t) {
   if (t === "checks") t = "pay"; // one screen now
   curTab = t;
   document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
   document.querySelectorAll("#tabs .grp").forEach((g) => { g.classList.toggle("has", !!$(`gb-${g.dataset.grp}`).querySelector(".on")); g.classList.toggle("on", t === "cat" && g.dataset.grp === curCat); });
   const home = document.querySelector("#tabs .gbox button.on")?.closest(".gbox").id.slice(3); show("crumb", !["cat", "mine", "books"].includes(t) && !!home); if (home) { $("crumb").dataset.cat = home; $("crumb").textContent = `← ${catName(home)}`; } show("crumbHow", !$("crumb").hidden && !["howto", "msgs", "cal", "all", "lead", "comm", "profit", "entry"].includes(t));
-  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping", "installs", "clock", "stations", "board", "sales", "due", "review", "supply", "howto"].forEach((x) => show(x, x === t));
-  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "books", "reports", "entry", "pay", "shipping", "installs", "clock", "stations", "board", "sales", "comm"].includes(t)); document.body.classList.toggle("wider", ["pay", "board", "stations", "sales", "installs"].includes(t)); kbView();
+  ["mine", "needs", "msgs", "all", "jobs", "cal", "buying", "receiving", "inventory", "kanban", "pulls", "hardware", "money", "lead", "perms", "cat", "owed", "bills", "bank", "profit", "pay", "checks", "cash", "ledger", "dcheck", "comm", "cabinet", "books", "reports", "entry", "shipping", "installs", "clock", "stations", "board", "sales", "due", "review", "supply", "howto", "lists"].forEach((x) => show(x, x === t));
+  document.body.classList.toggle("wide", ["inventory", "kanban", "pulls", "cash", "cabinet", "hardware", "lists", "books", "reports", "entry", "pay", "shipping", "installs", "clock", "stations", "board", "sales", "comm"].includes(t)); document.body.classList.toggle("wider", ["pay", "board", "stations", "sales", "installs"].includes(t)); kbView();
   if (sideNarrow()) sideOpen(false);
   desk?.tips();
   if (t === "lead") loadMailAccess();
   return refresh();
 }
-const refresh = () => ({ supply: () => supM().then((s) => s.load()), howto: () => howM().then((s) => s.load()), due: () => dueM().then((s) => s.load()), review: () => reviewM().then((s) => s.load()), clock: () => ckl().then((s) => s.load()), stations: () => stns().then((s) => s.load()), installs: () => installs().then((s) => s.load()), sales: () => sales().then((s) => s.load()), board: () => board().then((b) => b.load()), mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => commM().then((s) => s.load()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
+const refresh = () => ({ lists: () => ml().then((s) => s.load()), supply: () => supM().then((s) => s.load()), howto: () => howM().then((s) => s.load()), due: () => dueM().then((s) => s.load()), review: () => reviewM().then((s) => s.load()), clock: () => ckl().then((s) => s.load()), stations: () => stns().then((s) => s.load()), installs: () => installs().then((s) => s.load()), sales: () => sales().then((s) => s.load()), board: () => board().then((b) => b.load()), mine: loadMine, needs: loadNeeds, msgs: () => loadMsgs(false), all: loadAll, jobs: loadJobs, cal: loadCal, buying: loadBuying, receiving: loadReceiving, inventory: loadInventory, kanban: loadKanban, pulls: loadPulls, money: loadMoney, lead: loadLead, perms: loadPerms, cat: async () => drawCat(), owed: () => loadOwing("owed"), bills: () => loadOwing("bills"), bank: loadBank, profit: loadProfit, pay: () => acct().then((a) => a.loadPay()), checks: () => acct().then((a) => a.loadChecks()), cash: () => acct().then((a) => a.loadCash()), ledger: () => acct().then((a) => a.loadLedger()), dcheck: () => acct().then((a) => a.loadDcheck()), comm: () => commM().then((s) => s.load()), books: () => bks().then((b) => b.loadHome()), reports: () => bks().then((b) => b.loadReports()), entry: () => bks().then((b) => b.loadEntry()), cabinet: () => cab().then((c) => c.load()), shipping: () => ship().then((s) => s.load()), hardware: () => hw().then((h) => h.load()) })[curTab]().catch((e) => toast(e.message));
 
 // Live: anything said or changed on a task shows up without reloading.
 function live() {
@@ -1331,13 +1334,21 @@ function drawInventory() {
   const rows = pool.filter(MODES[invMode][1]);
   $("invCount").textContent = `${rows.length} part${rows.length === 1 ? "" : "s"}${rows.length > invMax ? `, showing ${invMax}` : ""}`;
   fill($("invList"), rows.length ? null : el("p", { className: "soft", textContent: "No parts match that." }), ...rows.slice(0, invMax).map((i) => el("button", { className: "card inv", onclick: () => openInv(i) },
-    /^https:\/\//i.test(i.photo ?? "") ? el("img", { src: i.photo, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => e.target.remove() }) : null,
+    i.pic ? matPic(i.pic) : /^https:\/\//i.test(i.photo ?? "") ? el("img", { src: i.photo, alt: "", loading: "lazy", referrerPolicy: "no-referrer", onerror: (e) => e.target.remove() }) : null,
     el("div", { className: "body" }, el("b", { textContent: i.name }), el("div", { className: "soft small", textContent: [i.part, (i.bins ?? []).map((b) => b.at ? invBinName(b) : b.name ?? "no bin").join(", ")].filter(Boolean).join(" · ") })),
     el("div", { className: "q" }, el("b", { textContent: invN(i.on_hand) }), ` ${invUnit(i, i.on_hand)}`,
       i.on_order > 0 ? el("div", { className: "soft small", textContent: `${invN(i.on_order)} on order` }) : null,
       i.innergy != null ? el("div", { className: "small neg", textContent: `Innergy says ${invN(i.innergy)}` }) : null))));
-  show("invMore", rows.length > invMax);
+  show("invMore", rows.length > invMax); matPics($("invList"));
 }
+// Small photos from the master materials list. One picture per part, used everywhere.
+const matThumb = new Map(), matPic = (f) => { const n = el("img", { alt: "", src: matThumb.get(f) ?? "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" }); if (!matThumb.has(f)) n.dataset.f = f; return n; };
+async function matPics(box) {
+  const want = [...new Set([...box.querySelectorAll("img[data-f]")].map((n) => n.dataset.f))];
+  for (let k = 0; k < want.length; k += 60) { try { for (const [f, s] of Object.entries(await rpc("mat_thumbs", { p_files: want.slice(k, k + 60) }))) matThumb.set(f, s); } catch { return; } }
+  box.querySelectorAll("img[data-f]").forEach((n) => { const s = matThumb.get(n.dataset.f); if (s) { n.src = s; delete n.dataset.f; } });
+}
+const openMat = (id) => ml().then((s) => s.open(id)).catch((e) => toast(e.message));
 function invHave() {
   const i = invIt, bins = i.bins ?? [];
   fill($("invHave"), el("p", {}, el("b", { style: "font-size:22px", textContent: invQty(i, i.on_hand) }), " on hand"),
@@ -1355,6 +1366,7 @@ async function invDetail() {
 function openInv(i) {
   invIt = i; invOp = null; $("invMsg").textContent = ""; show("invForm", false);
   $("invTitle").textContent = i.name; $("invInfo").textContent = [i.part, i.maker && `maker # ${i.maker}`, i.category, i.vendor && `from ${i.vendor}`].filter(Boolean).join(" · ");
+  $("invInfo").append(" ", el("button", { className: "link", textContent: "Photo, prices and where to buy", onclick: () => { $("invDlg").close(); openMat(i.id); } }));
   invHave(); $("invLabel").onclick = () => showQr(i.name, [{ label: i.name, url: `${APP_URL}#part=${i.id}` }]).catch((e) => toast(e.message)); $("invOrders").replaceChildren(); $("invMoves").replaceChildren(el("p", { className: "soft small", textContent: "Loading…" }));
   invActs(); invCard(); if (!$("invDlg").open) $("invDlg").showModal();
   invDetail().catch((e) => { $("invMsg").textContent = e.message; });
@@ -1475,6 +1487,7 @@ function kbDraw() {
     c.item && kb.stock && !c.old ? el("div", { className: "chips" }, ...[["used", "Used some"], ["count", "Count it"], ["move", "Move it"]].map(([op, t]) => el("button", { className: "chip", textContent: t, onclick: () => invFor(c.item, op).catch((e) => toast(e.message)) }))) : null,
     el("div", { className: "row small" }, el("button", { className: "link", textContent: "Open or change it in the kanban app", onclick: () => { $("kbDlg").close(); kbCard(c.card); } }),
       c.item && kb.stock ? el("button", { className: "link", textContent: "See this part in Inventory", onclick: async () => { try { if (!inv) await loadInventory(); const i = inv.items.find((x) => x.id === c.item); if (i) { $("kbDlg").close(); openInv(i); } } catch (e) { toast(e.message); } } }) : null,
+      c.item ? el("button", { className: "link", textContent: "Prices and where to buy", onclick: () => { $("kbDlg").close(); openMat(c.item); } }) : null,
       /^https:\/\//i.test(c.page ?? "") ? el("button", { className: "link", textContent: "Supplier's page", onclick: () => kbOpenUrl(c.page) }) : null), orders);
   rpc("kanban_card", { p_card: c.card }).then((d) => { if (kbIt?.card !== c.card || !d.orders.length) return;
     fill(orders, el("h3", { textContent: "Bought on" }), ...d.orders.map((o) => el("div", { className: "inv-bin" }, el("span", { textContent: `${o.po_number} ${o.vendor ?? ""}` }), el("span", { textContent: `${invN(o.qty)} · ${fmtDate(String(o.at).slice(0, 10))} · ${String(o.status).replace(/_/g, " ")}` })))); }).catch(() => {});
@@ -1953,6 +1966,8 @@ function openFromLink() {
   else if (p.get("wo") && !p.get("wo").startsWith("mv:")) board().then((b) => b.open(p.get("wo"))).catch((e) => toast(e.message));
   else if (location.hash === "#inventory") tab("inventory");
   else if (location.hash === "#pulls") tab("pulls");
+  else if (p.get("list")) openList(p.get("list"));
+  else if (p.get("mat")) { tab("lists"); ml().then((s) => s.open(p.get("mat"))).catch((e) => toast(e.message)); }
   else if (p.get("wo")) rpc("pull_list").then((r) => { const o = r?.orders?.find((x) => `mv:${x.id}` === p.get("wo")); if (!o) return toast("To use a work order code, scan the part first and tap Check out."); return tab("pulls").then(() => openPull(o)); }).catch((e) => toast(e.message));
   else if (p.get("loc")) openLoc(p.get("loc")).catch((e) => toast(e.message));
   else if (p.get("bin")) openBin(p.get("bin")).catch((e) => toast(e.message));

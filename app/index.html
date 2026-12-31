@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zc">
+<meta name="build" content="20261230zd">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zc">
-<link rel="stylesheet" href="jobs.css?v=20261230zc">
-<link rel="stylesheet" href="comm.css?v=20261230zc">
+<link rel="stylesheet" href="app.css?v=20261230zd">
+<link rel="stylesheet" href="jobs.css?v=20261230zd">
+<link rel="stylesheet" href="comm.css?v=20261230zd">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -58,6 +58,15 @@
   <button data-tab="pulls" id="pullsTab" hidden title="Hardware pulls"><svg viewBox="0 0 24 24"><path d="M9 4h6v3H9zM9 5.500H5V21h14V5.500h-4M8.500 13l2 2 4.500-4.500"/></svg><span class="lbl">Hardware pulls</span></button>
   <button data-tab="supply" title="Supply labels"><svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8zM7.500 8.500h.01"/></svg><span class="lbl">Supply labels</span></button>
   <button data-tab="hardware" title="Hardware lookup"><svg viewBox="0 0 24 24"><path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.500 15.500L21 21M8 10.500h5M10.500 8v5"/></svg><span class="lbl">Hardware lookup</span></button>
+  </div>
+  <div class="grp" data-grp="lists"><button class="gname" title="See everything in Lists"><span>Lists</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-lists" aria-label="Fold Lists"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
+  <div class="gbox" id="gb-lists">
+  <button data-tab="lists" data-list="all" title="All materials"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="lbl">All materials</span></button>
+  <button data-tab="lists" data-list="hardware" title="Hardware"><svg viewBox="0 0 24 24"><path d="M14 4a5 5 0 0 0-4.500 7L4 16.500 7.500 20 13 14.500A5 5 0 0 0 20 10l-3 1-3-3 1-3z"/></svg><span class="lbl">Hardware</span></button>
+  <button data-tab="lists" data-list="sheet" title="Sheet goods"><svg viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4zM4 12l8 4 8-4M4 17l8 4 8-4"/></svg><span class="lbl">Sheet goods</span></button>
+  <button data-tab="lists" data-list="edge" title="Edge banding"><svg viewBox="0 0 24 24"><path d="M12 4a8 8 0 1 0 8 8h-4a4 4 0 1 1-4-4zM12 4h8v4h-8"/></svg><span class="lbl">Edge banding</span></button>
+  <button data-tab="lists" data-list="supplies" title="Shop supplies"><svg viewBox="0 0 24 24"><path d="M5 8h14l-1 12H6zM9 8V5h6v3"/></svg><span class="lbl">Shop supplies</span></button>
+  <button data-tab="lists" data-list="products" title="Products we sell"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM12 4v16M9.500 12h.01M14.500 12h.01"/></svg><span class="lbl">Products we sell</span></button>
   </div>
   <div class="grp" id="accGrp" data-grp="accounting"><button class="gname" title="See everything in Accounting"><span>Accounting</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-accounting" aria-label="Fold Accounting"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-accounting">
@@ -258,6 +267,7 @@
   </section>
 
   <section id="hardware" hidden></section>
+  <section id="lists" hidden></section>
   <section id="cabinet" hidden></section>
 
   <section id="kanban" hidden>
@@ -741,6 +751,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zc"></script>
+<script type="module" src="app.js?v=20261230zd"></script>
 </body>
 </html>

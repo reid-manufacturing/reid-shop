@@ -60,6 +60,7 @@ export const store = { get: (k) => call("store.get", k), set: (k, v) => call("st
 export const placeOrder = (o) => call("placeOrder", o);
 export const cancelPlace = () => call("placeCancel");
 export const openMic = () => call("openMic");
+export const reloadAddon = () => call("reloadAddon");   // add-on 1.0.3+
 export const openBoard = () => call("openBoard");   // add-on 1.0.2+: the job buy list full page in a tab
 
 export const domainOf = (u) => {
@@ -76,7 +77,7 @@ export const looksLikeConfirmation = (url, title) =>
 const named = (n) => ({ [n]: function () {} })[n];
 export const readPageInTab = named("readPageInTab"), findCartLinkInTab = named("findCartLinkInTab"), fillPoFieldInTab = named("fillPoFieldInTab"),
   checkoutSnapshotInTab = named("checkoutSnapshotInTab"), checkoutActInTab = named("checkoutActInTab"), markFinalButtonInTab = named("markFinalButtonInTab"),
-  cardLast4InTab = named("cardLast4InTab"), robotShownInTab = named("robotShownInTab");
+  cardLast4InTab = named("cardLast4InTab"), robotShownInTab = named("robotShownInTab"), confirmTextInTab = named("confirmTextInTab");   // confirmTextInTab: add-on 1.0.3+
 
 // ---- chrome.* as the screens used it, passed through the add-on ----
 const ev = (kind) => ({ addListener: (f) => listeners[kind].add(f), removeListener: (f) => listeners[kind].delete(f) });

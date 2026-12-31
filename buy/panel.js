@@ -1,4 +1,4 @@
-import { getSession, sendSignInLink, signOut, rpc, select, service, poFill, store, domainOf, readPageInTab, fillPoFieldInTab, findCartLinkInTab, checkoutSnapshotInTab, checkoutActInTab, markFinalButtonInTab, cardLast4InTab, robotShownInTab, coding, looksLikeConfirmation, chrome, placeOrder, cancelPlace, openMic, openBoard, WEB_VERSION, SHELL } from "./lib.js";
+import { getSession, sendSignInLink, signOut, rpc, select, service, poFill, store, domainOf, readPageInTab, fillPoFieldInTab, findCartLinkInTab, checkoutSnapshotInTab, checkoutActInTab, confirmTextInTab, reloadAddon, markFinalButtonInTab, cardLast4InTab, robotShownInTab, coding, looksLikeConfirmation, chrome, placeOrder, cancelPlace, openMic, openBoard, WEB_VERSION, SHELL } from "./lib.js";
 
 const $ = (id) => document.getElementById(id);
 let taskOutNode = $("taskOut"); // Tyler/Claude 12/18: remembers the Claude log box so it can never be lost
@@ -96,6 +96,7 @@ async function init() {
     await settleCurrent();   // the saved copy can be old: bought, voided or fixed since. Done ones clear right away.
     if (current) renderIssued();
   } else screen("home");
+  addonNote();
   resumeIfSaved().catch(() => {});
   loadJobs();
   loadRequesters();
@@ -2122,6 +2123,25 @@ async function waitForTab(tabId, ms = 8000) {
 // Tyler/Claude 12/17 (fix-it #25, #26, #27, PO-100098): Richelieu's cart "Proceed to checkout" looked like a failed click on a slow load, then
 // Reid Buy opened a guessed /us/en/checkout (page-not-found). Rules: never open a guessed /checkout address when the page's own proceed
 // button was just clicked (or for Richelieu); wait for the button's own navigation; if a page says "not found", go back to the last good page.
+// Tyler/Claude 12/30: the add-on itself (the frame) has a newer version. From 1.0.3 on it can update itself with one tap;
+// before that it takes the reload arrow once.
+const ADDON_LATEST = "1.0.3";
+const verNum = (v) => String(v || "0").split(".").reduce((n, x) => n * 1000 + (Number(x) || 0), 0);
+function addonNote() {
+  if (!SHELL.shell || verNum(SHELL.shell) >= verNum(ADDON_LATEST) || document.getElementById("addonNote")) return;
+  const can = verNum(SHELL.shell) >= verNum("1.0.3");
+  const box = el("div", { id: "addonNote", className: "addon-note" },
+    el("b", { textContent: "A better Reid Buy add-on is ready" }),
+    el("div", { textContent: can ? "It reads carts and checkouts better. It takes one tap." : "It reads only what's checked in the cart and gets through checkout better. In your browser's address bar go to chrome://extensions (Edge: edge://extensions), find Reid Buy, and click its round reload arrow." }));
+  if (can) box.append(el("button", { className: "chip strong", textContent: "Update now", onclick: () => reloadAddon() }));
+  box.append(el("button", { className: "chip", textContent: "Later", onclick: () => box.remove() }));
+  $("main").prepend(box);
+}
+// Tyler/Claude 12/30 (#75): the page's own words say the order went through (add-on 1.0.3+; older add-ons answer no).
+async function saysConfirmed(tabId) {
+  try { return !!(await chrome.scripting.executeScript({ target: { tabId }, func: confirmTextInTab }))?.[0]?.result; } catch { return false; }
+}
+const samePage = (a, b) => !!a && !!b && a.url === b.url && (a.text || "") === (b.text || "");
 const GUESSED_CHECKOUT = /\/checkout\/?(\?.*)?$/i;
 const looksNotFound = (title, url) => /page not found|404|not found|can.?t be found|doesn.?t exist/i.test(title || "") || /\/(404|not-?found)\b/i.test(url || "");
 async function runCheckout(auto = false) {
@@ -2148,7 +2168,9 @@ async function runCheckout(auto = false) {
     catch { coHandBack("Can't read this page. Open the store's cart or checkout tab, then tap Keep going."); return; }
     // Tyler/Claude 12/29 (fix-it #64): Amazon's address picker says "Loading your address information..." for a few seconds.
     // Wait (up to ~10s) for the list to finish and re-read, so a step isn't spent on a half-loaded page.
-    for (let w = 0; w < 10 && /loading your address information/i.test(snap?.text || ""); w++) {
+    // Tyler/Claude 12/30 (#35 #37 #47): the same for any section that still says "Loading…" or is marked busy.
+    const half = (x) => x?.busy === true || /\bloading\b[^.\n]{0,60}(\.{3}|…)/i.test(x?.text || "") || /loading your address information/i.test(x?.text || "");
+    for (let w = 0; w < 10 && half(snap); w++) {
       await sleep(1000);
       if (run !== coRun) return;
       try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); } catch { break; }
@@ -2163,7 +2185,7 @@ async function runCheckout(auto = false) {
       }
     } else if (snap.url) lastGood = snap.url;
     // Already on the order confirmation (the order went through, maybe on another site than the PO's): catch it.
-    if (looksLikeConfirmation(snap.url || t.url || "", snap.title || "") && await captureOrder(t.id, { fromCheckout: true })) return;
+    if ((looksLikeConfirmation(snap.url || t.url || "", snap.title || "") || await saysConfirmed(t.id)) && await captureOrder(t.id, { fromCheckout: true })) return;
     let r;
     // Tyler/Claude 12/17 (fix-it #22, PO-100096): "Why did Claude stop? I did not get to check out." A hiccup in Claude's service
     // ended checkout on the first try. Try the step up to 3 times before stopping, and say what to do when it does.
@@ -2261,14 +2283,26 @@ async function runCheckout(auto = false) {
     let done = [];
     try { [{ result: done }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [r.actions] }); }
     catch { done = []; }
-    history.push({ step, url: snap.url, did: r.actions.map((a, i) => ({ ...a, ok: done?.[i]?.ok, why: done?.[i]?.why })) });
+    history.push({ step, url: snap.url, did: r.actions.map((a, i) => ({ ...a, ok: done?.[i]?.ok, why: done?.[i]?.why, ...(done?.[i]?.picked ? { picked: done[i].picked, shows: done[i].shows } : {}) })) });
     if (r.go_url) { await waitForTab(t.id, 1500); try { await chrome.tabs.update(t.id, { url: r.go_url }); } catch {} history.push({ step, note: "Opened " + r.go_url }); await waitForTab(t.id, 9000); continue; }
     if (done?.some((d) => d.why?.startsWith("final"))) { coReady(r, t.id); return; }
     const clicked = r.actions.some((a) => a.do === "click");
     await waitForTab(t.id, clicked ? 9000 : 1500);
     clickedLast = clicked;
     // fix-it #25: a click that returns the SAME page may just be a slow load. Wait and look again once before Claude sees it.
-    if (clicked) { let u2 = ""; try { u2 = (await chrome.tabs.get(t.id)).url || ""; } catch {} if (u2 && u2 === snap.url) { await sleep(3000); } }
+    if (clicked) { let u2 = ""; try { u2 = (await chrome.tabs.get(t.id)).url || ""; } catch {} if (u2 && u2 === snap.url) { await sleep(3000);
+      // Tyler/Claude 12/30 (#28 #80 #81 #82 #90 #91): Richelieu's "Proceed to checkout" said OK but nothing moved. If the page is exactly
+      // the same, click it once more the way a real mouse does (add-on 1.0.3+). The add-on still refuses the final buy button.
+      const last = r.actions.filter((a) => a.do === "click").pop(), it = (snap.items || []).find((x) => x.n === last?.n);
+      if (run === coRun && it && snap.can?.includes("hard") && /check ?out|proceed|continue|next/i.test(it.label || "")) {
+        let s2 = null; try { [{ result: s2 }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); } catch {}
+        const again = samePage(snap, s2) ? (s2.items || []).find((x) => x.label === it.label && x.kind === it.kind) : null;
+        if (again && run === coRun) {
+          let d2 = []; try { [{ result: d2 }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [[{ n: again.n, do: "click", value: "", hard: true }]] }); } catch {}
+          history.push({ step, url: snap.url, note: `The first click on "${it.label}" changed nothing, so the add-on clicked it again like a real mouse (${d2?.[0]?.ok ? "ok" : d2?.[0]?.why || "the page moved"}).` });
+          await waitForTab(t.id, 9000);
+        }
+      } } }
   }
   coHeal("ran out of steps (60) without reaching the review page", history);
   coHandBack("That took a lot of steps. Tap Keep going to continue, or finish by hand on the page and tap “I did it myself”.");
@@ -2393,7 +2427,7 @@ async function watchForConfirmation(tabId) {
     if (!current || current.po_id !== po || current.status === "ordered") return;
     const tab = await chrome.tabs.get(tabId).catch(() => null);
     if (!tab) return;
-    if (looksLikeConfirmation(tab.url || "", tab.title || "") && await captureOrder(tabId, { fromCheckout: true, quiet: true })) return;
+    if ((looksLikeConfirmation(tab.url || "", tab.title || "") || await saysConfirmed(tabId)) && await captureOrder(tabId, { fromCheckout: true, quiet: true })) return;
   }
   if (current?.po_id === po && current.status !== "ordered")
     coLog("No confirmation page yet. When it shows up I'll catch it, or tap “Or read the page I'm on as the confirmation”.", true);
@@ -3963,7 +3997,12 @@ $("saveSaid").onclick = async () => {
       reason: current.mode === "quick" ? "Phone / quick order filled in" : "Lines filled in by buyer",
     } });
     if (r.status === "ordered") await markOrdered($("manualOrder").value.trim());
-    else say(`${current.po_number} saved (${money(r.subtotal)}). Not marked ordered yet.`);
+    else if (current.mode === "quick") {   // Tyler/Claude 12/30 (#5): once it's saved, clear it. It stays in the list below, open.
+      const po = { ...current, total: Number(r.subtotal || 0) || current.total }, open0 = (await store.get("openPOs")) || {};
+      await clearForNew(`${po.po_number} is saved (${money(r.subtotal)}). It isn't marked ordered yet. To mark it, open it from your recent orders.`);
+      if (open0[po.po_id]) { const o = (await store.get("openPOs")) || {}; o[po.po_id] = open0[po.po_id]; await store.set("openPOs", o); }
+      loadRecent();
+    } else say(`${current.po_number} saved (${money(r.subtotal)}). Not marked ordered yet.`);
   } catch (e) { say(e.message, "bad"); saveWarn(`Didn't save: ${e.message}`); }
   finally { $("saveSaid").disabled = false; }
 };
@@ -4141,8 +4180,9 @@ async function loadRecent() {
       el("div", { className: "r-main" },
         el("div", { className: "r-top" }, el("span", { className: "r-po", textContent: r.po_number }), el("span", { className: "r-amt", textContent: r.line_count == 0 && !Number(r.total) ? "—" : money(r.total) })),
         el("div", { className: "r-sub" }, el("span", { className: "r-ven", textContent: [r.vendor, r.job_number].filter(Boolean).join(" · ") }), el("span", { className: `pill ${pillCls}`, textContent: pillTxt }))));
-    if (attn(r) && r.id !== current?.po_id) {
-      const b = el("button", { className: "chip strong", textContent: "Finish" });
+    // Tyler/Claude 12/30 (#5): a saved order that isn't marked ordered can be opened again from here.
+    if ((attn(r) || r.status === "approved") && r.id !== current?.po_id) {
+      const b = el("button", { className: "chip strong", textContent: attn(r) ? "Finish" : "Open" });
       b.onclick = async () => {
         current = { po_id: r.id, po_number: r.po_number, status: r.status, total: r.total, mode: r.quick ? "quick" : "cart", finishing: true,
           domain: r.site_domain, vendor: r.vendor, job: r.job_number || "", wo: "", purpose: r.purpose, issued_at: r.issued_at };

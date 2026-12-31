@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zg";
+const BUILD = "20261230zh";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -121,8 +121,12 @@ function sideStart() {
   const min = localStorage.getItem("reidSideMin") === "1";
   document.body.classList.toggle("side-min", min);
   $("menuBtn").setAttribute("aria-expanded", String(sideNarrow() ? false : !min));
-  new MutationObserver(sideGroups).observe($("tabs"), { subtree: true, attributes: true, attributeFilter: ["hidden"] }); sideGroups();
+  new MutationObserver(sideGroups).observe($("tabs"), { subtree: true, attributes: true, attributeFilter: ["hidden"] }); sideGroups(); whoSpot();
 }
+// On a phone the top bar has no room, so notifications, big buttons and sign out live at the bottom of the menu.
+const tiny = matchMedia("(max-width:700px)");
+function whoSpot() { const w = document.querySelector(".who"); if (tiny.matches) $("tabs").append(w); else document.querySelector(".bar").append(w); }
+tiny.addEventListener("change", () => { if (state.me) whoSpot(); });
 $("menuBtn").onclick = () => {
   if (sideNarrow()) return sideOpen(!document.body.classList.contains("side-open"));
   const min = document.body.classList.toggle("side-min"); localStorage.setItem("reidSideMin", min ? "1" : "0"); $("menuBtn").setAttribute("aria-expanded", String(!min));
@@ -160,6 +164,7 @@ async function loadMine() {
   state.me = { ...state.me, ...(d.me ?? {}) };
   setNeeds(d.needs);
   const c = state.clock;
+  $("clockBar").classList.toggle("on", !!c);
   $("clockBar").replaceChildren(
     el("div", {}, c ? el("div", { className: "now", textContent: `On: ${c.title}` }) : el("div", { className: "now", textContent: "Not clocked in" }),
       c ? el("div", { className: "soft", textContent: `since ${new Date(c.started_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} (${since(c.started_at)})` }) : null),
@@ -1034,10 +1039,12 @@ $("flowClose").onclick = () => $("flowDlg").close();
 // ---------- Quick task: make my own and clock in, one tap ----------
 async function loadQuick() {
   let q; try { q = await rpc("tasks_quick"); } catch (_) { return; }
-  const all = [...new Set([...(q.mine ?? []), ...(q.all ?? [])])];
+  const paper = (t) => !/\.(pdf|jpe?g|png)$/i.test(t); q.mine = (q.mine ?? []).filter(paper); q.all = (q.all ?? []).filter(paper); // scanned papers are not work you clock in on
+  const all = [...new Set([...q.mine, ...q.all])];
   $("quickOpts").replaceChildren(...all.map((t) => el("option", { value: t })));
   $("quickChips").replaceChildren(...[...new Set([...(q.mine ?? []).slice(0, 3), ...(q.all ?? [])])].slice(0, 8).map((t) =>
-    el("button", { className: "chip", textContent: t, onclick: () => quickGo(t) })));
+    el("button", { className: `chip${state.clock?.title === t ? " clk-on" : ""}`, textContent: state.clock?.title === t ? `✓ ${t}` : t, title: state.clock?.title === t ? "You're clocked in on this" : "", onclick: () => state.clock?.title === t ? toast(`You're already clocked in on ${t}.`) : quickGo(t) })));
+  const on = !!state.clock; $("quickGo").classList.toggle("clk-on", on && !$("quickTitle").value.trim()); $("quickGo").textContent = on && !$("quickTitle").value.trim() ? "✓ Clocked in" : "▶ Clock in";
 }
 async function quickGo(title) {
   title = (title ?? $("quickTitle").value).trim();
@@ -1049,6 +1056,7 @@ async function quickGo(title) {
   catch (e) { toast(e.message); }
 }
 $("quickGo").onclick = () => quickGo();
+$("quickTitle").addEventListener("input", () => { const on = !!state.clock && !$("quickTitle").value.trim(); $("quickGo").classList.toggle("clk-on", on); $("quickGo").textContent = on ? "✓ Clocked in" : "▶ Clock in"; });
 $("quickTitle").onkeydown = (e) => { if (e.key === "Enter") quickGo(); };
 
 // ---------- Scroll task to task ----------
@@ -1163,6 +1171,7 @@ async function loadBuying() {
     tile("Past the expected date", String(late.length), late.length ? "warn" : ""), tile("Ordered, last 30 days", money(sumTotal(spent))));
   drawBuying(); loadBuyLists(); mats().then((m) => m.buying()).catch(() => {});
 }
+const cell = (k, v, cls = "") => { const c = el("td", { className: cls, textContent: v }); c.dataset.k = k; return c; };
 function drawBuying() {
   const q = $("buyFind").value.trim().toLowerCase();
   const sets = { open: ["Not here yet", buyOpenPO], late: ["Late", buyLate], received: ["Received", (p) => p.status === "received"], all: ["All", () => true] };
@@ -1170,13 +1179,13 @@ function drawBuying() {
     style: buyShow === k ? "border-color:var(--blue);font-weight:600" : "", onclick: () => { buyShow = k; drawBuying(); } })));
   const rows = buyPOs.filter(sets[buyShow][1]).filter((p) => !q || [p.po_number, p.vendor, p.job_number, p.purpose, p.vendor_order_number, buyWho(p)].join(" ").toLowerCase().includes(q));
   if (!rows.length) { $("buyRows").replaceChildren(el("p", { className: "soft", textContent: "No orders here." })); return; }
-  $("buyRows").replaceChildren(el("table", { className: "mtable" },
+  $("buyRows").replaceChildren(el("table", { className: "mtable stack" },
     el("thead", {}, el("tr", {}, ...["Order", "Job", "Total", "Ordered", "Expected", "Status"].map((t) => el("th", { textContent: t })))),
     el("tbody", {}, ...rows.map((p) => el("tr", { onclick: () => openPO(p) },
       el("td", {}, el("b", { textContent: p.po_number }), ` ${p.vendor ?? ""}`, el("div", { className: "soft small", textContent: [buyWho(p), `${p.line_count} item${p.line_count === 1 ? "" : "s"}`].filter(Boolean).join(" · ") })),
-      el("td", { textContent: p.job_number ?? "–" }), el("td", { textContent: money2(p.total) }), el("td", { textContent: fmtDate(p.ordered_at) || "–" }),
-      el("td", { className: buyLate(p) ? "neg" : "", textContent: fmtDate(p.expected_at) || "–" }),
-      el("td", { textContent: buyLate(p) ? `${BUY_STATUS[p.status]}, late` : BUY_STATUS[p.status] ?? p.status }))))));
+      cell("Job", p.job_number ?? "–"), cell("Total", money2(p.total)), cell("Ordered", fmtDate(p.ordered_at) || "–"),
+      cell("Expected", fmtDate(p.expected_at) || "–", buyLate(p) ? "neg" : ""),
+      cell("Status", buyLate(p) ? `${BUY_STATUS[p.status]}, late` : BUY_STATUS[p.status] ?? p.status))))));
 }
 async function openPO(p) {
   $("poTitle").textContent = `${p.po_number} · ${p.vendor ?? ""}`;

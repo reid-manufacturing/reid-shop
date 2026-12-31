@@ -128,8 +128,8 @@ select.multi{height:auto;min-height:38px}
 .clock-sw{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--card,#fff);border-radius:999px;padding:4px 12px 4px 4px;cursor:pointer;font:inherit;font-weight:600}
 .clock-sw .knob{width:34px;height:20px;border-radius:999px;background:#c9ccd3;position:relative;transition:.15s}
 .clock-sw .knob::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
-.clock-sw.on{border-color:var(--c-green);color:var(--c-green)}
-.clock-sw.on .knob{background:var(--c-green)}.clock-sw.on .knob::after{left:16px}
+.clock-sw.on{border-color:#15803d;background:#15803d;color:#fff}.clock-sw.on .soft{color:#e3f7ea}
+.clock-sw.on .knob{background:#0b5a2a}.clock-sw.on .knob::after{left:16px}
 .clock-sw.big-sw{padding:6px 16px 6px 6px;font-size:1.05em}
 .quick{margin-bottom:12px}.quick .chips{margin:8px 0 4px}
 .toast-act{color:inherit;text-decoration:underline;margin-left:6px}
@@ -418,3 +418,9 @@ dialog.iv{width:min(900px,96vw);max-height:94vh;overflow:auto}
 .fd-sec h3{font-size:13px;margin:14px 0 4px;color:var(--soft)}.fd-line{display:flex;align-items:center;gap:8px}
 .fd-row{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;min-height:44px;font:inherit;color:inherit;cursor:pointer;overflow-wrap:anywhere}.fd-row:hover,.fd-row.on{background:light-dark(#e9eefb,#1b2a55)}
 @media(max-width:600px){.find-btn span{display:none}.find-btn{padding:7px 11px}}
+
+.clock.on{background:#15803d;border-color:#15803d;color:#fff}.clock.on .soft{color:#e3f7ea}.clock.on .btn.ghost{background:#fff;color:#14532d;border-color:#fff}.clock .now{overflow-wrap:anywhere}
+.chip.clk-on,.btn.clk-on{background:#15803d;border-color:#15803d;color:#fff}
+.side .who{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin:14px 0 0;padding:12px;border-top:1px solid #ffffff2e;white-space:normal}.side .who #whoName{display:inline;flex:1 1 100%;order:-1;font-weight:600}.side .who button{width:auto;min-height:44px;color:#fff}
+@media (max-width:700px){.chip,.btn{min-height:42px}#clockBar{flex-direction:column;align-items:stretch}#clockBar .row{flex-wrap:nowrap}#clockBar select{flex:1;min-width:0}
+.mtable.stack thead{display:none}.mtable.stack,.mtable.stack tbody{display:block}.mtable.stack tr{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;padding:10px 0;border-top:1px solid var(--line)}.mtable.stack td{display:block;padding:2px 0;border:0;text-align:left}.mtable.stack td:first-child{grid-column:1/-1}.mtable.stack td[data-k]::before{content:attr(data-k) " ";color:var(--soft);font-size:13px}}

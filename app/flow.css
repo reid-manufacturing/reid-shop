@@ -50,3 +50,6 @@
 .tidy:not(.open) .tools>:not(.do-it):not(.tg-more){display:none}.tg-move{width:auto;margin:0;border-radius:999px;font-size:14px;padding:6px 10px}.tg-all{margin:8px 0}.tg-clear{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 @media (max-width:700px){.tg-tiles{grid-template-columns:1fr 1fr}.tg-step label{width:44px;height:44px}.tg-open{min-height:44px}}
 .quick summary{cursor:pointer;font-weight:600}.quick[open] summary{margin-bottom:10px}
+.mj-add{position:relative}.mj-hits{display:grid;gap:4px;margin-top:4px}.mj-hit{display:grid;text-align:left;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:44px;cursor:pointer}.mj-hit:hover,.mj-hit:focus{border-color:var(--blue)}
+.mj-dims{display:grid;grid-template-columns:90px repeat(3,minmax(80px,110px)) minmax(110px,1fr) minmax(110px,1.4fr);gap:8px}.mj-dims label,.mj-top label{margin:4px 0}.mj-bad{border-color:var(--warn)}.mj-btns{flex:none;gap:6px}.mj-go{margin:16px 0;gap:10px}.mj-steps{padding-left:22px;display:grid;gap:8px}
+.mj-file{display:flex;align-items:center;gap:8px}.mj-file .mv-row{flex:1;min-width:0}@media (max-width:700px){.mj-dims{grid-template-columns:1fr 1fr}}

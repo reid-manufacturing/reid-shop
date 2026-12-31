@@ -1,5 +1,5 @@
 // Microvellum: every work order in it, with its products, parts, cut layouts, hardware and edge banding. Read only. (Tyler 12/31/2026)
-export default ({ $, el, fill, rpc, toast, openJob, openTab }) => {
+export default ({ $, el, fill, rpc, toast, openJob, openTab, build }) => {
   const root = $("mv"), BIG = { sheets: 12 }; let d = null, q = "", max = 40, only = "", cur = null, tabNow = "products", tm = 0;
   const num = (n) => Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 }), many = (n, w) => `${num(n)} ${w}${Number(n) === 1 ? "" : "s"}`, plain = (s) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ");
   const day = (t) => (t ? new Date(`${t.slice(0, 10)}T12:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : ""), clock = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -8,8 +8,16 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab }) => {
   const words = (t) => plain(t).trim().split(/\s+/).filter(Boolean), hit = (h, w) => w.every((x) => h.includes(x)), soft = (t) => el("p", { className: "soft", textContent: t });
   const find = el("input", { type: "search", placeholder: "Job, work order or customer", autocomplete: "off", ariaLabel: "Find a work order" }); find.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { q = find.value; max = 40; list(); }, 120); };
 
+  // Job files made here for a person to import.
+  let maker = null, files = null; const mk = async (id, job) => { cur = "file"; try { maker ??= (await import(`./mvjob.js?v=${build}`)).default({ root, el, fill, rpc, toast, inch, back }); await maker.open(id, job); } catch (e) { maker = null; toast(e.message); back(); } };
+  const filesBox = el("div"); async function loadFiles() { try { files = await rpc("mv_files"); } catch { return; } const go = files.can ? el("button", { className: "btn", textContent: "+ Make a job file", onclick: () => mk() }) : null;
+    const f = (x) => el("div", { className: "mj-file" }, el("button", { className: "mv-row", onclick: () => mk(x.id) }, el("span", { className: "mv-m" }, el("b", { textContent: x.name }), el("span", { className: "small soft", textContent: [many(x.n, "piece"), x.by, day(x.at)].filter(Boolean).join(" · ") })), el("span", { className: "small", textContent: x.in_mv ? "✓ In Microvellum" : x.made ? "File made, not imported yet" : "Not finished" })),
+      el("button", { className: "chip", textContent: "Remove", ariaLabel: `Remove ${x.name}`, onclick: async () => { try { await rpc("mv_file_drop", { p_id: x.id }); await loadFiles(); toast("Removed from this list.", { label: "Undo", run: async () => { await rpc("mv_file_drop", { p_id: x.id, p_back: true }); loadFiles(); } }); } catch (e) { toast(e.message); } } }));
+    fill(filesBox, go, files.files?.length ? el("details", { className: "card", open: files.files.some((x) => !x.in_mv) }, el("summary", {}, el("b", { textContent: `Job files made here (${files.files.length})` })), ...files.files.map(f)) : null); }
+
   async function load(id) {
     if (id) return open(id);
+    if (cur === "file") return; loadFiles();
     if (!d && !cur) fill(root, el("h2", { textContent: "Microvellum" }), soft("Loading…"));
     d = await rpc("mv_list"); for (const o of d.orders) o.k = plain([o.name, o.job, o.job_name].filter(Boolean).join(" ")); if (!cur) list();
   }
@@ -19,7 +27,7 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab }) => {
     cur = null; const w = words(q), m = d.orders.filter((o) => hit(o.k, w)), F = [["", "All", () => true], ["job", "On a job", (o) => o.job], ["no", "No job number", (o) => !o.job]], s = m.filter(F.find((f) => f[0] === only)[2]); top.textContent = status();
     fill(chips, ...F.map(([k, t, f]) => el("button", { className: `chip${only === k ? " on" : ""}`, ariaPressed: String(only === k), textContent: `${t} (${m.filter(f).length})`, onclick: () => { only = k; max = 40; list(); } })));
     fill(box, ...s.slice(0, max).map(row), s.length ? null : soft("Nothing matches that."), s.length > max ? el("button", { className: "btn ghost", textContent: `Show more (${s.length - max} left)`, onclick: () => { max += 60; list(); } }) : null);
-    if (!root.contains(box)) fill(root, el("h2", { textContent: "Microvellum" }), top, find, chips, box);
+    if (!root.contains(box)) fill(root, el("h2", { textContent: "Microvellum" }), top, filesBox, find, chips, box);
   }
   const row = (o) => el("button", { className: "mv-row", onclick: () => open(o.id) }, el("span", { className: "mv-m" }, el("b", { textContent: o.name || o.id }), el("span", { className: "small soft", textContent: o.job ? `${o.job} ${o.job_name ?? ""}` : "No job number in the name" })),
     el("span", { className: "small mv-n", textContent: [o.products && many(o.products, "product"), o.parts && many(o.parts, "part")].filter(Boolean).join(", ") }), el("span", { className: "small soft mv-t", textContent: day(o.made) }));
@@ -28,7 +36,7 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab }) => {
     cur = id; tabNow = "products"; fill(root, el("button", { className: "link", textContent: "‹ All work orders", onclick: back }), soft("Loading…")); scrollTo(0, 0);
     try { const o = await rpc("mv_order", { p_id: id }); if (cur !== id) return; if (!o) throw new Error("That work order isn't here."); show(o); } catch (e) { toast(e.message); back(); }
   }
-  const back = () => { cur = null; if (d) list(); else load().catch((e) => toast(e.message)); };
+  const back = () => { cur = null; if (d) { loadFiles(); list(); } else load().catch((e) => toast(e.message)); };
   function show(o) {
     let layout = null, f = ""; const body = el("div"), tabs = el("div", { className: "chips" }), T = [["products", `Products (${o.products.length})`], ["parts", `Parts (${o.parts.length})`], ["sheets", "Sheets"], ["hardware", `Hardware (${o.hardware.length})`], ["edge", `Edge banding (${o.edge.length})`]];
     const search = el("input", { type: "search", placeholder: "Find in this work order", autocomplete: "off", ariaLabel: "Find in this work order" }); search.oninput = () => { f = search.value; draw(); };
@@ -60,6 +68,6 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab }) => {
     const k = s.p.filter((p) => !p[5]).length; return el("figure", { className: "mv-sheet" }, v, el("figcaption", {}, el("b", { textContent: s.n }), el("span", { className: "small soft", textContent: [`${inch(s.l)} × ${inch(s.w)}`, many(k, "piece"), s.y ? `${Math.round(s.y * 100)}% used` : "", s.f && `file ${s.f}`].filter(Boolean).join(" · ") })));
   }
   // On a job's page: its Microvellum work orders, if it has any.
-  async function job(at, id) { if (!at) return; fill(at); const r = await rpc("mv_list", { p_job: id }); if (!at.isConnected || !r?.orders?.length) return; const go = (o) => { const b = row(o); b.onclick = () => { at.closest("dialog")?.close(); cur = o.id; openTab(); open(o.id); }; return b; }; fill(at, el("details", { className: "card" }, el("summary", {}, el("b", { textContent: `In Microvellum (${many(r.orders.length, "work order")})` })), ...r.orders.map(go))); }
+  async function job(at, id) { if (!at) return; fill(at); const r = await rpc("mv_list", { p_job: id }); if (!at.isConnected) return; const mkBtn = r?.can_make ? el("button", { className: "chip", textContent: "+ Make a Microvellum job file", onclick: async () => { try { const j = (await rpc("jobs_list", { p_all: true })).find((x) => x.id === id); at.closest("dialog")?.close(); cur = "file"; openTab(); mk(null, j); } catch (e) { toast(e.message); } } }) : null; if (!r?.orders?.length) return fill(at, mkBtn); const go = (o) => { const b = row(o); b.onclick = () => { at.closest("dialog")?.close(); cur = o.id; openTab(); open(o.id); }; return b; }; fill(at, el("details", { className: "card" }, el("summary", {}, el("b", { textContent: `In Microvellum (${many(r.orders.length, "work order")})` })), ...r.orders.map(go)), mkBtn); }
   return { load, open, job };
 };

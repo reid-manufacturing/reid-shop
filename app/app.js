@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zh";
+const BUILD = "20261230zi";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -509,6 +509,17 @@ async function loadNeeds() {
   more.onclick = async () => { more.disabled = true; try { const x = await rpc("needs_you", { p_find: needFind, p_skip: box.childElementCount - 1 }); if (me === needRun) { more.remove(); box.append(...x.approve.map((t) => taskCard(t, { showWho: true }))); x.approve.length ? left() : null; } } catch (e) { toast(e.message); } more.disabled = false; };
 }
 
+// ---------- What Claude cleared off the list, with why, and one tap to put it back ----------
+const CLEARED = { handled: "Already handled", repeat: "Same as another", notice: "Just a notice" };
+async function loadCleared(skip = 0) {
+  const box = $("needCleared"), d = await rpc("tasks_cleared", { p_skip: skip });
+  $("needClearedSum").textContent = `Cleared by Claude (${d.n})`;
+  const rows = d.rows.map((t) => { const c = el("div", { className: "card" }, el("div", { className: "row between" }, el("b", { textContent: t.title }), el("button", { className: "chip", textContent: "Put it back", onclick: async (e) => { e.target.disabled = true; try { await rpc("task_put_back", { p_task: t.id }); c.remove(); toast("Back on the list."); loadNeeds(); } catch (x) { e.target.disabled = false; toast(x.message); } } })),
+    el("div", { className: "soft small", textContent: `${CLEARED[t.kind] ?? "Cleared"} · ${t.why}${t.same_as ? ` · kept: ${t.same_as}` : ""} · ${when(t.at)}` })); return c; });
+  if (!skip) box.replaceChildren(...(rows.length ? rows : [el("p", { className: "soft", textContent: "Nothing cleared yet." })])); else box.append(...rows);
+  const n = skip + d.rows.length; if (n < d.n) { const m = el("button", { className: "chip", textContent: `Show more (${d.n - n})`, onclick: () => { m.remove(); loadCleared(n).catch((x) => toast(x.message)); } }); box.append(m); }
+}
+$("needClearedBox").ontoggle = (e) => { if (e.target.open) loadCleared().catch((x) => toast(x.message)); };
 let needWait = null; $("needFind").oninput = (e) => { needFind = e.target.value; clearTimeout(needWait); needWait = setTimeout(() => loadNeeds().catch((x) => toast(x.message)), 300); };
 
 // ---------- Permissions (Tyler 12/27): what I can use, what's blocked, ask for it; owners allow it or say no. ----------

@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zh">
+<meta name="build" content="20261230zi">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zh">
-<link rel="stylesheet" href="jobs.css?v=20261230zh">
-<link rel="stylesheet" href="comm.css?v=20261230zh">
+<link rel="stylesheet" href="app.css?v=20261230zi">
+<link rel="stylesheet" href="jobs.css?v=20261230zi">
+<link rel="stylesheet" href="comm.css?v=20261230zi">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -166,7 +166,8 @@
     <div id="needPermsWrap" hidden><h2>Asking for permission</h2><div id="needPerms"></div></div>
     <h2>Questions waiting on you</h2><div id="needAsks"></div>
     <h2>New to you</h2><div id="needNew"></div>
-    <div id="needApproveWrap"><h2>Claude's picks to approve</h2><p id="needHowMany" class="soft small"></p><input id="needFind" type="search" placeholder="Find one" aria-label="Find a task to approve" autocomplete="off" hidden><div id="needApprove"></div></div>
+    <div id="needApproveWrap"><h2>Claude's picks to approve</h2><p id="needHowMany" class="soft small"></p><input id="needFind" type="search" placeholder="Find one" aria-label="Find a task to approve" autocomplete="off" hidden><div id="needApprove"></div>
+      <details id="needClearedBox"><summary id="needClearedSum">Cleared by Claude</summary><p class="soft small">Claude takes a pick off the list when a later email shows it was handled, when it is a repeat, or when it was only a notice. Nothing is deleted.</p><div id="needCleared"></div></details></div>
   </section>
 
   <section id="msgs" hidden>
@@ -756,6 +757,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zh"></script>
+<script type="module" src="app.js?v=20261230zi"></script>
 </body>
 </html>

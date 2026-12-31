@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zt">
+<meta name="build" content="20261230zu">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zt">
-<link rel="stylesheet" href="jobs.css?v=20261230zt">
-<link rel="stylesheet" href="quick.css?v=20261230zt">
-<link rel="stylesheet" href="day.css?v=20261230zt">
-<link rel="stylesheet" href="flow.css?v=20261230zt">
-<link rel="stylesheet" href="comm.css?v=20261230zt">
-<link rel="stylesheet" href="cab.css?v=20261230zt">
-<link rel="stylesheet" href="worth.css?v=20261230zt">
+<link rel="stylesheet" href="app.css?v=20261230zu">
+<link rel="stylesheet" href="jobs.css?v=20261230zu">
+<link rel="stylesheet" href="quick.css?v=20261230zu">
+<link rel="stylesheet" href="day.css?v=20261230zu">
+<link rel="stylesheet" href="flow.css?v=20261230zu">
+<link rel="stylesheet" href="comm.css?v=20261230zu">
+<link rel="stylesheet" href="cab.css?v=20261230zu">
+<link rel="stylesheet" href="worth.css?v=20261230zu">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -69,6 +69,7 @@
   <button data-tab="kanban" id="kanbanTab" hidden title="Kanban"><svg viewBox="0 0 24 24"><path d="M4 4h16v16H4zM4 9h16M8 13h4M8 16.500h7M16 12.500h.01"/></svg><span class="lbl">Kanban</span></button>
   <button data-tab="pulls" id="pullsTab" hidden title="Hardware pulls"><svg viewBox="0 0 24 24"><path d="M9 4h6v3H9zM9 5.500H5V21h14V5.500h-4M8.500 13l2 2 4.500-4.500"/></svg><span class="lbl">Hardware pulls</span></button>
   <button data-tab="supply" title="Supply labels"><svg viewBox="0 0 24 24"><path d="M3 12V4h8l10 10-8 8zM7.500 8.500h.01"/></svg><span class="lbl">Supply labels</span></button>
+  <button data-tab="mv" title="Microvellum"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM3 11h10M13 5v14M13 14h8"/></svg><span class="lbl">Microvellum</span></button>
   <button data-tab="hardware" title="Hardware lookup"><svg viewBox="0 0 24 24"><path d="M10.500 17a6.500 6.500 0 1 0 0-13 6.500 6.500 0 0 0 0 13zM15.500 15.500L21 21M8 10.500h5M10.500 8v5"/></svg><span class="lbl">Hardware lookup</span></button>
   </div>
   <div class="grp" data-grp="lists"><button class="gname" title="See everything in Lists"><span>Lists</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-lists" aria-label="Fold Lists"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
@@ -291,6 +292,7 @@
     <button id="invMore" class="btn ghost" hidden>Show more</button>
   </section>
 
+  <section id="mv" hidden></section>
   <section id="hardware" hidden></section>
   <section id="lists" hidden></section>
   <section id="cabinet" hidden></section>
@@ -483,6 +485,7 @@
   <div class="prog wide"><div id="jBar"></div></div>
   <div id="jBarText" class="soft small"></div>
   <div id="jCatch"></div>
+  <div id="jMv"></div>
   <div id="jStory" class="st"></div>
   <div id="jMoney"></div>
   <div id="jPlan"></div>
@@ -783,6 +786,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zt"></script>
+<script type="module" src="app.js?v=20261230zu"></script>
 </body>
 </html>

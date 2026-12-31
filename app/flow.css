@@ -33,3 +33,12 @@
 .st-pics{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.st-pic{width:92px;height:92px;padding:0;border:0;border-radius:8px;overflow:hidden;background:#8882;cursor:pointer}.st-pic img{width:100%;height:100%;object-fit:cover}.st-files{display:flex;flex-direction:column;align-items:flex-start;gap:4px}.st-todo{margin:4px 0 0;padding-left:18px;font-size:14px}.st-maybe{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
 .cl-jobs{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:4px}.cl-job{display:inline-flex;gap:8px;flex-wrap:wrap}
 .say-row{margin:4px 0}.say.live{background:#c0392b;color:#fff;border-color:#c0392b}.chip.do-it{border-color:var(--accent);font-weight:600}body:not(.own) .do-it{display:none}
+
+/* Microvellum */
+.mv-row{display:flex;gap:4px 14px;align-items:center;flex-wrap:wrap;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:6px 0;color:var(--ink);font:inherit;cursor:pointer}
+.mv-row:hover{border-color:var(--blue)}.mv-m{flex:1 1 220px;min-width:0;display:grid;overflow-wrap:anywhere}.mv-n{flex:0 1 auto}.mv-t{min-width:92px;text-align:right}
+.mv-prod,.mv-run{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:6px 0}.mv-prod summary,.mv-run summary{cursor:pointer;overflow-wrap:anywhere}.mv-prod summary>span,.mv-run summary>span{display:block}
+.mv-part{display:grid;gap:1px;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.mv-sheets{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));gap:16px;margin-top:10px}.mv-sheets>.mv-more{grid-column:1/-1;justify-self:start}
+.mv-sheet{margin:0;min-width:0}.mv-sheet svg{display:block;width:100%;height:auto}.mv-sheet figcaption{display:grid;overflow-wrap:anywhere;margin-top:4px}
+.mv-board{fill:light-dark(#e9e2d4,#2a3350);stroke:light-dark(#8a7f68,#5a688f);stroke-width:.3}.mv-piece{fill:light-dark(#fff,#13224c);stroke:light-dark(#2457c5,#8fb3ff);stroke-width:.25}.mv-scrap{fill:none;stroke:light-dark(#8a7f68,#5a688f);stroke-width:.2;stroke-dasharray:1 1}.mv-sheet text{fill:var(--ink)}

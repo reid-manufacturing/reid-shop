@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zq";
+const BUILD = "20261230zr";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -46,7 +46,7 @@ async function start() {
   let trouble = null; for (let i = 0; i < 4; i++) { try { state.me = await rpc("portal_link_me"); trouble = null; break; } catch (e) { trouble = e; await new Promise((r) => setTimeout(r, 1500 * (i + 1))); } }
   if (trouble) { show("signin"); $("signinMsg").textContent = "The app can't reach the database right now. Your sign-in is fine. Wait a minute, then refresh the page."; show("signOut"); return; }
   if (!state.me) { show("signin"); $("signinMsg").textContent = "You're signed in, but your account isn't set up in Reid's system yet. Ask Tyler."; show("signOut"); return; }
-  $("whoName").textContent = state.me.name; show("signOut"); show("tabs"); show("menuBtn"); document.body.classList.add("has-side"); sideStart(); import(`./es.js?v=${BUILD}`).then((m) => m.start()).catch(() => {});
+  meBig(state.me); $("whoName").textContent = state.me.name; show("signOut"); show("tabs"); show("menuBtn"); document.body.classList.add("has-side"); sideStart(); import(`./es.js?v=${BUILD}`).then((m) => m.start()).catch(() => {});
   show("leadTab", !!state.me.lead);
   myTabs();
   state.people = await rpc("people_list");
@@ -68,6 +68,13 @@ let acctLinks = [], acctMe = null;
 const dueN = (n) => { $("dueN").textContent = n; show("dueN", n > 0); };
 const acctTabs = () => (rpc("calls_can").then((x) => show("callsTab", x === true)).catch(() => {}), rpc("acct_home")).then((r) => { acctMe = r; deskStart(); for (const t of ["money", "owed", "bills", "pay"]) show(`${t}Tab`, !!r?.money); for (const t of ["bank", "profit", "worth", "ledger", "dcheck"]) show(`${t}Tab`, !!r?.books); show("cashTab", !!(r?.money && r?.books)); show("dueTab", !!r?.money); if (r?.money) rpc("due_count").then(dueN).catch(() => {}); show("commTab", !!r?.owner); show("healthTab", !!r?.owner); show("weborderTab", !!r?.owner); for (const t of ["books", "reports"]) show(`${t}Tab`, !!(r?.money || r?.books));
   acctLinks = r?.links ?? []; if (r?.comm) { $("commTab").querySelector(".lbl").textContent = r.comm; $("commTab").title = r.comm; } const n = $("dcheckTab").querySelector(".count"); n.textContent = r?.flags ?? 0; n.hidden = !r?.flags; if (curTab === "cat") drawCat(); if (["books", "reports"].includes(curTab)) refresh(); }).catch(() => {});
+// The big name on top, so nobody works under somebody else's sign-in by mistake (Tyler 12/31/2026). Each person keeps their own color.
+const meBig = (me) => {
+  const w = String(me.name ?? "").trim().split(/\s+/), last = w.length > 1 ? w.at(-1) : ""; let h = 0; for (const c of String(me.id ?? me.name)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  document.documentElement.style.setProperty("--me", `hsl(${[8, 185, 95, 265, 35, 215, 335, 150][h % 8]} 65% 36%)`);
+  fill($("meBig"), el("span", { className: "me-dot", ariaHidden: "true", textContent: (w[0]?.[0] ?? "") + (last[0] ?? "") }), el("span", { className: "me-nm" }, w[0] ?? "", last ? el("span", { className: "me-ln", textContent: ` ${w.slice(1).join(" ")}` }) : null, last ? el("span", { className: "me-li", textContent: ` ${last[0]}.` }) : null));
+  $("meBig").title = `Signed in as ${me.name}`; $("meBig").hidden = false; document.body.classList.add("has-me");
+};
 // Something the app depends on stopped: why, and what to do. Clears itself when it's fixed. 12/31/2026
 const alertBar = async () => {
   const A = await rpc("alerts_mine").catch(() => null); if (!Array.isArray(A)) return; let hid = {}; try { hid = JSON.parse(localStorage.getItem("reidAlertsHid") ?? "{}"); } catch { /* start over */ }

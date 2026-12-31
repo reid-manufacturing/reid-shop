@@ -113,7 +113,7 @@ const A = [
 ];
 
 // ---------- never touched: what people named or wrote ----------
-const SKIP = "script,style,textarea,video,svg,#esBtn,.es-btn,#whoName,#cbPanel,#cbOpen,.dk,.dk-open,.count,#lblBody,.jf-body," + // the Claude chat, box labels that get printed, notes
+const SKIP = "script,style,textarea,video,svg,#esBtn,.es-btn,#whoName,#meBig,#cbPanel,#cbOpen,.dk,.dk-open,.count,#lblBody,.jf-body," + // the Claude chat, box labels that get printed, notes
   "#stations .bd-open>b,.scan-ok>b+div:not(:last-child),#stations .st-pick .row>span,.st-people b,.st-on>span," +
   ".ck-tile>b,.ck-tile.on>span:nth-of-type(1),.ck-on b,.ck-list .bd-card>b,.in-item b,.ck-t tbody th,#clock details .row.wrap>b," +
   "#board .bd-open>b,.bd-mini>.bd-open>b,.bd-mini>b,.bd-mini>b+.soft,.wl-c>b,.wl-c>b+div," +

@@ -4,17 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zl">
+<meta name="build" content="20261230zm">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zl">
-<link rel="stylesheet" href="jobs.css?v=20261230zl">
-<link rel="stylesheet" href="day.css?v=20261230zl">
-<link rel="stylesheet" href="flow.css?v=20261230zl">
-<link rel="stylesheet" href="comm.css?v=20261230zl">
-<link rel="stylesheet" href="cab.css?v=20261230zl">
-<link rel="stylesheet" href="worth.css?v=20261230zl">
+<link rel="stylesheet" href="app.css?v=20261230zm">
+<link rel="stylesheet" href="jobs.css?v=20261230zm">
+<link rel="stylesheet" href="quick.css?v=20261230zm">
+<link rel="stylesheet" href="day.css?v=20261230zm">
+<link rel="stylesheet" href="flow.css?v=20261230zm">
+<link rel="stylesheet" href="comm.css?v=20261230zm">
+<link rel="stylesheet" href="cab.css?v=20261230zm">
+<link rel="stylesheet" href="worth.css?v=20261230zm">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -45,6 +46,7 @@
   <div class="grp" data-grp="shop"><button class="gname" title="See everything in Shop"><span>Shop</span></button><button class="gfold" aria-expanded="true" aria-controls="gb-shop" aria-label="Fold Shop"><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button></div>
   <div class="gbox" id="gb-shop">
   <button data-tab="sales" id="salesTab" hidden title="Leads and quotes"><svg viewBox="0 0 24 24"><path d="M5 3h10l4 4v14H5zM15 3v4h4M12 9v8M14.500 10.500h-4a1.300 1.300 0 0 0 0 2.700h3a1.300 1.300 0 0 1 0 2.700h-4"/></svg><span class="lbl">Leads and quotes</span> <span id="salesN" class="count" hidden></span></button>
+  <button data-tab="weborder" id="weborderTab" hidden title="Website order test"><svg viewBox="0 0 24 24"><path d="M3 5h18v12H3zM8 21h8M12 17v4M8 11l2.500 2.500L16 8"/></svg><span class="lbl">Website order test</span></button>
   <button data-tab="jobs" title="Jobs"><svg viewBox="0 0 24 24"><path d="M3 7h6l2 2h10v11H3z"/></svg><span class="lbl">Jobs</span></button>
   <button data-tab="photos" title="Job photos"><svg viewBox="0 0 24 24"><path d="M4 7h4l2-3h4l2 3h4v13H4zM12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/></svg><span class="lbl">Job photos</span></button>
   <button data-tab="flow" title="Job flow"><svg viewBox="0 0 24 24"><path d="M3 7h18M3 17h18M6 5v4M12 5v4M18 5v4M9 14h5l3 3-3 3H9z"/></svg><span class="lbl">Job flow</span></button>
@@ -120,6 +122,7 @@
   <section id="installs" hidden></section>
   <section id="clock" hidden></section>
   <section id="sales" hidden></section>
+  <section id="weborder" hidden></section>
   <section id="board" hidden></section>
   <section id="day" hidden></section>
   <section id="photos" hidden></section>
@@ -773,6 +776,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zl"></script>
+<script type="module" src="app.js?v=20261230zm"></script>
 </body>
 </html>

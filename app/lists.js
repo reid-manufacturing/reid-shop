@@ -22,7 +22,9 @@ export default ({ $, el, fill, rpc, toast, money2, fmtDate, openPart, openCard }
     fill(tree, ...top.flatMap((l) => [row(l), ...(opened.has(l.k) ? (kids.get(l.k) ?? []).map((s) => row(s, 1)) : [])]));
     fill(jump, ...top.flatMap((l) => [el("option", { value: l.k, textContent: l.n, selected: cur === l.k }), ...(kids.get(l.k) ?? []).map((s) => el("option", { value: s.k, textContent: `\u2003${s.n} (${n[s.k] ?? 0})`, selected: cur === s.k }))]));
   }
-  const pic = (x) => el("span", { className: "ml-pic" }, thumbs.get(x.f) ? el("img", { src: thumbs.get(x.f), alt: "" }) : el("span", { className: "soft small", textContent: x.f ? "" : "No photo yet" }));
+  // Products we sell have no photos, so they get a drawing that says it's a drawing.
+  const drawing = (part, box) => { import(`./drawcab.js${new URL(import.meta.url).search}`).then((m) => { box.innerHTML = m.draw(part); box.classList.add("qq-pic"); }).catch(() => {}); return box; }, sold = (p) => /^MV /.test(p ?? "");
+  const pic = (x) => !x.f && sold(x.p) ? drawing(x.p, el("span", { className: "ml-pic" })) : el("span", { className: "ml-pic" }, thumbs.get(x.f) ? el("img", { src: thumbs.get(x.f), alt: "" }) : el("span", { className: "soft small", textContent: x.f ? "" : "No photo yet" }));
   const tidy = (n, ...nums) => { const m = n.match(/^(.*\S)\s*\[([^\]]+)\]\s*$/); return m && nums.some((v) => v && tight(v) === tight(m[2])) ? m[1] : n; }; // the number is on its own line
   const card = (x) => { const p = pic(x); if (x.f) p.dataset.f = x.f; return el("button", { className: "ml-card", onclick: () => open(x.i) }, p, el("span", { className: "ml-in" }, el("b", { textContent: tidy(x.n, x.m, x.p) }), el("span", { className: "small", textContent: x.m || x.p || "No part number" }), el("span", { className: "small soft", textContent: [x.b, x.v && x.v !== x.b ? x.v : null].filter(Boolean).join(" · ") || "No supplier yet" }), el("span", { className: "row between small" }, el("b", { textContent: price(x) }), x.ck ? el("span", { className: "pill ml-warn", textContent: "Needs a look" }) : x.q > 0 ? el("span", { className: "soft", textContent: `${x.q} here` }) : null))); };
   function draw() {
@@ -65,7 +67,7 @@ export default ({ $, el, fill, rpc, toast, money2, fmtDate, openPart, openCard }
   }
   function photo(i) {
     const file = el("input", { type: "file", accept: "image/*", style: "display:none", onchange: async (e) => { const f = e.target.files[0]; if (!f) return; try { toast("Saving the photo…"); await save({ op: "photo", id: i.id, ...(await shrink(f)) }, "Photo saved. It shows everywhere this part is used."); } catch (x) { say(x); } } });
-    return el("div", { className: "ml-photo" }, i.photo ? el("img", { src: i.photo, alt: i.photo_what || i.name }) : el("div", { className: "ml-none soft", textContent: "No photo yet" }), i.photo_note ? el("p", { className: "small ml-note", textContent: i.photo_note }) : null, i.photo_from ? el("p", { className: "small soft", textContent: `Photo from ${i.photo_from}` }) : null,
+    return el("div", { className: "ml-photo" }, i.photo ? el("img", { src: i.photo, alt: i.photo_what || i.name }) : sold(i.part) ? drawing(i.part, el("div", {})) : el("div", { className: "ml-none soft", textContent: "No photo yet" }), i.photo_note ? el("p", { className: "small ml-note", textContent: i.photo_note }) : null, i.photo_from ? el("p", { className: "small soft", textContent: `Photo from ${i.photo_from}` }) : null,
       d.can_edit ? el("div", { className: "row" }, file, btn(i.photo ? "Change photo" : "Add a photo", async () => file.click()), i.photo ? btn("Wrong photo", () => save({ op: "bad_photo", id: i.id }, "Took it off. It won't come back by itself.")) : null) : null);
   }
   function places(i) {

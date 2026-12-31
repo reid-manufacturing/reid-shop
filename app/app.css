@@ -410,3 +410,11 @@ dialog.iv{width:min(900px,96vw);max-height:94vh;overflow:auto}
 @media (max-width:760px){.ml-wrap,.ml-two{grid-template-columns:minmax(0,1fr)}.ml-tree{display:none}.ml-jump{display:block;width:100%;margin-bottom:10px}.ml-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.ml-pic{height:110px}.ml-pic img{max-height:94px}.ml-place{grid-template-columns:minmax(0,1fr) auto}.ml-place>.row{grid-column:1/-1}}
 @media (max-width:760px){.ml-place{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}.ml-place .pill{white-space:nowrap}}
 .ml-warn{background:#f59e0b;color:#111}.ml-good{background:var(--ok);color:#fff}
+/* Find anything */
+.find-btn{margin-left:auto;display:flex;align-items:center;gap:8px;min-height:40px;background:#ffffff1f;color:#fff;border:1px solid #ffffff59;border-radius:9px;padding:7px 14px;font:inherit;cursor:pointer}.find-btn[hidden]{display:none}.find-btn svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.find-btn:not([hidden])+.scan-btn{margin-left:8px}
+.find-dlg{width:min(680px,calc(100vw - 24px));max-height:86vh;margin:6vh auto auto;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);padding:14px 16px}.find-dlg::backdrop{background:#0008}
+.find-dlg .row{gap:10px;flex-wrap:nowrap}.find-dlg #findBox{flex:1;min-width:0;font-size:18px;min-height:46px}
+.fd-sec h3{font-size:13px;margin:14px 0 4px;color:var(--soft)}.fd-line{display:flex;align-items:center;gap:8px}
+.fd-row{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;min-height:44px;font:inherit;color:inherit;cursor:pointer;overflow-wrap:anywhere}.fd-row:hover,.fd-row.on{background:light-dark(#e9eefb,#1b2a55)}
+@media(max-width:600px){.find-btn span{display:none}.find-btn{padding:7px 11px}}

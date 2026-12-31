@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zf";
+const BUILD = "20261230zg";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -59,7 +59,7 @@ async function start() {
   navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) { const u = new URL(e.data.open, location.href); location.hash = u.hash; } });
   if (localStorage.getItem("reidBig") === "1") document.body.classList.add("big-ui");
   const go = sessionStorage.getItem("reidGo"); sessionStorage.removeItem("reidGo"); if (go && location.hash.length < 2) history.replaceState(null, "", location.pathname + go);
-  openFromLink(); show("scanBtn");
+  openFromLink(); show("scanBtn"); show("findBtn");
   show("cbOpen", !desk);
 }
 
@@ -1688,6 +1688,13 @@ async function scanGot(raw) {
   $("scanMsg").textContent = `I don't know "${t.slice(0, 60)}". Try the kanban card or bin label${/^https?:/i.test(t) ? "" : ", or search for it in Inventory"}.`;
 }
 $("scanBtn").onclick = () => openScan();
+// ---------- Find anything ----------
+let fdMod = null; const fd = () => (fdMod ??= import(`./find.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc,
+  screens: () => [...document.querySelectorAll("#tabs .gbox button:not([hidden])")].map((b) => ({ name: b.querySelector(".lbl").textContent, about: ABOUT[b.dataset.list ? `list_${b.dataset.list}` : b.dataset.tab ?? "chart"] ?? "", open: () => b.click() })),
+  go: (k, r) => Promise.resolve(({ job: () => { tab("jobs"); return openJob(r.id); }, wo: () => board().then((b) => b.open(r.id)), task: () => openTask(r.id), mat: () => { tab("lists"); return ml().then((s) => s.open(r.id)); }, kanban: () => kbCard(r.id), po: () => tab("buying"),
+    lead: async () => { tab("sales"); return (await sales()).open(r.id); }, txn: () => openTxn(r.id), vendor: () => $("billsTab").hidden ? null : tab("bills"), file: () => tab("cabinet").then(() => cab()).then((c) => c.openFile(r.id)), howto: async () => { await tab("howto"); (await howM()).show(r.t); } })[k]?.()).catch((e) => toast(e.message)) })).catch((e) => { fdMod = null; toast("Search didn't load. Refresh and try again."); throw e; }));
+$("findBtn").onclick = () => fd().then((f) => f.open()).catch(() => {});
+document.addEventListener("keydown", (e) => { if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || !state.me || document.querySelector("dialog[open]") || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName) || e.target.isContentEditable) return; e.preventDefault(); $("findBtn").click(); });
 $("puScan").onclick = () => openScan("pull");
 $("scanClose").onclick = () => $("scanDlg").close();
 $("scanDlg").addEventListener("close", scanStop);

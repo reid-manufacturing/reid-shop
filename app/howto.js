@@ -14,5 +14,5 @@ export default ({ $, el, fill, rpc, toast, sales, goTab, tabs }) => {
   async function forTab(t) { const S = await sales(), h = (await get()).find((x) => x.screen === t); if (!h) return goTab("howto"); const p = S.pop(`How to: ${h.title}`, "mini"); p.body.append(body(S, h, () => p.d.close())); }
   function edit(S, h) { const t = S.inp({ value: h?.title ?? "", maxLength: 200 }), b = el("textarea", { rows: 9, value: lines(h?.body).join("\n"), placeholder: "One step on each line" }), v = S.inp({ value: h?.video_url ?? "", placeholder: "https://…" }), n = S.inp({ placeholder: "Optional", maxLength: 200 });
     S.form(h ? "Improve the how-to" : "New how-to", [S.lab("Title", t), S.lab("Steps, one on each line", b), S.lab("Video link (optional)", v), h ? S.lab("What did you change?", n) : null], "Save", async () => { if (!b.value.trim()) throw new Error("Type the steps first."); await rpc("sop_save", { p: { id: h?.id ?? "", title: t.value, body: b.value, video_url: v.value, note: n.value } }); L = null; if (!$("howto").hidden) await load(); return "Saved. Everyone sees it now."; }); }
-  return { load, forTab };
+  return { load, forTab, show: async (t) => { find = t; draw(await sales()); } };
 };

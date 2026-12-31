@@ -342,7 +342,7 @@ function jobLineRow(l, v, showWhere) {
   const where = showWhere && v ? el("div", { className: "where", textContent: `Usually from ${vName(v)}` }) : null;
   return el("label", { className: `job-line${l.got ? " got" : ""}${l.skip ? " off" : ""}` }, cb,
     el("div", {}, el("div", { textContent: l.description }),
-      el("div", { className: "pn" }, [l.part || "no part #", l.pack].filter(Boolean).join(" · "), " ", stockTag(l)),
+      el("div", { className: "pn" }, [l.part ? `${l.part}${v && partFor(l, v) !== l.part ? ` (this store: ${partFor(l, v)})` : ""}` : "no part #", l.pack, l.store_guess ? "store not on the takeoff" : null].filter(Boolean).join(" · "), " ", stockTag(l)),
       l.already_on_po ? el("div", { className: "had", textContent: `Already on ${l.already_on_po.pos.join(", ")} (${l.already_on_po.qty})` }) : null,
       l.history ? el("div", { className: "pn", textContent: `Usually ${l.history.usual || l.history.last?.vendor}${l.history.last?.unit_cost ? ` · ${money(l.history.last.unit_cost)}` : ""}${l.history.last?.at ? ` on ${dShort(l.history.last.at)}` : ""}${l.moved_from ? ` (takeoff says ${l.moved_from})` : ""}` }) : null,
       where, stat, cheaperHint(l) ? el("div", { className: "cheap", textContent: cheaperHint(l) }) : null, listFitTag(l)),
@@ -567,6 +567,39 @@ async function ensureSignedIn(v) {
 }
 // mode "part": this store's own part numbers (Quick Order). mode "search": another store's items, exact matches only.
 function fillStore(v, mode) { return new Promise((res) => fillStore0(v, mode, res)); }
+// Fast fill (12/30, tried on the real site with a real job list): Richelieu's Quick order page takes the whole list at once.
+// It remembers the form between visits and ADDS to it, so this only goes ahead when the form is empty and reads zero.
+// One bad part number blocks the whole add, so bad rows are blanked first. Anything unexpected -> nothing is added and the slower way runs.
+const QUICK = { "richelieu.com": "https://www.richelieu.com/us/en/produit/modeRapide/index.php" };
+async function quickFill(v, lines, dom) {
+  const url = QUICK[dom], t = await activeTab(); if (!url || !t?.id || lines.length < 2) return null;
+  const run = ++tkRun, off = () => run !== tkRun, code = (l) => partFor(l, v).trim();
+  if (lines.some((l) => !/^[\w.\/-]{3,30}$/.test(code(l)) || !(l.buy_qty > 0))) return null;
+  const look = async () => { try { const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutSnapshotInTab }); return result; } catch (_) { return null; } };
+  const act = async (a) => { try { const [{ result }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: checkoutActInTab, args: [a] }); return !!result?.length && result.every((x) => x.ok); } catch (_) { return false; } };
+  const btn = (p, re) => p.items.find((i) => i.kind === "button" && re.test(i.label.trim()));
+  const total = (p) => { const m = p?.text.match(/Merchandise total \(([\d,]+) items?\)/i); return m ? Number(m[1].replace(/,/g, "")) : null; };
+  tkTab = t.id; show("taskStop"); tkLog(`Putting ${lines.length} items on ${siteName()}'s Quick order page…`, true);
+  await chrome.tabs.update(t.id, { url }); await waitForTab(t.id, 12000); if (off()) return "stop";
+  let p = await look(); const paste = p?.items.find((i) => i.kind === "text" && /copyPaste|copy-paste/i.test(i.label));
+  const used = p?.items.some((i) => i.kind === "text" && /^(product #|qte_)/i.test(i.label) && i.value) || /does not exist|enter a quantity|must be a multiple/i.test(p?.text || "");
+  if (!paste || total(p) !== 0 || used) { if (used || total(p)) tkLog("Someone left items on the Quick order page, so I'll add these one at a time instead."); return null; }
+  if (!(await act([{ n: paste.n, do: "fill", value: lines.map((l) => `${code(l)};${Math.round(l.buy_qty)}`).join(";") }]))) return null;
+  const imp = btn(p, /^import$/i); if (!imp || !(await act([{ n: imp.n, do: "click" }]))) return null;
+  await waitForTab(t.id, 15000); if (off()) return "stop";
+  p = await look(); if (!p || total(p) === null) return null;
+  // Rows it couldn't use: a part number it doesn't know (still typed in its box), or an amount it won't take.
+  const boxes = p.items.filter((i) => i.kind === "text" && /^(product #|qte_)/i.test(i.label)), bad = [], wipe = [];
+  boxes.forEach((b, i) => { if (/^product #/i.test(b.label) && b.value) { bad.push(b.value); wipe.push({ n: b.n, do: "fill", value: "" }); if (/^qte_/i.test(boxes[i + 1]?.label || "")) wipe.push({ n: boxes[i + 1].n, do: "fill", value: "" }); } });
+  if (/must be a multiple|enter a quantity/i.test(p.text)) { tkLog("Richelieu wants a different amount for one of these. Look at the red words on the page.", true); return "look"; }
+  for (let i = 0; i < wipe.length; i += 12) if (!(await act(wipe.slice(i, i + 12)))) return "look";
+  const mark = () => { for (const l of lines) if (bad.some((b) => jNorm(b) === jNorm(code(l)))) l.quick_no = dom; else delete l.quick_no; if (bad.length) tkLog(`${siteName()} doesn't know ${bad.join(", ")}.`); };
+  if (!total(p)) { const c = btn(p, /^calculate price$/i); if (!bad.length || !c) return "look"; await act([{ n: c.n, do: "click" }]); await waitForTab(t.id, 12000); mark(); return "done"; }   // nothing usable: leave the form clean
+  const add = btn(p, /^add to cart$/i); if (off()) return "stop"; if (!add || !(await act([{ n: add.n, do: "click" }]))) return "look";
+  await waitForTab(t.id, 15000); p = await look();
+  if (!/\/cart\b/i.test(p?.url || "")) return "look";
+  mark(); return "done";
+}
 async function fillStore0(v, mode, res) {
   const lines = v.lines.filter((l) => (mode === "search" ? lineLeft(l) && l.miss_dom !== jDom(site?.domain) : lineTry(l, v) && partFor(l, v)));
   const noPart = mode === "part" ? v.lines.filter((l) => lineLeft(l) && !l.part) : [];
@@ -591,6 +624,10 @@ async function fillStore0(v, mode, res) {
         const ps = [...new Set([jNorm(partFor(l, v)), jNorm(l.part)])].filter(Boolean);
         hit = cart.find((c) => ps.some((p) => jNorm(c.vendor_part_number).includes(p) || jNorm(c.description).includes(p)));
         if (!hit && mode === "search" && found.get(l)) hit = { qty: null };
+        // Some stores swap in their own number for the same part (174H7100E becomes 174H710180). If just one cart line starts the same way
+        // and has our exact amount, that's it. Otherwise it would say "not found" and get bought twice.
+        if (!hit && mode === "part" && l.quick_no !== hereDom) { const k = jNorm(partFor(l, v)).slice(0, 6), same = cart.filter((c) => k.length === 6 && jNorm(c.vendor_part_number).startsWith(k) && Number(c.qty) === Number(l.buy_qty) && !lines.some((o) => o !== l && jNorm(partFor(o, v)) === jNorm(c.vendor_part_number)));
+          if (same.length === 1) { hit = same[0]; l.part_at = { ...(l.part_at || {}), [hereDom]: hit.vendor_part_number }; } }
       } else if (found.get(l)) hit = { qty: null };
       l.tries = [...(l.tries || []), { store: here, dom: hereDom, ok: !!hit, at: Date.now() }].slice(-6);
       if (hit && Number(hit.unit_cost) > 0) { l.prices = l.prices || {}; l.prices[hereDom] = { store: here, price: Number(hit.unit_cost), at: Date.now() }; }
@@ -607,10 +644,10 @@ async function fillStore0(v, mode, res) {
   const next = (k) => {
     if (k >= chunks.length) { finish(); return; }
     const items = chunks[k].map((l) => mode === "part"
-      ? `${partFor(l, v)} = ${l.pack_size > 1 ? `${l.boxes} (boxes of ${l.pack_size})` : `${l.buy_qty} pcs`}`
+      ? `${partFor(l, v)} = ${l.pack_size > 1 ? `${l.buy_qty} pieces in all (${l.boxes} boxes of ${l.pack_size})` : `${l.buy_qty} pcs`}`
       : `"${l.description}"${l.part ? ` (maker # ${l.part})` : ""} = ${l.buy_qty} pcs`).join("; ");
     const task = mode === "part"
-      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Use the quantity given (boxes if it says boxes). If the site makes you sign in before you can add to the cart or use Quick Order, don't skip anything: hand back and ask the buyer to sign in. If a part number isn't found, skip it and keep going; finish with done and list what you added and what wasn't found. Items: ${items}`
+      ? `Add to the cart by part number (Quick Order / order by item number if the site has it). Keep what's already in the cart. Quantities are PIECES: if the site counts single pieces (most do, even when it says "multiples of 10"), type the number of pieces; type the number of boxes only when the price shown is clearly for a whole box. If a quick order form already has items on it, leave that form alone and add these another way. If the site makes you sign in before you can add to the cart or use Quick Order, don't skip anything: hand back and ask the buyer to sign in. If a part number isn't found, skip it and keep going; finish with done and list what you added and what wasn't found. Items: ${items}`
       : `Find this item on this site and add it to the cart ONLY if it is clearly the same product (same maker part number, or exact same item). Try the maker # in the site search, then the name. If it's not here after that, don't keep looking: finish with done and say "not found here". Keep what's already in the cart. Item: ${items}`;
     $("taskText").value = task;
     tkLog(mode === "search" ? `Item ${k + 1} of ${chunks.length}: ${chunks[k][0].description}` : `Adding ${chunks.length > 1 ? `group ${k + 1} of ${chunks.length}` : `${lines.length} item${lines.length === 1 ? "" : "s"}`} to the cart…`, true);
@@ -619,7 +656,11 @@ async function fillStore0(v, mode, res) {
       next(k + 1);
     }, true);
   };
-  next(0);
+  // The fast way first. Parts it already said no to go straight to the slower way, one search at a time.
+  const q = mode === "part" && !lines.some((l) => l.quick_no === hereDom) ? await quickFill(v, lines, hereDom) : null;
+  if (q === "stop") { res(); return; }
+  if (q === "look") { jobBusy = false; jobSay(`Look at the ${here} page: something there needs a person. Nothing was ordered.`); renderJobList(); res(); return; }
+  if (q === "done") finish(); else next(0);
 }
 // ---- Big picture: full page board, Do it all, prices, saved progress (Tyler 12/18) ----
 // "The guy that's doing this is gonna need to be able to see the big picture": one table with every item, where it

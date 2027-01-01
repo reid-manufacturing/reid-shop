@@ -4548,13 +4548,14 @@ async function resumeIfSaved() {
   } else back();
   return true;
 }
-let updating = false;
+let updating = false, updateHeld = 0;
 async function updateIfNewer(why = "", force = false) {
   if (updating) return;
   let v = "";
   try { v = (await (await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" })).json()).v || ""; } catch { return; }
   if (!v || !WEB_VERSION || v === WEB_VERSION) return;
-  if (coWorking() || tkPending) { setTimeout(() => updateIfNewer(why), 5000); return; }   // Claude is mid-step on the store page
+  const busy = (jobBusy || finder.running) && !signGateEl; if (!busy) updateHeld = 0; else updateHeld ||= Date.now();   // filling carts or looking up prices: wait for it, 20 minutes at most
+  if (coWorking() || tkPending || (busy && Date.now() - updateHeld < 20 * 60000)) { setTimeout(() => updateIfNewer(why), 5000); return; }   // Claude is mid-step on the store page
   // Never loop: if the last try for this version came back with the old copy (GitHub can take a minute), wait.
   const tried = await store.get("updateTry").catch(() => null);
   if (!force && tried?.v === v && Date.now() - tried.at < 3 * 60000) return;

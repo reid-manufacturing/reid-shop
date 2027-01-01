@@ -684,3 +684,10 @@ button.danger-solid { background:#dc2626; color:#fff; border:0; border-radius:8p
 .bought-it { margin-top:8px; background:#15803d; color:#fff; border:0; font-weight:700; }
 .bought-top { margin:0 0 10px; }
 .bought-it:disabled { opacity:.6; }
+/* 🔎 Find the rest, prices side by side, cart totals (1/1/2027) */
+.fd-shops { display:grid; grid-template-columns:1fr 1fr; gap:4px 10px; padding:8px 0; } .fd-shops label, .fd-all { display:flex; align-items:center; gap:6px; min-height:32px; font-size:13px; } .fd-all { padding-bottom:8px; }
+.finder summary { cursor:pointer; padding:4px 0; color:#2563eb; } .fd-item { display:flex; flex-direction:column; gap:4px; border-top:1px solid var(--soft); padding:8px 0; overflow-wrap:anywhere; }
+.fd-opt { display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid var(--soft); border-radius:8px; } .fd-opt.on { border-color:#2563eb; } .fd-opt > span { display:flex; flex-direction:column; flex:1; min-width:0; font-size:13px; } .job-foot .fd-opt button { width:auto; flex:none; } .fd-close { color:#b45309 !important; }
+.tot-row { display:flex; justify-content:space-between; gap:10px; font-size:13px; } .tot-row b { font-size:13px; white-space:nowrap; } .tot-row.all { border-top:1px solid var(--soft); padding-top:6px; } .tot-row.all b { font-size:16px; } .tot-out { background:#fffbeb; color:#78350f; border-radius:8px; padding:8px; font-size:12.5px; display:flex; flex-direction:column; gap:4px; }
+.finder input[type=checkbox] { width:18px; height:18px; flex:none; margin:0; padding:0; } .fd-shops label, .fd-all, label.fd-opt { justify-content:flex-start; text-align:left; font-weight:400; margin:0; }
+.cart-sums { align-items:stretch; text-align:left; } .cart-sums .tot-row { width:100%; }

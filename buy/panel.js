@@ -338,7 +338,7 @@ function jobLineRow(l, v, showWhere) {
   cb.onchange = () => { l.skip = !cb.checked; jobSave(); renderJobList(); };
   const pr = l.got && l.prices?.[l.got_dom]?.price;
   const stat = l.got ? el("div", { className: "st ok", textContent: `✓ In your ${l.got} cart${pr ? ` · ${money(pr)}` : ""}${l.got_qty && l.got_qty < l.buy_qty ? ` (only ${l.got_qty}: fix the qty)` : ""}` })
-    : l.miss ? el("div", { className: "st no", textContent: `✗ Not found on ${l.miss}` }) : null;
+    : l.miss ? el("div", { className: "st no", textContent: `✗ Didn't go in at ${l.miss}` }) : null;
   const where = showWhere && v ? el("div", { className: "where", textContent: `Usually from ${vName(v)}` }) : null;
   return el("label", { className: `job-line${l.got ? " got" : ""}${l.skip ? " off" : ""}` }, cb,
     el("div", {}, el("div", { textContent: l.description }),
@@ -390,6 +390,7 @@ function storeCard(v, here) {
   return card;
 }
 function renderJobList() {
+  if (!switching && jobBuy?.vendors) undoSwitch();
   const r = jobBuy; if (!r?.vendors) return;
   show("jobFull", !BOARD);
   listPickerOff(false);   // a list is open: the job picker steps aside (Back -> all lists -> + New)
@@ -403,6 +404,7 @@ function renderJobList() {
     el("button", { className: "link", textContent: "⤢ See everything full page (prices, shelf, what's where)", onclick: openFullPage })));
   out.unshift(listHead());
   if (r.report) out.push(reportBox());
+  const tot = totalsCard(); if (tot) out.push(tot);
   const fc = listFitCard(); if (fc) out.push(fc);
   else if (want.length) { const b = el("button", { className: "link fit-go", textContent: "🔍 Check which items go together (and what's missing)" }); b.onclick = runListFit; out.push(b); }
   const fillable = r.vendors.filter((v) => v.site?.domain && v.lines.some((l) => lineTry(l, v) && l.part));
@@ -426,12 +428,16 @@ function renderJobList() {
     } else if (fillable.length === 1) {
       big(`Go to ${vName(fillable[0])} & fill (${fillable[0].lines.filter((l) => lineTry(l, fillable[0])).length}) →`, () => goFill(fillable[0]), "Opens their website and fills the cart. Nothing is bought.");
       if (buyNext.length) small(`or check out ${vName(buyNext[0])} now`, () => goCheckout(buyNext[0]));
+    } else if (leftAll) {
+      big(`🔎 Find the other ${leftAll} at other stores`, finderOpen, "Claude looks for each one at the stores you pick and shows the prices side by side. Nothing is bought.");
+      if (buyNext.length) small(`or check out ${vName(buyNext[0])} now`, () => goCheckout(buyNext[0]));
     } else if (buyNext.length) {
       big(`Check out ${vName(buyNext[0])} →`, () => goCheckout(buyNext[0]), buyNext.length > 1 ? `Then ${buyNext.slice(1).map(vName).join(", ")}. After each PO it takes you to the next store.` : "Read the cart, get the PO, check out.");
     }
   }
+  if (!jobBusy && !autoRun && !finder.open && (fillable.length || !leftAll) && want.some((l) => !l.got || Object.keys(l.looks || {}).length || anyGot)) { const b = el("button", { className: "ghost wide", textContent: leftAll ? `🔎 Find missing items and compare prices (${leftAll})` : "🔎 Compare prices at other stores" }); b.onclick = finderOpen; acts.append(b); }
   if (!jobBusy && !autoRun && autoOk && anyGot) small(`✦ or do it all for the ${leftAll} still to get`, doItAll);
-  if (acts.childNodes.length) out.push(acts);
+  if (finder.open) out.push(finderCard()); else if (acts.childNodes.length) out.push(acts);
   out.push(el("div", { className: "job-foot" }, startOverBtn()));   // Tyler/Claude 12/21: same Clear as the full page (fix-it #46)
   if (hi < 0 && !acts.childNodes.length) out.push(el("div", { className: "sub job-hint", textContent: site?.domain ? `${siteName()} isn't where we usually buy these. Use a store's Go button below.` : "Tap a store's Go button below to open its website and fill the cart." }));
   // order: the store you're on, then stores with the most still to get, done stores last
@@ -459,7 +465,7 @@ function renderJobList() {
 function placeTaskOut(vendorKey) {
   const card = vendorKey ? [...$("jobList").querySelectorAll(".job-vendor")].find((c) => c.dataset.v === vendorKey) : null;
   const slot = el("div", { id: "jobTaskSlot" }); $("jobTaskSlot")?.remove();
-  (card || $("jobList")).append(slot); slot.append($("taskOut"));
+  (card || $("jobList")).append(slot); slot.append($("taskOut") || taskOutNode);   // the old slot may have just been removed with the box inside it
 }
 // Re-sort when the buyer switches to another store's tab.
 let jobLastSite = "", jobBusy = false;
@@ -565,8 +571,12 @@ async function ensureSignedIn(v) {
   if (s === "unknown") return true;   // can't tell: go ahead (Claude still stops for a sign-in page)
   return signGate(v);
 }
+// The cart line for this item, if it's there.
+const inCart = (l, v, cart) => { const ps = [...new Set([jNorm(partFor(l, v)), jNorm(l.part)])].filter(Boolean); return cart.find((c) => ps.some((p) => jNorm(c.vendor_part_number).includes(p) || jNorm(c.description).includes(p))) || null; };
+// Read the cart in the tab the buyer is looking at (some stores only draw the whole cart when it's on screen).
+async function cartOnScreen(v) { await openStore(v, true); await sleep(2500); const t = await activeTab(); if (!t?.id) return null; if (!v.site?.cart_url) { try { const [{ result: url }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: findCartLinkInTab }); if (url) { await chrome.tabs.update(t.id, { url }); await waitForTab(t.id, 15000); await sleep(2500); } } catch (_) {} } const c = await readCartService(await readTab(t.id)); return c.cart?.is_cart ? c.cart.lines || [] : null; }
 // mode "part": this store's own part numbers (Quick Order). mode "search": another store's items, exact matches only.
-function fillStore(v, mode) { return new Promise((res) => fillStore0(v, mode, res)); }
+function fillStore(v, mode, o) { return new Promise((res) => fillStore0(v, mode, res, o)); }
 // Fast fill (12/30, tried on the real site with a real job list): Richelieu's Quick order page takes the whole list at once.
 // It remembers the form between visits and ADDS to it, so this only goes ahead when the form is empty and reads zero.
 // One bad part number blocks the whole add, so bad rows are blanked first. Anything unexpected -> nothing is added and the slower way runs.
@@ -600,8 +610,8 @@ async function quickFill(v, lines, dom) {
   if (!/\/cart\b/i.test(p?.url || "")) return "look";
   mark(); return "done";
 }
-async function fillStore0(v, mode, res) {
-  const lines = v.lines.filter((l) => (mode === "search" ? lineLeft(l) && l.miss_dom !== jDom(site?.domain) : lineTry(l, v) && partFor(l, v)));
+async function fillStore0(v, mode, res, o = {}) {
+  const lines = o.only ? o.only.filter((l) => lineLeft(l) && partFor(l, v)) : v.lines.filter((l) => (mode === "search" ? lineLeft(l) && l.miss_dom !== jDom(site?.domain) : lineTry(l, v) && partFor(l, v)));
   const noPart = mode === "part" ? v.lines.filter((l) => lineLeft(l) && !l.part) : [];
   if (!lines.length) { jobSay(noPart.length ? `${noPart.length} item${noPart.length === 1 ? " has" : "s have"} no part number: add by hand.` : "Nothing ticked to add."); res(); return; }
   const t = await activeTab();
@@ -611,18 +621,20 @@ async function fillStore0(v, mode, res) {
   jobBusy = true; v.result = null;
   $("taskLog").replaceChildren(); placeTaskOut(v.vendor); show("taskOut");
   $("taskOut").scrollIntoView({ behavior: "smooth", block: "nearest" });
-  const per = mode === "part" ? 8 : 1;
+  const per = mode === "part" && !o.single ? 8 : 1;
   const chunks = []; for (let i = 0; i < lines.length; i += per) chunks.push(lines.slice(i, i + per));
   const found = new Map();
   const finish = async () => {
     jobSay(`Checking your ${here} cart…`, true);
     let cart = null; try { cart = await readCartLines(); } catch (_) {}
+    // Claude 1/1/2027 (Tyler: "the shopping list has a few missing because they couldn't find them"): a whole group of 8 had not gone in
+    // at Häfele after a sign-in, and was called "not found". Anything missing is checked again in the cart on screen before it's called missing.
+    if (mode === "part" && cart && lines.some((l) => !inCart(l, v, cart))) { jobSay(`Looking at your ${here} cart again to be sure…`, true); const c2 = await cartOnScreen(v).catch(() => null); if (c2 && c2.length > cart.length) cart = c2; }
     jobSay("");
     for (const l of lines) {
       let hit = null;
       if (cart) {
-        const ps = [...new Set([jNorm(partFor(l, v)), jNorm(l.part)])].filter(Boolean);
-        hit = cart.find((c) => ps.some((p) => jNorm(c.vendor_part_number).includes(p) || jNorm(c.description).includes(p)));
+        hit = inCart(l, v, cart);
         if (!hit && mode === "search" && found.get(l)) hit = { qty: null };
         // Some stores swap in their own number for the same part (174H7100E becomes 174H710180). If just one cart line starts the same way
         // and has our exact amount, that's it. Otherwise it would say "not found" and get bought twice.
@@ -634,8 +646,16 @@ async function fillStore0(v, mode, res) {
       if (hit) { l.got = here; l.got_dom = hereDom; l.got_qty = Number(hit.qty) || null; l.miss = null; l.miss_dom = null; }
       else { l.miss = here; l.miss_dom = hereDom; }
     }
+    // Some didn't go in, and we could see the cart, so it can't double up: try those one at a time, once.
+    const odd = (cart || []).filter((c) => !allLines().some(({ l: x }) => inCart(x, v, [c])));   // cart lines we can't match: one could be this item under the store's own number
+    const again = mode === "part" && !o.single && cart ? lines.filter((l) => l.miss_dom === hereDom && l.quick_no !== hereDom && !odd.some((c) => Number(c.qty) === Number(l.buy_qty))) : [];
+    if (again.length) {
+      for (const l of again) { l.miss = null; l.miss_dom = null; }
+      jobBusy = false; jobSave(); tkLog(`${again.length} didn't go in with the group. Trying ${again.length === 1 ? "it" : "them one at a time"}…`, true);
+      await openStore(v, false); await fillStore(v, "part", { only: again, single: true });
+    }
     const ok = lines.filter((l) => l.got_dom === hereDom).length, miss = lines.length - ok;
-    v.result = { miss, text: `${ok ? `✓ ${ok} added to your ${here} cart.` : `Nothing went into your ${here} cart.${mode === "part" ? ` If you weren't signed in, sign in and tap Try ${here} again.` : ""}`}${miss ? ` ✗ ${miss} not found here: ${mode === "part" ? "check the part number, or add by hand." : "buy them at their usual store."}` : ""}${noPart.length ? ` ${noPart.length} with no part # to add by hand.` : ""}${cart ? "" : " (Couldn't read the cart back to double-check.)"}` };
+    v.result = { miss, text: `${ok ? `✓ ${ok} added to your ${here} cart.` : `Nothing went into your ${here} cart.${mode === "part" ? ` If you weren't signed in, sign in and tap Try ${here} again.` : ""}`}${miss ? ` ✗ ${miss} didn't go in here. Use 🔎 Find the rest to look at other stores.` : ""}${noPart.length ? ` ${noPart.length} with no part # to add by hand.` : ""}${cart ? "" : " (Couldn't read the cart back to double-check.)"}` };
     jobBusy = false; show("taskOut", false);
     renderJobList();
     $("jobList").querySelector(`.job-vendor.here, .job-vendor[data-v="${CSS.escape(v.vendor)}"]`)?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -672,7 +692,7 @@ const partFor = (l, v) => (l.part_at && l.part_at[jDom(v?.site?.domain)]) || l.p
 const dShort = (s) => { const d = String(s || "").slice(0, 10).split("-"); return d.length === 3 ? `${+d[1]}/${+d[2]}/${d[0].slice(2)}` : ""; };
 // Every price we've seen for the item: cart read-backs this job, plus what we paid on past POs.
 function linePrices(l) {
-  const seen = Object.values(l.prices || {}).filter((p) => p.price > 0).map((p) => ({ store: p.store, price: p.price, when: "in cart" }));
+  const seen = Object.values(l.prices || {}).filter((p) => p.price > 0).map((p) => ({ store: p.store, price: p.price, when: p.seen ? "seen" : "in cart" }));
   return seen.sort((a, b) => a.price - b.price);
 }
 function cheaperHint(l) {
@@ -685,7 +705,7 @@ function lineState(l, v) {
   if (l.skip) return { k: "off", t: "Unticked" };
   if (v.po && l.got) return { k: "bought", t: `Bought · ${v.po}` };
   if (l.got) return { k: "cart", t: `In ${l.got} cart${l.got_qty ? ` ×${l.got_qty}` : ""}${l.prices?.[l.got_dom]?.price ? ` · ${money(l.prices[l.got_dom].price)}` : ""}` };
-  if (l.miss) return { k: "miss", t: `Not found on ${l.miss}` };
+  if (l.miss) return { k: "miss", t: `Didn't go in at ${l.miss}` };
   return { k: "todo", t: `To get${v.site?.domain ? ` at ${vName(v)}` : " (no website)"}` };
 }
 const allLines = () => (jobBuy?.vendors || []).flatMap((v) => v.lines.map((l) => ({ l, v })));
@@ -718,6 +738,7 @@ function renderBoard() {
   const fc = listFitCard();
   const kids = [head, tiles, ...(fc ? [fc] : [el("button", { className: "link fit-go", textContent: "🔍 Check which items go together (and what's missing)", onclick: runListFit })]), tools, rows];
   if (r.report) kids.splice(1, 0, reportBox());
+  const tot = totalsCard(); if (tot) kids.splice(2, 0, tot);
   $("jobList").replaceChildren(...kids);
   renderBoardRows();
 }
@@ -777,7 +798,7 @@ function startOverBtn() {
     if (!armed) { armed = true; b.textContent = "Tap again: clears what's marked in carts / not found (store carts stay as they are)"; setTimeout(() => { armed = false; b.textContent = "Clear (start over)"; }, 6000); return; }
     for (const v of jobBuy.vendors) {
       v.po = null; v.result = null;
-      for (const l of v.lines) { l.got = l.got_dom = l.got_qty = l.miss = l.miss_dom = null; l.tries = []; l.prices = {}; l.skip = false; }
+      for (const l of v.lines) { l.got = l.got_dom = l.got_qty = l.miss = l.miss_dom = null; l.tries = []; l.prices = {}; l.looks = {}; l.pick = null; l.take_out = null; l.skip = false; if (l.need0) { Object.assign(l, l.need0); delete l.need0; } }
     }
     // items moved to their usual store go back to the store the takeoff names
     for (const v of [...jobBuy.vendors]) for (const l of [...v.lines]) if (l.home && l.home !== v.vendor) { const h = jobBuy.vendors.find((x) => x.vendor === l.home); if (h) { v.lines.splice(v.lines.indexOf(l), 1); h.lines.push(l); l.moved_from = null; } }
@@ -850,6 +871,121 @@ function reportBox() {
     p.missing.length ? el("div", { textContent: `Still to get (${p.missing.length}): ${p.missing.slice(0, 8).join("; ")}${p.missing.length > 8 ? "…" : ""}` }) : el("div", { textContent: "Everything is in a cart ✓" }),
     p.cheaper ? el("div", { textContent: `★ ${p.cheaper} item${p.cheaper === 1 ? " is" : "s are"} cheaper at another store (see Prices seen).` }) : null,
     el("small", { textContent: "Next: check out each store (it asks the usual questions), or fix anything missing first." }));
+}
+// ---- 🔎 Find the rest + compare prices (Tyler 1/1/2027) ----
+// "I need a button that helps me fill the rest of those while I'm in the middle of it. Before I do any checking out, I want to do all my
+// shopping in all the different stores so I can get the best price, make sure everything's there, have the totals."
+// 1) pick stores; 2) Claude looks each item up there, signed in as the buyer, and only reads (it can't add to a cart while looking);
+// 3) every price side by side, cheapest picked; 4) one tap puts the picks in those carts. Nothing is ever taken out of a cart: that's said.
+const finder = { open: false, running: false, all: false, stores: null };
+const SHOPS = ["richelieu.com", "hafele.com", "hdlusa.com", "wurthlac.com", "mockett.com", "amazon.com", "mcmaster.com", "grainger.com", "uline.com", "zoro.com", "homedepot.com", "lowes.com", "fastcap.com", "kscdirect.com"], SHOPS_FIRST = SHOPS.slice(0, 4);
+const shopList = () => SHOPS.map((d) => (jobBuy.sites_all || []).find((x) => jDom(x.domain) === d)).filter(Boolean);
+const finderLines = () => allLines().filter(({ l, v }) => !l.skip && !v.po && (finder.all || !l.got));
+function finderOpen() { finder.open = true; finder.stores ??= new Set(shopList().map((x) => jDom(x.domain)).filter((d) => SHOPS_FIRST.includes(d))); renderJobList(); $("jobList").querySelector(".finder")?.scrollIntoView({ behavior: "smooth", block: "start" }); }
+// How many pieces this store makes you buy, and what that comes to.
+const lookQty = (l, k) => k.pack > 1 ? Math.ceil((l.need0?.qty || l.qty || l.buy_qty || 1) / k.pack) * k.pack : k.home ? (l.need0?.buy_qty || l.buy_qty || l.qty || 1) : (l.need0?.qty || l.qty || l.buy_qty || 1);   // another store that sells singles: just what we need, not the takeoff store's full box
+const lookCost = (l, k) => k.price > 0 ? Math.round(k.price * lookQty(l, k) * 100) / 100 : null;
+const lookOrder = (l) => Object.entries(l.looks || {}).filter(([, k]) => k.kind !== "none").sort(([, a], [, b]) => (a.kind === "close") - (b.kind === "close") || (a.stock === "no") - (b.stock === "no") || (lookCost(l, a) ?? 1e9) - (lookCost(l, b) ?? 1e9));
+const bestLook = (l) => { const [d, k] = lookOrder(l)[0] || []; return k && k.kind === "same" && k.price > 0 && k.stock !== "no" ? d : null; };
+function readLook(a) {
+  const line = String(a || "").split("\n").map((x) => x.replace(/^[\s*`>-]+|[`*]+$/g, "")).find((x) => /^(FOUND|CLOSE|NOT FOUND)\b/i.test(x)); if (!line) return null;
+  if (/^NOT FOUND/i.test(line)) return { kind: "none" };
+  const [k, part, price, pack, stock, ...name] = line.split("|").map((x) => x.trim()), pr = Number((price || "").replace(/[^\d.]/g, "")), pk = Math.round(Number((pack || "").replace(/[^\d.]/g, "")));
+  if (!part || /^(unknown|none|n\/?a|-)$/i.test(part)) return { kind: "none" };
+  return { kind: /^CLOSE/i.test(k) ? "close" : "same", part: part.slice(0, 60), price: pr > 0 ? pr : null, pack: pk > 1 ? pk : 1, stock: /^y/i.test(stock || "") ? "yes" : /^n/i.test(stock || "") ? "no" : "", name: name.join(" ").slice(0, 120) };
+}
+// The store's own search address, learned from the first search that worked, so the next items open straight to the results.
+const SEARCH_AT = "reidbuy.searchat";
+const searchAt = () => { try { return JSON.parse(localStorage.getItem(SEARCH_AT) || "{}"); } catch (_) { return {}; } };
+function learnSearch(dom, words, urls) {
+  if (searchAt()[dom]) return;
+  for (const u of urls) { try { const x = new URL(u); if (domainOf(u) !== dom || NEVER_FETCH.test(x.pathname + x.search)) continue; const hit = [...x.searchParams].find(([, val]) => words.some((w) => w.length >= 4 && val.trim().toLowerCase() === w.toLowerCase())); if (!hit) continue; x.searchParams.set(hit[0], "REIDWORDS"); localStorage.setItem(SEARCH_AT, JSON.stringify({ ...searchAt(), [dom]: x.href })); return; } catch (_) {} }
+}
+async function lookUp(l, dom) {
+  const words = l.part || l.description, tpl = searchAt()[dom];
+  if (tpl) { const t = await activeTab(); if (t?.id) { await chrome.tabs.update(t.id, { url: tpl.replace("REIDWORDS", encodeURIComponent(words)) }).catch(() => {}); await waitForTab(t.id, 12000); } }
+  const task = `LOOK UP ONLY: find this item and our price on this site. Do NOT add anything to the cart or change anything. Item: "${String(l.description).replace(/"/g, "'")}"${l.part ? ` (maker or takeoff # ${l.part})` : ""}, we need ${l.qty || l.buy_qty}. ${tpl ? "The search results for it should be on the page now. " : ""}Search by the number first, then once by the name. If you need to, open the product's page to see the price. At most two searches. If it makes you sign in to see prices, hand back to the buyer. When you know, finish with done and put EXACTLY one line in answer: "FOUND | this store's item number | our price for ONE piece (number only; if the price is for a box or per 100, divide it) | pieces you must buy at a time (1 if sold singly) | in stock yes, no or unknown | product name". Use FOUND only for the same product (same maker number, or clearly identical). Use CLOSE instead of FOUND for a different product that would do the same job. If there's neither, the answer is "NOT FOUND". Leave the price blank if it isn't shown; never guess.`;
+  const r = await new Promise((res) => runTask(true, task.slice(0, 2000), res, true, true));
+  const t = await activeTab().catch(() => null); learnSearch(dom, [words, l.part, l.description].filter(Boolean), [...tkHistory.map((h) => h.url), t?.url].filter(Boolean));
+  return r?.stuck ? null : readLook(r?.answer);
+}
+async function finderGo() {
+  if (jobBusy || autoRun || finder.running) return;
+  const shops = shopList().filter((x) => finder.stores.has(jDom(x.domain))), items = finderLines(); if (!shops.length || !items.length) return;
+  const run = (finder.running = {}), skipped = []; $("taskLog").replaceChildren(); renderJobList();
+  for (const [si, shop] of shops.entries()) {
+    const dom = jDom(shop.domain), todo = items.filter(({ l }) => !(l.looks?.[dom]?.at > Date.now() - 12 * 3600e3) && l.got_dom !== dom); if (!todo.length) continue;
+    const v = { vendor: shop.vendor_name, vendor_name: shop.vendor_name, site: { domain: shop.domain, cart_url: shop.cart_url } };
+    jobSay(`Opening ${shop.vendor_name} (store ${si + 1} of ${shops.length})…`, true); await openStore(v, false); if (finder.running !== run) return;
+    if (jDom(site?.domain) !== dom || !(await ensureSignedIn(v))) { skipped.push(shop.vendor_name); continue; }
+    let flops = 0;
+    for (const [i, { l, v: v0 }] of todo.entries()) {
+      if (finder.running !== run) return;
+      jobBusy = true; show("taskOut"); jobSay(`${shop.vendor_name}: item ${i + 1} of ${todo.length}, ${l.description}`, true);
+      const k = await lookUp(l, dom); if (finder.running !== run) return;
+      if (!k) { tkLog(`${l.description}: couldn't tell.`); if (++flops >= 3) { skipped.push(`the rest of ${shop.vendor_name}`); break; } continue; }
+      flops = 0; l.looks = { ...(l.looks || {}), [dom]: { ...k, store: shop.vendor_name, vendor_id: shop.vendor_id, home: (jobBuy.vendors.find((x) => x.vendor === (l.home || v0.vendor)) || v0).vendor_id === shop.vendor_id, at: Date.now() } };
+      if (k.kind === "same" && k.price) l.prices = { ...(l.prices || {}), [dom]: { store: shop.vendor_name, price: k.price, at: Date.now(), seen: true } };
+      tkLog(k.kind === "none" ? `${l.description}: not here.` : `${l.description}: ${k.price ? `${money(k.price)} each` : "no price shown"}${k.pack > 1 ? `, sold by ${k.pack}` : ""}${k.stock === "no" ? ", out of stock" : ""}${k.kind === "close" ? " (close match)" : ""}.`);
+      if (!l.got) l.pick = bestLook(l); jobSave();
+    }
+  }
+  finder.running = false; jobBusy = false; show("taskOut", false); jobSay(skipped.length ? `Couldn't check ${[...new Set(skipped)].join(", ")}. Tap Look again to retry.` : "");
+  renderJobList(); $("jobList").querySelector(".finder")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+// Put the picked ones in their carts.
+async function finderFill() {
+  if (jobBusy || autoRun || finder.running) return; const use = [];
+  for (const { l, v } of finderLines().filter(({ l }) => l.pick && !l.got)) {
+    const k = l.looks?.[l.pick], to = k && storeGroup(k.vendor_id); if (!to?.site?.domain) continue;
+    if (to !== v) moveLine(l, v, to);
+    l.part_at = { ...(l.part_at || {}), [jDom(to.site.domain)]: k.part }; l.miss = null; l.miss_dom = null; if (l.quick_no === l.pick) delete l.quick_no;
+    if (k.pack > 1 || lookQty(l, k) !== l.buy_qty) { l.need0 ??= { qty: l.qty, buy_qty: l.buy_qty, boxes: l.boxes, pack_size: l.pack_size }; l.buy_qty = lookQty(l, k); l.pack_size = k.pack; l.boxes = l.buy_qty / k.pack; }
+    l.pick = null; if (!use.includes(to)) use.push(to);
+  }
+  if (!use.length) return; finder.open = false; jobSave(); jobAllRun = true;
+  for (const v of use) { if (!jobAllRun) break; if (!(await goFill(v))) break; }
+  jobAllRun = false; makeReport(); jobSave(); renderJobList(); $("jobList").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+// Something already in a cart is cheaper elsewhere: get it there, and remind the buyer to take the first one out (Claude never does).
+// If the new store doesn't take it (or the buyer stops), it goes back to how it was, so it's never bought twice.
+let switching = false;
+function undoSwitch() { for (const { l, v } of allLines()) if (l.was) { const w = l.was; delete l.was; if (l.got) continue; const home = jobBuy.vendors.find((x) => x.vendor === w.vendor); Object.assign(l, w.line); l.take_out = null; if (home && home !== v) { v.lines = v.lines.filter((x) => x !== l); home.lines.push(l); } } }
+async function switchStore(l, v, dom) {
+  if (jobBusy || autoRun || finder.running) return; const { got, got_dom, got_qty, qty, buy_qty, boxes, pack_size, need0, moved_from } = l;
+  switching = true; l.was = { vendor: v.vendor, line: { got, got_dom, got_qty, qty, buy_qty, boxes, pack_size, need0, moved_from } }; l.take_out = { store: got, dom: got_dom }; l.got = l.got_dom = l.got_qty = null;
+  const keep = finderLines().filter((x) => x.l !== l && x.l.pick).map((x) => [x.l, x.l.pick]); for (const [x] of keep) x.pick = null; l.pick = dom;
+  await finderFill(); switching = false; undoSwitch(); for (const [x, d] of keep) if (!x.got) x.pick = d; jobSave(); renderJobList();
+}
+function finderCard() {
+  const items = finderLines(), stores = finder.stores, box = el("div", { className: "job-foot job-nextstep finder" }), looked = items.filter(({ l }) => Object.keys(l.looks || {}).length);
+  box.append(el("b", { textContent: "🔎 Find items and compare prices" }));
+  if (finder.running) { box.append(el("small", { className: "sub", textContent: "Claude is looking. It only reads prices. Sign in if a store asks, then tap Keep going." }), ...looked.map(({ l }) => el("div", { className: "fd-item" }, el("b", { textContent: l.description }), el("small", { textContent: lookOrder(l).map(([, k]) => `${k.store} ${k.price ? money(k.price) : "no price"}`).join(" · ") || "not found yet" })))); return box; }
+  const det = el("details", { open: !looked.length }, el("summary", { textContent: looked.length ? "Look at more stores" : "Which stores?" }));
+  det.append(el("div", { className: "fd-shops" }, ...shopList().map((x) => { const d = jDom(x.domain), cb = el("input", { type: "checkbox", checked: stores.has(d) }); cb.onchange = () => { cb.checked ? stores.add(d) : stores.delete(d); renderJobList(); }; return el("label", {}, cb, ` ${x.vendor_name}`); })));
+  const nGot = allLines().filter(({ l, v }) => !l.skip && !v.po && l.got).length;
+  if (nGot) { const cb = el("input", { type: "checkbox", checked: finder.all }); cb.onchange = () => { finder.all = cb.checked; renderJobList(); }; det.append(el("label", { className: "fd-all" }, cb, ` Also check prices on the ${nGot} already in carts`)); }
+  const go = el("button", { className: looked.length ? "ghost wide" : "primary big", disabled: !stores.size || !items.length, textContent: looked.length ? "Look again" : `Look for ${items.length} item${items.length === 1 ? "" : "s"} at ${stores.size} store${stores.size === 1 ? "" : "s"}` }); go.onclick = finderGo; det.append(go); box.append(det);
+  for (const { l, v } of looked) {
+    const opts = lookOrder(l), none = Object.values(l.looks).filter((k) => k.kind === "none").map((k) => k.store), row = el("div", { className: "fd-item" }, el("b", { textContent: l.description }), el("small", { textContent: `Need ${l.need0?.qty || l.qty || l.buy_qty}${l.part ? ` · #${l.part}` : ""}${l.got ? ` · in your ${l.got} cart${l.prices?.[l.got_dom]?.price ? ` at ${money(l.prices[l.got_dom].price)}` : ""}` : ""}` }));
+    for (const [d, k] of opts) {
+      const words = el("span", {}, el("b", { textContent: `${k.store} · ${k.price ? `${money(k.price)} each` : "no price shown"}` }), el("small", { textContent: [`#${k.part}`, k.price ? `${lookQty(l, k)} pcs = ${money(lookCost(l, k))}` : null, k.pack > 1 ? `sold by ${k.pack}` : null, k.stock === "yes" ? "in stock" : k.stock === "no" ? "out of stock" : null].filter(Boolean).join(" · ") }), k.kind === "close" ? el("small", { className: "fd-close", textContent: `Not the same item: ${k.name || "see their site"}. Check it will work.` }) : null);
+      if (l.got) { const mine = l.prices?.[l.got_dom]?.price; if (mine && k.kind === "same" && k.price < mine - .005) { const b = el("button", { className: "ghost", textContent: `Switch to ${k.store}` }); b.onclick = () => switchStore(l, v, d); row.append(el("div", { className: "fd-opt" }, words, b)); } else row.append(el("div", { className: "fd-opt" }, words)); continue; }
+      const rb = el("input", { type: "checkbox", checked: l.pick === d }); rb.onchange = () => { l.pick = rb.checked ? d : null; jobSave(); renderJobList(); }; row.append(el("label", { className: `fd-opt${l.pick === d ? " on" : ""}` }, rb, words));
+    }
+    if (none.length) row.append(el("small", { className: "pn", textContent: `Not at ${none.join(", ")}.${opts.length ? "" : " Try another store, or order it by phone."}` })); box.append(row);
+  }
+  const picks = items.filter(({ l }) => l.pick && !l.got && l.looks?.[l.pick]); if (picks.length) { const sum = picks.reduce((t, { l }) => t + (lookCost(l, l.looks[l.pick]) || 0), 0), b = el("button", { className: "primary big", textContent: `✦ Put ${picks.length} in carts · about ${money(sum)}` }); b.onclick = finderFill; box.append(b, el("small", { className: "sub", textContent: "Goes in the carts of the stores you picked. Nothing is bought." })); }
+  const x = el("button", { className: "link", textContent: "Close" }); x.onclick = () => { finder.open = false; renderJobList(); }; box.append(x); return box;
+}
+// Every cart on one card, before any checking out.
+function totalsCard() {
+  const rows = new Map(); let left = 0, blind = 0; const outs = [];
+  for (const { l, v } of allLines()) { if (l.skip || v.po) continue; if (l.take_out) outs.push(l); if (!l.got) { left++; continue; } const g = rows.get(l.got) || { n: 0, sum: 0 }, pr = l.prices?.[l.got_dom]?.price; g.n++; if (pr) g.sum += pr * (l.got_qty || l.buy_qty || 0); else { g.blind = true; blind++; } rows.set(l.got, g); }
+  if (!rows.size) return null; const all = [...rows.values()].reduce((t, g) => t + g.sum, 0), line = (a, b, c = "") => el("div", { className: `tot-row ${c}` }, el("span", { textContent: a }), el("b", { textContent: b }));
+  return el("div", { className: "job-sum cart-sums" }, el("b", { textContent: "Your carts so far" }), ...[...rows].map(([name, g]) => line(`${name} · ${g.n} item${g.n === 1 ? "" : "s"}`, `${money(g.sum)}${g.blind ? " +" : ""}`)), line(rows.size > 1 ? `All ${rows.size} carts` : "Total", `${money(all)}${blind ? " +" : ""}`, "all"),
+    el("small", { textContent: `${left ? `${left} item${left === 1 ? " isn't" : "s aren't"} in a cart yet. ` : "Everything is in a cart. "}${blind ? `${blind} price${blind === 1 ? "" : "s"} not known. ` : ""}Before shipping and tax.` }),
+    ...outs.map((l) => { const b = el("button", { className: "link", textContent: "I took it out" }); b.onclick = () => { l.take_out = null; jobSave(); renderJobList(); }; return el("div", { className: "tot-out" }, el("span", { textContent: `Take ${l.description} out of your ${l.take_out.store} cart, so it isn't bought twice.` }), b); }));
 }
 // ---- Goes together? (Tyler 12/18) ----
 // "These two things don't go together" + "suggested items that go with it". Once we bought cabinet feet that looked
@@ -3563,8 +3699,10 @@ async function bgScout(task, startUrl, run) {
   return null;
 }
 
-async function runTask(fresh, taskText, onDone, keepLog = false) {
-  const run = ++tkRun;
+let tkLook = false;   // true while Claude is only looking up a price: it can't put anything in a cart
+const ADD_WORDS = /^\s*add\s*$|\badd\b.{0,20}\b(cart|basket|bag|order|list)\b|\bquick add\b|\bbuy\b/i;
+async function runTask(fresh, taskText, onDone, keepLog = false, look = false) {
+  const run = ++tkRun; if (fresh || taskText) tkLook = look;
   if (taskText) { tkTask = taskText; tkOnDone = onDone || null; } else if (fresh) { tkTask = $("taskText").value.trim(); tkOnDone = null; }
   const task = tkTask;
   if (!task) { say("Type what you want Claude to do on this site.", "warn"); return; }
@@ -3574,7 +3712,7 @@ async function runTask(fresh, taskText, onDone, keepLog = false) {
   tkTab = t.id; tkPending = null;
   $("taskGo").disabled = true; show("taskStop"); show("taskAgain", false); show("taskAsk", false); show("taskOut");
   // New task: try reading the site in the background first; the screen is only used if it has to be.
-  if (fresh || taskText) {
+  if ((fresh || taskText) && !tkLook) {
     const sc = await bgScout(task, t.url, run);
     if (sc?.stopped || run !== tkRun) return;
     if (sc?.done) {
@@ -3601,7 +3739,8 @@ async function runTask(fresh, taskText, onDone, keepLog = false) {
     catch (e) { tkStop(`Claude stopped: ${e.message}`); return; }
     if (run !== tkRun) return;
     if (r.say) tkLog(r.say, r.state === "your_turn" || r.state === "approve");
-    if (r.state === "done") { if (r.answer) tkLog(r.answer); tkStop("Done.", false); const cb = tkOnDone; tkOnDone = null; cb?.(r); return; }
+    if (tkLook && r.actions?.length) { const nm = new Map((snap.items || []).map((i) => [i.n, i.label || ""])); r.actions = r.actions.filter((a) => a.do !== "click" || !ADD_WORDS.test(nm.get(a.n) || "")); }
+    if (r.state === "done") { if (r.answer && !tkLook) tkLog(r.answer); tkStop("Done.", false); const cb = tkOnDone; tkOnDone = null; cb?.(r); return; }
     if (r.state === "your_turn") { tkStop(NEED_SAY[r.need] || "Your turn: do that on the page, then press Keep going."); return; }
     // Tyler/Claude 12/21: Claude said "approve" but nothing here is money / checkout: just do it, no question.
     if (r.state === "approve" && r.actions?.length && !r.actions.some((a) => a.do === "click" && SAVE_WORDS.test((snap.items || []).find((i) => i.n === a.n)?.label || "")) && !SAVE_WORDS.test(r.say || "")) r.state = "go";
@@ -3638,7 +3777,7 @@ async function runTask(fresh, taskText, onDone, keepLog = false) {
 }
 $("taskGo").onclick = () => runTask(true);
 $("taskAgain").onclick = () => runTask(false);
-$("taskStop").onclick = () => { tkStop("Stopped."); tkOnDone = null; if (jobBusy || jobAllRun) { jobBusy = false; jobAllRun = false; jobSay("Stopped. Nothing is lost: what's in the cart stays there."); renderJobList(); } };
+$("taskStop").onclick = () => { tkStop("Stopped."); tkOnDone = null; if (jobBusy || jobAllRun || finder.running) { jobBusy = false; jobAllRun = false; finder.running = false; switching = false; autoRun = false; jobSay("Stopped. Nothing is lost: what's in the cart stays there."); renderJobList(); } };
 $("taskText").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runTask(true); } };
 $("taskApprove").onclick = async () => {
   if (!tkPending) return;

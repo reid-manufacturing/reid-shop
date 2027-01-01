@@ -531,7 +531,7 @@ async function signedInState() {
   let page = null; try { [{ result: page }] = await chrome.scripting.executeScript({ target: { tabId: t.id }, func: readPageInTab }); } catch (_) { return "unknown"; }
   const txt = `${page?.title || ""}\n${page?.text || ""}`.slice(0, 80000);
   const outWord = /\b(sign|log)\s?-?in\b|\blogin\b|\bcreate (an )?account\b|\bregister\b/i.test(txt);
-  if (/\b(sign|log)\s?-?out\b/i.test(txt) || /\b(hi|hello|welcome)(,\s*|\s+)(?!to\b|back\b|guest\b)[A-Z][a-z]+/.test(txt)) return "in";
+  if (/\b(sign|log)\s?-?(out|off)\b/i.test(txt) || /\b(hi|hello|welcome)(,\s*|\s+)(?!to\b|back\b|guest\b)[A-Z][a-z]+/.test(txt)) return "in";
   if (/\b(my orders|order history|my lists|quick ?order)\b/i.test(txt) && !outWord) return "in";
   return outWord ? "out" : "unknown";
 }

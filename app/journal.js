@@ -1,0 +1,44 @@
+// The Journal: one line for everything that was done, by people, Claude, robots, QuickBooks, Innergy and the bank. Lines are never changed; a mistake gets a correction under it. 1/1/2027
+export default ({ $, el, fill, rpc, toast }) => {
+  const f = { q: "", day: "", kind: "", place: "", person: "", about: "" }; let d = null, gaps = [], view = "done", openId = null, timer, run = 0, more = false, aboutSay = "";
+  const WORD = { planned: "To do", started: "Started", done: "Done", confirmed: "Confirmed", failed: "Didn't work", undone: "Undone", note: "Note" };
+  const MEAN = { planned: "This is planned. It hasn't been done yet.", started: "Somebody started this. Look for the line that says how it ended.", done: "This was done. We haven't seen it in the other system yet, or there isn't one.", confirmed: "We checked. It's really there.", failed: "This was tried and it didn't go through.", undone: "This was canceled or taken back.", note: "For the record." };
+  const b = (t, run_, cls = "btn") => { const x = el("button", { type: "button", className: cls, textContent: t }); x.onclick = async () => { x.disabled = true; try { await run_(); } catch (e) { toast(e.message); } finally { x.disabled = false; } }; return x; };
+  const CT = { timeZone: "America/Chicago" }, dayOf = (t) => new Date(t).toLocaleDateString([], { ...CT, weekday: "long", month: "long", day: "numeric", year: "numeric" }), clock = (t) => new Date(t).toLocaleTimeString([], { ...CT, hour: "numeric", minute: "2-digit" });
+  const money = (v) => `$${Number(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const KEY = { po: "this order", job: "this job", wo: "this work order", vendor: "this vendor", customer: "this customer", item: "this item", task: "this task", qb: "this QuickBooks entry", lead: "this sale", card: "this card", fix: "this change", crew: "this crew job", ship: "this shipment", person: "this person", invoice: "this invoice", check: "this check" };
+  const who = (r) => r.who ? (r.via && !["Reid app", "From old records", "Written by hand"].includes(r.via) ? `${r.who}, ${r.via}` : r.who) : (r.via ?? "").replace(/^claude: /i, "Claude, ");
+  const get = async (add) => { const my = ++run, p = Object.fromEntries(Object.entries(f).filter(([, v]) => v)); if (add) { const l = d.rows.at(-1); p.before = l.at; p.before_id = l.id; } const r = await rpc("journal_list", { p }); if (my !== run) return; more = r.rows.length === 60; if (add) d.rows.push(...r.rows); else d = r; draw(); };
+  const again = () => get().catch((e) => toast(e.message)), set = (k, v) => { f[k] = v; openId = null; again(); };
+
+  function row(r) {
+    const open = openId === r.id, box = el("div", { className: "jn-row" }), top = el("button", { type: "button", className: "jn-top", ariaExpanded: String(open), onclick: () => { openId = open ? null : r.id; draw(); } },
+      el("span", { className: `jn-s ${r.state}`, textContent: WORD[r.state] }), el("span", { className: "t" }, r.title.replace(/\.(pdf|docx?|xlsx?|jpe?g|png)$/i, ""), el("small", { textContent: [r.old && /12:00/.test(clock(r.at)) ? null : clock(r.at), who(r), r.place === "reid-shop" ? "Reid app" : r.place === "reid-buy" ? "Reid Buy" : r.place].filter((x, i, a) => x && a.indexOf(x) === i).join(" · ") + (r.fixed ? " · corrected" : "") })), r.amount != null ? el("span", { className: "a", textContent: money(r.amount) }) : null);
+    box.append(top); if (!open) return box;
+    const words = el("input", { type: "text", maxLength: 240, placeholder: "What's the right story?", ariaLabel: "What's the right story?" }), seen = new Set();
+    box.append(el("div", { className: "jn-more" }, el("p", { className: "small", textContent: `Line ${r.id}. ${MEAN[r.state]}` }), r.proof ? el("p", { className: "small", textContent: r.proof }) : null, r.old ? el("p", { className: "small soft", textContent: "From our records before the journal started." }) : null, r.fixes ? el("p", { className: "small", textContent: `This corrects line ${r.fixes}.` }) : null,
+      ...(r.fixed ?? []).map((x) => el("p", { className: "jn-fix small", textContent: `${x.t} (${x.who ?? "Claude"}, ${dayOf(x.at)})` })),
+      el("div", { className: "row wrap" }, ...(r.about ?? []).map((a) => { const k = a.split(":")[0]; if (!KEY[k] || seen.has(k) || a === f.about) return null; seen.add(k); return b(`Everything on ${["po", "job", "wo"].includes(k) ? a.slice(k.length + 1) : KEY[k]}`, async () => { aboutSay = ["po", "job", "wo"].includes(k) ? a.slice(k.length + 1) : KEY[k]; f.about = a; f.day = f.q = f.kind = f.place = f.person = ""; openId = null; await get(); head(); }, "chip"); }).filter(Boolean)),
+      el("details", { className: "small" }, el("summary", { textContent: "This line is wrong" }), el("p", { className: "soft", textContent: "The line stays. What you write goes under it." }), el("div", { className: "row wrap" }, words, b("Save the correction", async () => { await rpc("journal_write", { p_text: words.value, p_fixes: r.id }); toast("Saved."); await get(); })))));
+    return box;
+  }
+  function draw() {
+    const out = $("jnOut"); if (!out) return; tabs();
+    if (view === "gaps") return fill(out, ...(gaps.length ? [el("p", { className: "soft", textContent: "Things that were started and not finished, or that one system has and another doesn't." }), el("div", { className: "jn-list" }, ...gaps.map((g) => el("div", { className: "jn-row jn-top" }, el("span", { className: "t" }, g.what, el("small", { textContent: g.detail })), el("span", { className: "a small", textContent: `Since ${new Date(g.since).toLocaleDateString([], { ...CT, month: "short", day: "numeric" })}` }))))] : [el("p", { className: "empty", textContent: "Everything matches." })]));
+    const parts = []; let day = "", list; for (const r of d.rows) { const k = dayOf(r.at); if (k !== day) { day = k; list = el("div", { className: "jn-list" }); parts.push(el("h3", { className: "jn-day", textContent: k }), list); } list.append(row(r)); }
+    fill(out, ...(f.about ? [el("div", { className: "row wrap" }, el("strong", { textContent: `Everything on ${aboutSay}` }), b("Show it all again", async () => { f.about = ""; await get(); }, "chip"))] : []), ...(parts.length ? parts : [el("p", { className: "empty", textContent: "No lines like that." })]), ...(more ? [b("Show more", () => get(true))] : []));
+  }
+  const tabs = () => fill($("jnTabs"), ...[["done", "What was done"], ["gaps", `Doesn't match (${gaps.length})`]].map(([k, t]) => el("button", { type: "button", className: `chip${view === k ? " on" : ""}`, ariaPressed: String(view === k), textContent: t, onclick: () => { view = k; $("jnBar").hidden = k === "gaps"; draw(); } })));
+  function pick(label, k, opts) { const s = el("select", { ariaLabel: label }, ...opts.map(([v, t]) => el("option", { value: v, textContent: t }))); s.value = f[k]; s.onchange = () => set(k, s.value); return s; }
+  function head() {
+    const q = el("input", { type: "search", placeholder: "Find: a name, PO, job, bill", ariaLabel: "Find a line", value: f.q }); q.oninput = () => { clearTimeout(timer); timer = setTimeout(() => set("q", q.value.trim()), 350); };
+    const day = el("input", { type: "date", ariaLabel: "Just one day", value: f.day }); day.onchange = () => set("day", day.value);
+    fill($("jnBar"), q, el("details", { className: "small jn-nar" }, el("summary", { textContent: "Narrow it down" }), el("div", { className: "jn-pick" }, day, pick("Who did it", "kind", [["", "Anyone"], ["person", "People"], ["claude", "Claude"], ["robot", "Robots"], ["outside", "QuickBooks, Innergy, bank"]]), pick("Which person", "person", [["", "Every person"], ...d.people.map((p) => [p.id, p.name])]), pick("Where", "place", [["", "Everywhere"], "Reid app", ...(d.books ? ["QuickBooks", "Bank"] : []), "Innergy", "Email", "Claude", "File cabinet"].map((x) => Array.isArray(x) ? x : [x, x])))));
+  }
+  async function load() {
+    const host = $("journal"); if (!host.firstChild) { const t = el("input", { type: "text", maxLength: 240, placeholder: "Example: Put 2 boxes of hinges on the shelf", ariaLabel: "What did you do?" });
+      fill(host, el("h2", { textContent: "Journal" }), el("p", { className: "soft", textContent: "What was done, who did it and when. Lines can't be changed or erased." }), el("div", { id: "jnTabs", className: "row wrap" }), el("div", { id: "jnBar", className: "row wrap jn-bar" }), el("details", { className: "small" }, el("summary", { textContent: "Write something down" }), el("div", { className: "row wrap" }, t, b("Save it", async () => { await rpc("journal_write", { p_text: t.value }); t.value = ""; toast("Saved."); await get(); }))), el("div", { id: "jnOut" }, el("p", { className: "soft", textContent: "Opening…" }))); }
+    const first = !d; [gaps] = await Promise.all([rpc("journal_gaps"), get()]); if (first) head(); draw();
+  }
+  return { load };
+};

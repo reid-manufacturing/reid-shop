@@ -54,9 +54,15 @@ export default ({ root, el, fill, rpc, toast, inch, back }) => {
     return el("div", { className: "mj-add" }, el("label", {}, "Job", inp), list);
   }
 
+  // Once Microvellum has it, compare what's there with what was typed.
+  function arrived() {
+    const at = el("div", {}, soft("Checking it came in right…"));
+    rpc("mv_file_arrived", { p_id: F.id }).then((r) => fill(at, ...(r.state === "ok" ? [el("p", { className: "ok", textContent: `All ${r.n} lines came in right: same cabinets, counts and sizes. Finish it there.` })] : r.state === "off" ? [el("p", { className: "neg", textContent: `${r.bad.length} of ${r.n} lines don't match the file. Fix them before anything is cut.` }), ...r.bad.slice(0, 30).map((b) => el("div", { className: "small", textContent: `${Number(b.no)}. ${title(b.t)}: ${b.why}` }))] : [soft("It came through. Once it has a work order, this checks every cabinet.")]))).catch((e) => fill(at, soft(e.message)));
+    return at;
+  }
   function steps() {
     const S = [`Open Microvellum and press Continue.`, `Microvellum Settings, then Import File. Press "…" and pick "${F.name}.xml" from Downloads.`, `Leave Append off. Turn Rename Missing Products on. It stops without that one.`, `Press Import. The job shows up under Projects.`, F.material ? `Open the job and set the material: ${F.material}.` : `Open the job and set the material. It starts as Architectural.`, `When you make the work order, tick the job first, then type the name.${F.job_id ? ` Start the name with ${F.job.replace(/^P-/, "").split(" ")[0]} so it lands on the job here.` : ""}`];
-    return el("div", { className: "card" }, el("h3", { textContent: F.in_mv ? "✓ Microvellum has this job" : "Now bring it into Microvellum" }), F.in_mv ? soft("It came through. Finish it there.") : null, el("ol", { className: "mj-steps" }, ...S.map((t) => el("li", { textContent: t }))), F.in_mv ? null : soft("Give it about 5 minutes after you import, then open this page again. It says when Microvellum has the job."));
+    return el("div", { className: "card" }, el("h3", { textContent: F.in_mv ? "✓ Microvellum has this job" : "Now bring it into Microvellum" }), F.in_mv ? arrived() : null, el("ol", { className: "mj-steps" }, ...S.map((t) => el("li", { textContent: t }))), F.in_mv ? null : soft("Give it about 5 minutes after you import, then open this page again. It says when Microvellum has the job."));
   }
   async function make(b) {
     if (!F.name.trim()) return toast("Give the job a name."); if (!F.lines.length) return toast("Add at least one cabinet."); if (F.lines.some(bad)) return toast("Fill in every size first.");

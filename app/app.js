@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzp";
+const BUILD = "20261230zzq";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -444,8 +444,10 @@ async function openTask(id, quiet = false) {
     !["done", "skipped", "cancelled"].includes(t.status) ? el("button", { className: "chip do-it", textContent: "✦ Have Claude do it", onclick: () => claudeDo(t) }) : null,
     t.has_email ? el("button", { className: "chip", textContent: "📧 Read email", onclick: () => readEmail(t.id) }) : null,
     el("button", { className: "chip", textContent: t.has_email ? "✉️ Reply" : "✉️ Write email", onclick: () => openWrite(t) }),
+    el("span", { id: "pDraft" }),
     mine || state.me.can_assign ? el("button", { className: "chip", textContent: "👉 Hand off", onclick: () => openHand(t) }) : null,
     d.members.some((m) => m.id === state.me.id) || mine ? null : el("button", { className: "chip", textContent: "🔔 Follow", onclick: () => member(state.me.id, "follower") }));
+  rpc("task_draft", { p_task: t.id }).then((w) => { if (w && $("pDraft")) fill($("pDraft"), el("button", { className: "btn", textContent: "✉️ Look over the email Claude wrote", onclick: () => openWrite(t, w) })); }).catch(() => {});
   const myAsks = d.open_asks.filter((a) => a.to_id === state.me.id);
   $("pAskBox").replaceChildren(...(myAsks.length ? [el("div", { className: "card askme" }, el("b", { textContent: "Waiting on your answer: " }), myAsks.map((a) => a.question).join(" / "),
     el("div", { className: "soft small", textContent: "Reply below and it counts as answered." }))] : []));
@@ -707,6 +709,7 @@ async function openJob(id, quiet = false) {
   jobNotes(id);
   nxt().then((n) => n.draw(j.id)).catch(() => {}); asksM().then((a) => Promise.all([a.draw(j.id), a.terms(j.id)])).catch(() => {}); omM().then((o) => o.job($("jOldMail"), j.id)).catch(() => {});
   mvM().then((m) => m.job($("jMv"), j.id)).catch(() => {});
+  pcM().then((m) => m.job($("jPieces"), j.id)).catch(() => {});
   $("jSale").hidden = true; rpc("job_sale", { p_job: j.id }).then((x) => { if (x && openJobId === j.id) { $("jSale").hidden = false; $("jSale").onclick = () => sales().then((s) => s.open(x.id, "story")).catch((e) => toast(e.message)); } }).catch(() => {});
   story().then((c) => c.draw(j.id)).catch((e) => fill($("jStory"), el("p", { className: "soft small", textContent: `The story didn't load: ${e.message}` })));
   jobFi().then((f) => f.draw(j.id)).catch(() => {}); payapps().then((c) => c.draw(j.id)).catch(() => {}); changes().then((c) => c.draw(j.id)).catch(() => {}); installs().then((c) => c.draw(j.id)).catch(() => {}); ckl().then((c) => c.drawJob(j.id)).catch(() => {}); mats().then((c) => c.draw(j.id)).catch(() => {}); plans().then((c) => c.draw(j.id)).catch(() => {});
@@ -1974,6 +1977,7 @@ let cabMod = null; const cab = () => (cabMod ??= import(`./cab.js?v=${BUILD}`).t
 const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, invoice, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)) })).then((a) => { txnOpen = a.txnKey; return a; }).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
 let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, invoice, acct, billReady: (box) => plans().then((p) => p.ready(box)), links: () => acctLinks, me: () => acctMe })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
+let pcMod = null; const pcM = () => (pcMod ??= import(`./pieces.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, openTask })).catch((e) => { pcMod = null; toast(e.message); throw e; }));
 let omMod = null; const omM = () => (omMod ??= import(`./oldmail.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast })).catch((e) => { omMod = null; toast(e.message); throw e; }));
 let pmMod = null; const pmM = () => (pmMod ??= import(`./profitm.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, goTab: (t) => { if (!document.querySelector(`#tabs [data-tab="${t}"]`)) return toast("That page isn't on your menu."); scrollTo(0, 0); return tab(t); } })).catch((e) => { pmMod = null; toast(e.message); throw e; }));
 let worthMod = null; const worthM = () => (worthMod ??= import(`./worth.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, openTxn, goTab: (t) => { scrollTo(0, 0); return tab(t); } })).catch((e) => { worthMod = null; toast(e.message); throw e; }));

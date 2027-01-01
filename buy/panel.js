@@ -463,7 +463,7 @@ function renderJobList() {
 }
 // Claude's live log sits right under the store card it's working on.
 function placeTaskOut(vendorKey) {
-  const card = vendorKey ? [...$("jobList").querySelectorAll(".job-vendor")].find((c) => c.dataset.v === vendorKey) : null;
+  const card = finder.running ? $("jobList").querySelector(".finder") : vendorKey ? [...$("jobList").querySelectorAll(".job-vendor")].find((c) => c.dataset.v === vendorKey) : null;
   const slot = el("div", { id: "jobTaskSlot" }); $("jobTaskSlot")?.remove();
   (card || $("jobList")).append(slot); slot.append($("taskOut") || taskOutNode);   // the old slot may have just been removed with the box inside it
 }
@@ -629,7 +629,7 @@ async function fillStore0(v, mode, res, o = {}) {
     let cart = null; try { cart = await readCartLines(); } catch (_) {}
     // Claude 1/1/2027 (Tyler: "the shopping list has a few missing because they couldn't find them"): a whole group of 8 had not gone in
     // at Häfele after a sign-in, and was called "not found". Anything missing is checked again in the cart on screen before it's called missing.
-    if (mode === "part" && cart && lines.some((l) => !inCart(l, v, cart))) { jobSay(`Looking at your ${here} cart again to be sure…`, true); const c2 = await cartOnScreen(v).catch(() => null); if (c2 && c2.length > cart.length) cart = c2; }
+    if (mode === "part" && (!cart || lines.some((l) => !inCart(l, v, cart)))) { jobSay(`Looking at your ${here} cart again to be sure…`, true); const c2 = await cartOnScreen(v).catch(() => null); if (c2 && c2.length > (cart?.length || 0)) cart = c2; }
     jobSay("");
     for (const l of lines) {
       let hit = null;
@@ -901,18 +901,23 @@ function learnSearch(dom, words, urls) {
   if (searchAt()[dom]) return;
   for (const u of urls) { try { const x = new URL(u); if (domainOf(u) !== dom || NEVER_FETCH.test(x.pathname + x.search)) continue; const hit = [...x.searchParams].find(([, val]) => words.some((w) => w.length >= 4 && val.trim().toLowerCase() === w.toLowerCase())); if (!hit) continue; x.searchParams.set(hit[0], "REIDWORDS"); localStorage.setItem(SEARCH_AT, JSON.stringify({ ...searchAt(), [dom]: x.href })); return; } catch (_) {} }
 }
+let LOOK_MAX = 120;
 async function lookUp(l, dom) {
   const words = l.part || l.description, tpl = searchAt()[dom];
   if (tpl) { const t = await activeTab(); if (t?.id) { await chrome.tabs.update(t.id, { url: tpl.replace("REIDWORDS", encodeURIComponent(words)) }).catch(() => {}); await waitForTab(t.id, 12000); } }
   const task = `LOOK UP ONLY: find this item and our price on this site. Do NOT add anything to the cart or change anything. Item: "${String(l.description).replace(/"/g, "'")}"${l.part ? ` (maker or takeoff # ${l.part})` : ""}, we need ${l.qty || l.buy_qty}. ${tpl ? "The search results for it should be on the page now. " : ""}Search by the number first, then once by the name. If you need to, open the product's page to see the price. At most two searches. If it makes you sign in to see prices, hand back to the buyer. When you know, finish with done and put EXACTLY one line in answer: "FOUND | this store's item number | our price for ONE piece (number only; if the price is for a box or per 100, divide it) | pieces you must buy at a time (1 if sold singly) | in stock yes, no or unknown | product name". Use FOUND only for the same product (same maker number, or clearly identical). Use CLOSE instead of FOUND for a different product that would do the same job. If there's neither, the answer is "NOT FOUND". Leave the price blank if it isn't shown; never guess.`;
-  const r = await new Promise((res) => runTask(true, task.slice(0, 2000), res, true, true));
+  const r = await new Promise((res) => {
+    let left = LOOK_MAX; const tick = setInterval(() => { if (signGateEl || --left > 0) return; done({ stuck: true }); tkStop("Too slow, going on…", false); tkOnDone = null; }, 1000), done = (x) => { clearInterval(tick); res(x); };
+    const stop = finder.running, watch = setInterval(() => { if (finder.running !== stop) { clearInterval(watch); done({ stuck: true }); } }, 1000), end = (x) => { clearInterval(watch); done(x); };
+    runTask(true, task.slice(0, 2000), end, true, true).catch(() => end({ stuck: true }));
+  });
   const t = await activeTab().catch(() => null); learnSearch(dom, [words, l.part, l.description].filter(Boolean), [...tkHistory.map((h) => h.url), t?.url].filter(Boolean));
-  return r?.stuck ? null : readLook(r?.answer);
+  return r?.skip ? "skip" : r?.stuck ? null : readLook(r?.answer);
 }
 async function finderGo() {
   if (jobBusy || autoRun || finder.running) return;
   const shops = shopList().filter((x) => finder.stores.has(jDom(x.domain))), items = finderLines(); if (!shops.length || !items.length) return;
-  const run = (finder.running = {}), skipped = []; $("taskLog").replaceChildren(); renderJobList();
+  const run = (finder.running = {}), skipped = []; $("taskLog").replaceChildren(); renderJobList(); show("taskOut"); placeTaskOut(null);
   for (const [si, shop] of shops.entries()) {
     const dom = jDom(shop.domain), todo = items.filter(({ l }) => !(l.looks?.[dom]?.at > Date.now() - 12 * 3600e3) && l.got_dom !== dom); if (!todo.length) continue;
     const v = { vendor: shop.vendor_name, vendor_name: shop.vendor_name, site: { domain: shop.domain, cart_url: shop.cart_url } };
@@ -922,12 +927,13 @@ async function finderGo() {
     for (const [i, { l, v: v0 }] of todo.entries()) {
       if (finder.running !== run) return;
       jobBusy = true; show("taskOut"); jobSay(`${shop.vendor_name}: item ${i + 1} of ${todo.length}, ${l.description}`, true);
-      const k = await lookUp(l, dom); if (finder.running !== run) return;
+      finder.now = shop.vendor_name; const k = await lookUp(l, dom); if (finder.running !== run) return;
+      if (k === "skip") { skipped.push(shop.vendor_name); break; }
       if (!k) { tkLog(`${l.description}: couldn't tell.`); if (++flops >= 3) { skipped.push(`the rest of ${shop.vendor_name}`); break; } continue; }
       flops = 0; l.looks = { ...(l.looks || {}), [dom]: { ...k, store: shop.vendor_name, vendor_id: shop.vendor_id, home: (jobBuy.vendors.find((x) => x.vendor === (l.home || v0.vendor)) || v0).vendor_id === shop.vendor_id, at: Date.now() } };
       if (k.kind === "same" && k.price) l.prices = { ...(l.prices || {}), [dom]: { store: shop.vendor_name, price: k.price, at: Date.now(), seen: true } };
       tkLog(k.kind === "none" ? `${l.description}: not here.` : `${l.description}: ${k.price ? `${money(k.price)} each` : "no price shown"}${k.pack > 1 ? `, sold by ${k.pack}` : ""}${k.stock === "no" ? ", out of stock" : ""}${k.kind === "close" ? " (close match)" : ""}.`);
-      if (!l.got) l.pick = bestLook(l); jobSave();
+      if (!l.got) l.pick = bestLook(l); renderJobList();
     }
   }
   finder.running = false; jobBusy = false; show("taskOut", false); jobSay(skipped.length ? `Couldn't check ${[...new Set(skipped)].join(", ")}. Tap Look again to retry.` : "");
@@ -3699,6 +3705,18 @@ async function bgScout(task, startUrl, run) {
   return null;
 }
 
+// Looking up prices: if the page breaks, go on to the next item instead of waiting.
+function lookFail() { if (!tkLook) return; const cb = tkOnDone; tkOnDone = null; cb?.({ stuck: true }); }
+// Looking up prices and the store needs a person (sign in, "are you a robot"): a big card on top says so, with a way to skip the store.
+// 1/1/2027: this used to wait behind a hidden box at HDL, so it just looked stuck.
+function finderNeeds(r) {
+  const name = finder.now || siteName(), cb = tkOnDone, go = el("button", { className: "primary big", textContent: "✓ Done, keep going" }), skip = el("button", { className: "ghost wide", textContent: `Skip ${name}` });
+  const off = () => { signGateEl?.remove(); signGateEl = null; };
+  signGateEl?.remove(); signGateEl = el("div", { className: "sign-gate" }, el("div", { className: "sg-top" }, el("span", { className: "sg-lock", textContent: "✋" }), el("b", { textContent: `${name} needs you` })), el("div", { textContent: r.say || NEED_SAY[r.need] || "Do what the page asks, then come back here." }), go, skip);
+  jobSay(""); renderJobList(); if (!signGateEl.isConnected) $("jobList").prepend(signGateEl); signGateEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  go.onclick = () => { off(); renderJobList(); show("taskOut"); placeTaskOut(null); tkLook = true; runTask(false); };
+  skip.onclick = () => { off(); tkOnDone = null; cb?.({ skip: true }); };
+}
 let tkLook = false;   // true while Claude is only looking up a price: it can't put anything in a cart
 const ADD_WORDS = /^\s*add\s*$|\badd\b.{0,20}\b(cart|basket|bag|order|list)\b|\bquick add\b|\bbuy\b/i;
 async function runTask(fresh, taskText, onDone, keepLog = false, look = false) {
@@ -3733,14 +3751,15 @@ async function runTask(fresh, taskText, onDone, keepLog = false, look = false) {
     if (run !== tkRun) return;
     let snap;
     try { [{ result: snap }] = await chrome.scripting.executeScript({ target: { tabId: tkTab }, func: checkoutSnapshotInTab }); }
-    catch { tkStop("Can't work on this page."); return; }
+    catch { tkStop("Can't work on this page."); lookFail(); return; }
     let r;
     try { r = await service({ action: "site_task", task, page: snap, history: tkHistory }); }
-    catch (e) { tkStop(`Claude stopped: ${e.message}`); return; }
+    catch (e) { if (run !== tkRun) return; tkStop(`Claude stopped: ${e.message}`); lookFail(); return; }
     if (run !== tkRun) return;
     if (r.say) tkLog(r.say, r.state === "your_turn" || r.state === "approve");
     if (tkLook && r.actions?.length) { const nm = new Map((snap.items || []).map((i) => [i.n, i.label || ""])); r.actions = r.actions.filter((a) => a.do !== "click" || !ADD_WORDS.test(nm.get(a.n) || "")); }
     if (r.state === "done") { if (r.answer && !tkLook) tkLog(r.answer); tkStop("Done.", false); const cb = tkOnDone; tkOnDone = null; cb?.(r); return; }
+    if (r.state === "your_turn" && tkLook) { tkStop("Waiting for you.", false); finderNeeds(r); return; }
     if (r.state === "your_turn") { tkStop(NEED_SAY[r.need] || "Your turn: do that on the page, then press Keep going."); return; }
     // Tyler/Claude 12/21: Claude said "approve" but nothing here is money / checkout: just do it, no question.
     if (r.state === "approve" && r.actions?.length && !r.actions.some((a) => a.do === "click" && SAVE_WORDS.test((snap.items || []).find((i) => i.n === a.n)?.label || "")) && !SAVE_WORDS.test(r.say || "")) r.state = "go";
@@ -3777,7 +3796,7 @@ async function runTask(fresh, taskText, onDone, keepLog = false, look = false) {
 }
 $("taskGo").onclick = () => runTask(true);
 $("taskAgain").onclick = () => runTask(false);
-$("taskStop").onclick = () => { tkStop("Stopped."); tkOnDone = null; if (jobBusy || jobAllRun || finder.running) { jobBusy = false; jobAllRun = false; finder.running = false; switching = false; autoRun = false; jobSay("Stopped. Nothing is lost: what's in the cart stays there."); renderJobList(); } };
+$("taskStop").onclick = () => { tkStop("Stopped."); tkOnDone = null; if (jobBusy || jobAllRun || finder.running) { jobBusy = false; jobAllRun = false; if (finder.running) { signGateEl?.remove(); signGateEl = null; } finder.running = false; switching = false; autoRun = false; jobSay("Stopped. Nothing is lost: what's in the cart stays there."); renderJobList(); } };
 $("taskText").onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); runTask(true); } };
 $("taskApprove").onclick = async () => {
   if (!tkPending) return;

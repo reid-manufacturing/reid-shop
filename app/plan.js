@@ -49,8 +49,17 @@ export default ({ $, el, fill, rpc, toast, day, money2, openJob, openEntry, sale
 
   // ---------- Accounting home: what can be billed today ----------
   async function ready(box) {
-    const L = await rpc("plans_ready").catch(() => []), S = L.length ? await sales() : null; if (!L.length) return fill(box);
-    fill(box, el("div", { className: "card" }, el("h3", { textContent: `Ready to bill (${L.length})` }), ...L.map((p) => el("div", { className: "in-item" }, el("div", { className: "mt-m" }, el("b", { textContent: p.label }), el("div", {}, S.btn(`${p.job} ${p.job_name}`, "link small", () => openJob(p.job_id)))), el("b", { textContent: money2(p.amount) }), S.btn("Bill it", "btn", () => start(p))))));
+    const [L, T] = await Promise.all([rpc("plans_ready").catch(() => []), rpc("to_bill").catch(() => ({ rows: [] }))]), R = T.rows ?? [], S = L.length || R.length ? await sales() : null; if (!S) return fill(box);
+    const done = (r) => !r.parts ? "" : r.done >= r.parts ? "All of it shipped" : r.done ? `${r.done} of ${r.parts} work orders shipped` : "";
+    const day = (d) => new Date(d + "T12:00").toLocaleDateString([], { month: "short", day: "numeric" });
+    const row = (r) => { const spot = el("div", {}), more = el("div", {});
+      const skip = () => { const t = el("input", { type: "text", placeholder: "Why? Like: billed on 16061.1", ariaLabel: "Why there's nothing to bill" }), ok = el("button", { type: "button", className: "btn", textContent: "Take it off" }); ok.onclick = async () => { ok.disabled = true; try { await rpc("to_bill_skip", { p_job: r.id, p_note: t.value }); await ready(box); } catch (e) { ok.disabled = false; toast(e.message); } }; fill(more, el("div", { className: "row" }, t, ok)); t.focus(); };
+      fill(spot, el("div", { className: "in-item" }, el("div", { className: "mt-m" }, Object.assign(S.btn(`${r.no} ${r.name}`, "link", () => openJob(r.id)), { style: "text-align:left;padding-left:0" }), el("div", { className: "small", textContent: r.why }),
+        el("div", { className: "soft small", textContent: [done(r), r.shipped && `last ${day(r.shipped)}`, r.total > r.billed && `job total ${money2(r.total)}`, r.billed > 0 && `billed ${money2(r.billed)}`, r.kind === "none" && r.maybe && `could be invoice ${r.maybe}`].filter(Boolean).join(" · ") }), more),
+        el("b", { textContent: money2(r.amt) }), S.btn("Make the invoice", "btn", async () => { const s = await rpc("job_bill_start", { p_job: r.id }); await openEntry("invoice", null, s); }), S.btn("Nothing to bill", "link small", skip))); return spot; };
+    const n = L.length + R.length, sum = L.reduce((a, p) => a + Number(p.amount), 0) + R.reduce((a, r) => a + Number(r.amt), 0);
+    fill(box, el("div", { className: "card" }, el("h3", { textContent: `Ready to bill (${n}) · ${money2(sum)}` }), ...L.map((p) => el("div", { className: "in-item" }, el("div", { className: "mt-m" }, el("b", { textContent: p.label }), el("div", {}, S.btn(`${p.job} ${p.job_name}`, "link small", () => openJob(p.job_id)))), el("b", { textContent: money2(p.amount) }), S.btn("Bill it", "btn", () => start(p)))), ...R.slice(0, 6).map(row), R.length > 6 ? el("details", {}, el("summary", { className: "small", textContent: `${R.length - 6} smaller ones` }), ...R.slice(6).map(row)) : null,
+      (T.off ?? []).length ? el("details", {}, el("summary", { className: "soft small", textContent: `Taken off (${T.off.length})` }), ...T.off.map((o) => el("div", { className: "small", textContent: `${o.no} ${o.name}, ${money2(o.amt)}: ${o.note} (${o.who ?? ""}) ` }, S.btn("Put it back", "link small", async () => { await rpc("to_bill_skip", { p_job: o.id, p_note: null }); await ready(box); })))) : null));
   }
   return { draw, next, ready };
 };

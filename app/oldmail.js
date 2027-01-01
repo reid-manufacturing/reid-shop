@@ -21,5 +21,12 @@ export default ({ $, el, fill, rpc, toast }) => {
     fill($("oldmail"), el("h2", { textContent: "Old email" }), f, el("div", { className: "row om-by" }, s, dt(from, "From", (v) => (from = v)), dt(to, "To", (v) => (to = v))), note, spot); note.textContent = intro(); if (q) look(); else setTimeout(() => f.focus(), 30);
   }
   async function load() { if (busy) return; busy = true; try { d = await rpc("mail_old_home"); if (!d.can) return fill($("oldmail"), el("h2", { textContent: "Old email" }), el("p", { className: "soft", textContent: "There's no old email for you yet." })); draw(); } finally { busy = false; } }
-  return { load };
+  // On a job: a button that looks through the old mailboxes for this job. It only looks when somebody asks.
+  function job(at, id) {
+    const out = el("div", {}), b = el("button", { type: "button", className: "chip", textContent: "Look in old email" });
+    b.onclick = async () => { b.disabled = true; b.textContent = "Looking…"; try { const got = (await rpc("mail_old_job", { p_job: id })).rows ?? [], seen = new Map(); for (const g of got) { if (/teams\.mail\.microsoft|noreply.*teams/i.test(g.from_addr ?? "") || /^(You have \d+ message|.{2,40} (sent a message|mentioned you))/i.test(g.subject ?? "")) continue;  const k = `${g.from_addr}|${g.subject}|${g.at.slice(0, 15)}`; if (!seen.has(k)) seen.set(k, { ...g, also: [] }); }
+      const L = [...seen.values()]; fill(out, el("p", { className: "soft small", textContent: L.length ? `${L.length}${got.length === 50 ? "+" : ""} from the old mailboxes, newest first. A few may be about something else.` : "Nothing in the old mailboxes you can see." }), ...L.slice(0, 15).map(row), L.length > 15 ? el("details", {}, el("summary", { className: "small", textContent: `${L.length - 15} more` }), ...L.slice(15).map(row)) : null); b.remove(); } catch (e) { b.disabled = false; b.textContent = "Look in old email"; toast(e.message); } };
+    fill(at, b, out);
+  }
+  return { load, job };
 };

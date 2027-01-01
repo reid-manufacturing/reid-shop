@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzm";
+const BUILD = "20261230zzn";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -705,7 +705,7 @@ async function openJob(id, quiet = false) {
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
   jobNotes(id);
-  nxt().then((n) => n.draw(j.id)).catch(() => {}); asksM().then((a) => Promise.all([a.draw(j.id), a.terms(j.id)])).catch(() => {});
+  nxt().then((n) => n.draw(j.id)).catch(() => {}); asksM().then((a) => Promise.all([a.draw(j.id), a.terms(j.id)])).catch(() => {}); omM().then((o) => o.job($("jOldMail"), j.id)).catch(() => {});
   mvM().then((m) => m.job($("jMv"), j.id)).catch(() => {});
   $("jSale").hidden = true; rpc("job_sale", { p_job: j.id }).then((x) => { if (x && openJobId === j.id) { $("jSale").hidden = false; $("jSale").onclick = () => sales().then((s) => s.open(x.id, "story")).catch((e) => toast(e.message)); } }).catch(() => {});
   story().then((c) => c.draw(j.id)).catch((e) => fill($("jStory"), el("p", { className: "soft small", textContent: `The story didn't load: ${e.message}` })));

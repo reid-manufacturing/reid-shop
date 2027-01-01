@@ -451,3 +451,4 @@ dialog.iv{width:min(900px,96vw);max-height:94vh;overflow:auto}
 .ak.want { border-left: 4px solid #d97706; } .ak h3 { margin: 0 0 6px; } .ak > summary, .ak-terms > summary { cursor: pointer; }
 .ak-row { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--line, #e3e6ee); } .ak-b { flex: 1; min-width: 0; overflow-wrap: anywhere; } .ak-r { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex: none; }
 .ak-step { padding: 4px 0; } .ak-step b { display: block; font-size: .85em; } .ak-off { background: #fff6e5; border-radius: 8px; padding: 8px 10px; margin: 8px 0; color: #5c3b00; } .ak-terms > div, .ak-terms > details { margin: 8px 0; }
+.ow { margin-top: 4px; } .ow.came b { color: #15803d; } .ow.late b, .ow.call b { color: #b45309; }

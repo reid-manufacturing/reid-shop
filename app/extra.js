@@ -7,12 +7,15 @@ export default ({ $, el, fill, rpc, toast, money2, day, goTab, sales, item }) =>
   const fold = (k, title, kids, bad) => { const d = el("details", { className: "card ex-f", open: open.has(k) }, el("summary", { className: bad ? "neg" : "", textContent: title }), ...kids); d.ontoggle = () => d.open ? open.add(k) : open.delete(k); return d; };
   const more = (rows, draw, n = 12) => { const box = el("div"); fill(box, ...rows.slice(0, n).map(draw)); if (rows.length > n) box.append(el("button", { className: "chip", textContent: `Show all ${rows.length}`, onclick: () => fill(box, ...rows.map(draw)) })); return box; };
 
+  // Claude's one-line answer to "where is it?", from our own email, papers and books.
+  const WH = { came: "Looks like it came", coming: "On the way", late: "Late", call: "Check on it", new: "Just ordered" };
+  const whereIs = (x) => x ? el("div", { className: `small ow ${x.s}` }, el("b", { textContent: `✦ ${WH[x.s]}${x.eta ? `, ${x.s === "late" ? "was due" : "due"} ${day(x.eta)}` : ""}. ` }), x.say) : null;
   async function buying() {
-    const box = $("buyMore"), S = await sales(), [w, l, p] = await Promise.all([rpc("orders_waiting").catch(() => null), rpc("running_low").catch(() => null), rpc("price_changes").catch(() => [])]), out = [];
+    const box = $("buyMore"), S = await sales(), [w, l, p, ow] = await Promise.all([rpc("orders_waiting").catch(() => null), rpc("running_low").catch(() => null), rpc("price_changes").catch(() => []), rpc("order_watch").catch(() => ({}))]), out = [];
     if (w?.can) {
       const late = w.rows.filter((r) => r.late), old = w.rows.filter((r) => !r.late && (r.due == null) && (r.old == null || r.old > 14));
       const row = (r) => el("div", { className: "in-item" }, el("div", { className: "mt-m" }, el("b", { textContent: `${r.po} ${r.vendor ?? ""}` }), el("div", { className: r.late ? "neg small" : "soft small", textContent: [r.late ? `${many(r.late, "day")} late` : r.old ? `ordered ${many(r.old, "day")} ago, no date` : "no order date", r.part ? "some of it came" : null, r.job, r.who].filter(Boolean).join(" · ") }),
-        ...r.lines.slice(0, 4).map((x) => el("div", { className: "small", textContent: `${n_(x.left)}${x.left < x.of ? ` of ${n_(x.of)}` : ""}  ${x.what}` })), r.lines.length > 4 ? soft(`and ${r.lines.length - 4} more`) : null, r.num ? soft(`Their order: ${r.num}`) : null),
+        ...r.lines.slice(0, 4).map((x) => el("div", { className: "small", textContent: `${n_(x.left)}${x.left < x.of ? ` of ${n_(x.of)}` : ""}  ${x.what}` })), r.lines.length > 4 ? soft(`and ${r.lines.length - 4} more`) : null, r.num ? soft(`Their order: ${r.num}`) : null, whereIs(ow[r.po])),
         w.can_receive ? S.btn("It's here", "chip", async () => { await goTab("receiving"); const f = $("rcvFind"); f.value = r.po; f.oninput?.(); }) : null);
       if (late.length + old.length) out.push(fold("late", `Late orders (${late.length + old.length})`, [soft("Past the date they gave us, or over two weeks old with no date."), more(late.concat(old), row)], late.length));
     }
@@ -45,5 +48,5 @@ export default ({ $, el, fill, rpc, toast, money2, day, goTab, sales, item }) =>
     fill(box, el("section", { className: "card ex-c" }, el("h3", { textContent: "Follow-up email, not sent" }), d.why ? el("div", { textContent: d.why }) : null, d.check ? el("div", {}, el("b", { textContent: "Check first: " }), d.check) : null, S.lab("Subject", s), t, el("div", { className: "row wrap" }, S.btn("Copy the email", "btn", () => copy(t.value, "Copied. Paste it into Outlook.")), S.btn("Copy the subject", "btn ghost", () => copy(s.value, "Subject copied")),
       S.btn("Done with this", "link small", async () => { await done(true); fill(box); toast("Put away", { label: "Undo", run: () => done(false).then(() => lead(box, id, again)) }); })), soft(`Written ${day(d.as_of)}${d.from ? ` for ${d.from} to send` : ""}. Nothing goes out unless you send it.`)));
   }
-  return { buying, onAsk, catchup, lead };
+  return { whereIs, buying, onAsk, catchup, lead };
 };

@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzl";
+const BUILD = "20261230zzm";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1298,8 +1298,8 @@ $("poClose").onclick = () => $("poDlg").close();
 // ---------- Receiving: count deliveries in (Tyler 12/27). No prices here, so shop people can use it. ----------
 let rcv = { open: [], recent: [] }, rcvPO = null, rcvId = null, rcvFile = null, rcvSlipId = null, rcvSaving = false;
 const qtyTxt = (n, u) => `${Number(n)} ${u ?? ""}`.trim();
-let slipMod = null, rcvSync = null; const slips = () => (slipMod ??= import(`./slip.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openReceive, list: () => rcv, when, reload: loadReceiving })).catch((e) => { slipMod = null; throw e; }));
-async function loadReceiving() { rcv = await rpc("receiving_list"); rcv.open ??= []; rcv.recent ??= []; show("rcvTell", !!rcv.can_enter); drawReceiving(); if (rcv.can_enter || rcv.slips?.length) slips().then((s) => s.draw()).catch(() => {});
+let rcvWhere = () => null; let slipMod = null, rcvSync = null; const slips = () => (slipMod ??= import(`./slip.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openReceive, list: () => rcv, when, reload: loadReceiving })).catch((e) => { slipMod = null; throw e; }));
+async function loadReceiving() { rcv = await rpc("receiving_list"); Promise.all([rpc("order_watch"), extra()]).then(([w, x]) => { rcvWhere = (po) => x.whereIs(w[po]); drawReceiving(); }).catch(() => {}); rcv.open ??= []; rcv.recent ??= []; show("rcvTell", !!rcv.can_enter); drawReceiving(); if (rcv.can_enter || rcv.slips?.length) slips().then((s) => s.draw()).catch(() => {});
   if (rcv.can_enter && !rcvSync) { rcvSync = true; acct().then((a) => fill($("rcvSync"), a.checkNew(() => loadReceiving()))).catch(() => { rcvSync = null; }); } }
 function drawReceiving() {
   const q = $("rcvFind").value.trim().toLowerCase(), today = ymd(new Date());
@@ -1311,7 +1311,7 @@ function drawReceiving() {
       return el("button", { className: "card rcv-po", onclick: () => openReceive(p) },
         el("div", {}, el("b", { textContent: p.po_number }), ` ${p.vendor}`, p.status === "partially_received" ? el("span", { className: "pill high", textContent: "part here", style: "margin-left:6px" }) : ""),
         el("div", { className: "soft small", textContent: [p.job && `Job ${p.job}`, p.buyer && `for ${p.buyer}`, p.expected_at ? `${late ? "was expected" : "expected"} ${fmtDate(p.expected_at)}` : "no date given"].filter(Boolean).join(" · ") }),
-        el("div", { className: "small", textContent: left.slice(0, 3).map((l) => `${Number(l.left)} × ${l.description.slice(0, 60)}`).join(", ") + (left.length > 3 ? `, +${left.length - 3} more` : "") })); }));
+        el("div", { className: "small", textContent: left.slice(0, 3).map((l) => `${Number(l.left)} × ${l.description.slice(0, 60)}`).join(", ") + (left.length > 3 ? `, +${left.length - 3} more` : "") }), rcvWhere(p.po_number)); }));
   const rec = rcv.recent.filter((r) => !q || [r.po_number, r.vendor, r.by, ...(r.lines ?? []).map((l) => l.description)].join(" ").toLowerCase().includes(q));
   fill($("rcvRecent"), rec.length ? null : el("p", { className: "soft", textContent: "Nothing in the last 3 weeks." }),
     ...rec.map((r) => el("div", { className: "card" }, el("b", { textContent: r.po_number }), ` ${r.vendor}`,

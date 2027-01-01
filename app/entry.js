@@ -210,12 +210,26 @@ export default ({ $, el, fill, rpc, toast, money2, aFresh, goTab, frame, amt, c,
   }
 
   // ---------- Close a month ----------
+  let meM = null; // the month being finished up
+  async function monthList(at, me) {
+    const now = new Date(), mk = (b) => new Date(now.getFullYear(), now.getMonth() - b, 1).toLocaleDateString("en-CA"), name = (m) => new Date(`${m}T12:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+    meM ??= mk(now.getDate() > 25 ? 0 : 1); fill(at, el("p", { className: "soft", textContent: `Checking ${name(meM)}...` }));
+    let d; try { d = await rpc("month_end", { p_month: meM }); } catch (e) { if (me === seq) fill(at, el("p", { className: "soft", textContent: e.message })); return; } if (me !== seq) return;
+    const done = (r) => r.s === "ok" || r.tick, n = d.rows.filter(done).length, SAY = { ok: "Done", look: "Look at this", todo: "To do", wait: "Not here yet" };
+    const pick = el("select", { ariaLabel: "Month", onchange: () => { meM = pick.value; monthList(at, me); } }, ...Array.from({ length: 12 }, (_, b) => el("option", { value: mk(b), textContent: name(mk(b)) }))); pick.value = meM;
+    const set = async (r, on) => { try { await rpc("month_tick", { p_month: meM, p_k: r.k, p_on: on }); monthList(at, me); } catch (e) { toast(e.message); } };
+    const row = (r) => el("div", { className: `me-row ${done(r) ? "ok" : r.s}` }, el("div", { className: "row between" }, el("b", { textContent: r.name }), el("span", { className: "me-s", textContent: r.tick && r.s !== "ok" ? "Ticked" : SAY[r.s] })), el("div", { className: "small", textContent: r.say }), r.list?.length ? el("details", {}, el("summary", { className: "small", textContent: "Show them" }), ...r.list.map((t) => el("div", { className: "small", textContent: t }))) : null, r.tick ? el("div", { className: "soft small", textContent: `Ticked by ${r.tick.by ?? "someone"}, ${new Date(r.tick.at).toLocaleDateString()}` }) : null,
+      el("div", { className: "row wrap" }, r.tab && r.s !== "ok" ? el("button", { className: "chip", textContent: "Open it", onclick: () => goTab(r.tab) }) : null, d.can && r.s !== "ok" ? el("button", { className: "chip", textContent: r.tick ? "Take the tick off" : "Tick it done", onclick: (e) => { e.target.disabled = true; set(r, !r.tick); } }) : null));
+    fill(at, el("div", { className: "card" }, el("div", { className: "row between wrap" }, lab("Month", pick), el("b", { textContent: `${n} of ${d.rows.length} done` })), el("progress", { max: d.rows.length, value: n, ariaLabel: "How much is done" }), el("p", { className: "small soft", textContent: d.closed ? "This month is locked." : d.over ? "Get these done, then lock the month below. The ones it can check, it checks by itself." : "This month isn't over yet, so some of these will change." }),
+      ...[...new Set(d.rows.map((r) => r.g))].map((g) => el("section", {}, el("h3", { textContent: g }), ...d.rows.filter((r) => r.g === g).map(row)))));
+  }
   async function closeBooks() {
-    const box = el("div", { className: "en" }), me = ++seq; fill($("entry"), el("h2", { textContent: "Close a month" }), ...frame(box));
+    const box = el("div", { className: "en" }), me = ++seq; fill($("entry"), el("h2", { textContent: "Month-end checklist" }), ...frame(box));
     const show = (d) => { const o = { through: d.through ?? "", note: "" }, msg = el("div", { role: "status" }), go = async (p) => { try { show(await rpc("acct_close", { p })); L = null; toast("Saved."); } catch (e) { fill(msg, el("p", { className: "neg", textContent: e.message })); } };
-      fill(box, el("form", { className: "card en-form", onsubmit: (e) => { e.preventDefault(); go(o); } }, el("p", { textContent: d.through ? `Closed through ${long(d.through)}${d.by ? `, by ${d.by}` : ""}.` : "No month is closed yet." }), el("div", { className: "en-head" }, lab("Close through", el("input", { type: "date", value: o.through, oninput: (e) => (o.through = e.target.value) })), lab("Why, if you're opening it back up", inp(o, "note"), "wide2")), msg, el("button", { className: "btn", textContent: "Save" }), el("p", { className: "small soft", textContent: "This stops entries made here. It doesn't lock QuickBooks, but anything changed there in a closed month shows below." })),
+      fill(low, el("form", { className: "card en-form", onsubmit: (e) => { e.preventDefault(); go(o); } }, el("p", { textContent: d.through ? `Closed through ${long(d.through)}${d.by ? `, by ${d.by}` : ""}.` : "No month is closed yet." }), el("div", { className: "en-head" }, lab("Close through", el("input", { type: "date", value: o.through, oninput: (e) => (o.through = e.target.value) })), lab("Why, if you're opening it back up", inp(o, "note"), "wide2")), msg, el("button", { className: "btn", textContent: "Save" }), el("p", { className: "small soft", textContent: "This stops entries made here. It doesn't lock QuickBooks, but anything changed there in a closed month shows below." })),
         el("h3", { textContent: "Changed after closing" }), ...(d.after.length ? d.after.map((a) => el("div", { className: "owe-row" }, el("span", { className: "body" }, `${a.ty ?? "Entry"} ${a.ref ?? ""}`, el("span", { className: "soft small", textContent: `Dated ${a.dt ? md(a.dt) : "?"} · ${new Date(a.at).toLocaleString()}` })))) : [el("p", { className: "soft", textContent: "Nothing." })])); };
-    try { const d = await rpc("acct_close", { p: null }); if (me === seq) show(d); } catch (e) { if (me === seq) fill(box, el("p", { className: "soft", textContent: e.message })); }
+    const top = el("div"), low = el("div"); fill(box, top, el("h3", { textContent: "Lock the month" }), low); monthList(top, me);
+    try { const d = await rpc("acct_close", { p: null }); if (me === seq) show(d); } catch (e) { if (me === seq) fill(low, el("p", { className: "soft", textContent: e.message })); }
   }
 
   // ---------- reports that go with these ----------

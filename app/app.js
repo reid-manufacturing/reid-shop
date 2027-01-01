@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzj";
+const BUILD = "20261230zzk";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -21,7 +21,15 @@ const show = (id, on = true) => { $(id).hidden = !on; };
 const toast = (t, act = null) => { const n = $("toast"); n.replaceChildren(document.createTextNode(t));
   if (act) { const b = document.createElement("button"); b.className = "link toast-act"; b.textContent = act.label; b.onclick = () => { n.hidden = true; act.run(); }; n.append(" ", b); }
   n.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (n.hidden = true), act ? 8000 : 4000); };
-const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) throw new Error(/^You aren't set up/.test(error.message) ? error.message.replace("Ask Tyler.", "You can ask for it on the Permissions page.") : error.message); return data; };
+// The database's own words (codes and column names) never reach a person. Our own messages (P0001) pass through as they are.
+const plainErr = (e) => { const c = String(e.code || ""), m = String(e.message || "");
+  if (c === "57014" || /statement timeout|upstream|gateway/i.test(m)) return "That took too long. Wait a few seconds and try again.";
+  if (c === "55P03" || c === "40P01" || c === "40001") return "Somebody else is saving that right now. Try again.";
+  if (/failed to fetch|networkerror|load failed/i.test(m)) return "No connection. Check the internet and try again.";
+  if (c === "23505") return "That's already saved.";
+  if (/^2[23]/.test(c)) return "Something isn't filled in right. Check the dates and numbers, then try again.";
+  if (/^(42|PGRST)/.test(c) && c !== "42501") return "That didn't work. Tap Claude and say what you were doing."; return ""; };
+const rpc = async (fn, args) => { const { data, error } = await sb.rpc(fn, args); if (error) console.warn(fn, error.code, error.message); if (error) throw new Error(plainErr(error) || (/^You aren't set up/.test(error.message) ? error.message.replace("Ask Tyler.", "You can ask for it on the Permissions page.") : error.message)); return data; };
 const fmtDate = (d) => d ? new Date(d + (d.length === 10 ? "T12:00" : "")).toLocaleDateString([], { month: "short", day: "numeric" }) : "";
 const STATUS = { suggested: "waiting for a lead", open: "to do", in_progress: "being worked on", blocked: "waiting", waiting: "waiting on earlier steps", done: "done", cancelled: "cancelled", skipped: "not needed" };
 const LEVELS = { everyone: "Everyone", office: "Office", accounting: "Accounting", owners: "Owners" };
@@ -641,6 +649,7 @@ $("allColor").onchange = $("allArea").onchange = () => loadAll();
 const money = (n) => n == null ? "–" : `$${Number(n).toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
 let jobsCache = null, jobsAll = false;
 async function loadJobs() {
+  if (!jobsCache) asksM().then((a) => a.list()).catch(() => {});
   jobEd().then((b) => b.show()).catch(() => {});
   const all = $("jobShow").value === "all";
   if (!jobsCache || jobsAll !== all) { jobsCache = await rpc("jobs_list", { p_all: all }); jobsAll = all; }
@@ -696,7 +705,7 @@ async function openJob(id, quiet = false) {
     el("b", { textContent: e.subject ?? "" }), el("div", { className: "small", textContent: e.summary ?? "" }))) : [el("p", { className: "soft small", textContent: "No emails about this job yet." })]));
   jobFlows(j, d.tasks);
   jobNotes(id);
-  nxt().then((n) => n.draw(j.id)).catch(() => {});
+  nxt().then((n) => n.draw(j.id)).catch(() => {}); asksM().then((a) => Promise.all([a.draw(j.id), a.terms(j.id)])).catch(() => {});
   mvM().then((m) => m.job($("jMv"), j.id)).catch(() => {});
   $("jSale").hidden = true; rpc("job_sale", { p_job: j.id }).then((x) => { if (x && openJobId === j.id) { $("jSale").hidden = false; $("jSale").onclick = () => sales().then((s) => s.open(x.id, "story")).catch((e) => toast(e.message)); } }).catch(() => {});
   story().then((c) => c.draw(j.id)).catch((e) => fill($("jStory"), el("p", { className: "soft small", textContent: `The story didn't load: ${e.message}` })));
@@ -1988,6 +1997,7 @@ const talkOn = (ta, what, o) => { const spot = el("div"); sayMod().then((s) => s
 for (const [id, what] of [["pMsg", () => `a message to coworkers on the task "${$("pTitle").textContent}"`], ["hNote", "a short note to a coworker who is getting this task"], ["nDetails", () => `the details of a new task called "${$("nTitle")?.value ?? ""}"`]]) if ($(id)) $(id).after(talkOn($(id), what));
 $("msgNew").onclick = () => openWrite({}); $("jMail").onclick = () => openWrite({ job: openJobId, title: $("jTitle").textContent });
 document.addEventListener("close", () => sayM?.then((s) => s.quiet()), true);
+let askM = null; const asksM = () => (askM ??= import(`./asks.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, day: aDay, sb, openJob })).catch((e) => { askM = null; throw e; }));
 let nextM = null; const nxt = () => (nextM ??= import(`./next.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openTask, changed: () => { if (!$("board").hidden) board().then((b) => b.load()).catch(() => {}); if (!$("jobs")?.hidden) loadJobs().catch(() => {}); } })).catch((e) => { nextM = null; throw e; }));
 let storyMod = null; const story = () => (storyMod ??= import(`./story.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, sb, openTxn, openPaper: (id) => jobFi().then((f) => f.openFile(id)) })).catch((e) => { storyMod = null; throw e; }));
 let phMod = null; const phM = () => (phMod ??= import(`./photos.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, when, openJob, files: jobFi })).catch((e) => { phMod = null; toast("That page didn't load. Try again."); throw e; }));

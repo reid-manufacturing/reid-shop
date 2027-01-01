@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zzj">
+<meta name="build" content="20261230zzk">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zzj">
-<link rel="stylesheet" href="jobs.css?v=20261230zzj">
-<link rel="stylesheet" href="quick.css?v=20261230zzj">
-<link rel="stylesheet" href="day.css?v=20261230zzj">
-<link rel="stylesheet" href="flow.css?v=20261230zzj">
-<link rel="stylesheet" href="comm.css?v=20261230zzj">
-<link rel="stylesheet" href="cab.css?v=20261230zzj">
-<link rel="stylesheet" href="worth.css?v=20261230zzj">
+<link rel="stylesheet" href="app.css?v=20261230zzk">
+<link rel="stylesheet" href="jobs.css?v=20261230zzk">
+<link rel="stylesheet" href="quick.css?v=20261230zzk">
+<link rel="stylesheet" href="day.css?v=20261230zzk">
+<link rel="stylesheet" href="flow.css?v=20261230zzk">
+<link rel="stylesheet" href="comm.css?v=20261230zzk">
+<link rel="stylesheet" href="cab.css?v=20261230zzk">
+<link rel="stylesheet" href="worth.css?v=20261230zzk">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -230,6 +230,7 @@
         <input id="jobFind" placeholder="Find a job, customer or PM" style="width:260px">
         <select id="jobShow" style="width:auto"><option value="active">Active</option><option value="red">Late</option><option value="orange">Due soon / blocked</option><option value="all">All, including done</option></select>
       </div></div>
+    <div id="jobAsks"></div>
     <details id="estBox" class="card est">
       <summary><b>⏱ How long will it take?</b> <span class="soft small">Estimate when new work would ship, from how long our work really takes</span></summary>
       <div class="row">
@@ -495,10 +496,12 @@
   <div id="jBarText" class="soft small"></div>
   <div id="jNext"></div>
   <div id="jCatch"></div>
+  <div id="jAsks"></div>
   <div id="jMv"></div>
   <button type="button" id="jSale" class="chip" hidden>How we sold it</button>
   <div id="jStory" class="st"></div>
   <div id="jMoney"></div>
+  <div id="jTerms"></div>
   <div id="jPlan"></div>
   <div id="jPay"></div>
   <div id="jChanges"></div>
@@ -797,6 +800,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zzj"></script>
+<script type="module" src="app.js?v=20261230zzk"></script>
 </body>
 </html>

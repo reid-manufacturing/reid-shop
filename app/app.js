@@ -4,12 +4,14 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzu";
+const BUILD = "20261230zzv";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
 
 const { default: makeGroups, AREAS } = await import(`./groups.js?v=${BUILD}`);
+// How many requests are on their way, so an update never cuts off a save or an upload.
+let onWay = 0; { const f = window.fetch.bind(window); window.fetch = (...a) => { onWay++; return f(...a).finally(() => onWay--); }; }
 const SB_URL = "https://xqwqdhlbdzmsuhrhnuml.supabase.co";
 const SB_KEY = "sb_publishable_CoGJIaDSV7QQzuokGwvN5A_2JNGETj1";
 export const sb = window.__sb ?? (await import("https://esm.sh/@supabase/supabase-js@2")).createClient(SB_URL, SB_KEY, { auth: { persistSession: true, detectSessionInUrl: true, flowType: "pkce" } });
@@ -68,8 +70,19 @@ async function start() {
   navigator.serviceWorker?.addEventListener("message", (e) => { if (e.data?.open) { const u = new URL(e.data.open, location.href); location.hash = u.hash; } });
   if (localStorage.getItem("reidBig") === "1") document.body.classList.add("big-ui");
   const go = sessionStorage.getItem("reidGo"); sessionStorage.removeItem("reidGo"); if (go && location.hash.length < 2) history.replaceState(null, "", location.pathname + go);
-  openFromLink(); show("scanBtn"); show("findBtn");
+  const linked = location.hash.length > 1; openFromLink(); show("scanBtn"); show("findBtn");
+  if (!document.title.startsWith("mock") || window.__freshMs) import(`./fresh.js?v=${BUILD}`).then((F) => {
+    const b = F.back(); if (b) { toast("The app just updated itself."); if (!linked || b.hash) goBack(b, linked); }
+    F.default({ build: BUILD, toast, busy: () => onWay > 0 || !!desk?.busy?.(), place: () => ({ tab: curTab, cat: curCat, hash: $("taskDlg").open && openId ? `#task=${openId}` : $("jobDlg").open && openJobId ? `#job=${openJobId}` : "" }) });
+  }).catch(() => {});
   show("cbOpen", !desk);
+}
+
+// After an update: the same page at the same spot. A person who starts doing something is left alone.
+async function goBack(b, linked) {
+  if (b.cat && b.tab === "cat") openCat(b.cat); else if (b.tab !== curTab) tab(b.tab); if (linked || !(b.y > 0)) return;
+  let stop = false; const off = () => (stop = true); for (const k of ["pointerdown", "wheel", "keydown", "touchmove"]) addEventListener(k, off, { once: true, passive: true });
+  for (let i = 0; i < 40 && !stop; i++) { await new Promise((r) => setTimeout(r, 200)); if (document.documentElement.scrollHeight - innerHeight >= b.y) { if (!stop) scrollTo(0, b.y); return; } }
 }
 
 // The menu shows only what this person can use. It runs again on the Permissions page, so something just allowed shows up right away.

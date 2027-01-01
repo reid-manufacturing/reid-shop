@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzy";
+const BUILD = "20261230zzz";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -2001,7 +2001,7 @@ let jobE = null; const jobEd = () => (jobE ??= import(`./jobedit.js?v=${BUILD}`)
 let jobF = null; const jobFi = () => (jobF ??= import(`./jobfiles.js?v=${BUILD}`).then((m) => m.default({ talkOn, $, el, fill, rpc, sb, toast, when, LEVELS, openPaper: (id) => tab("cabinet").then(() => cab()).then((c) => c.openFile(id)) })).catch((e) => { jobF = null; throw e; }));
 let boardMod = null; const board = () => (boardMod ??= import(`./board.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, day: aDay, openJob, openScan, goTab: tab, brief: (j, w) => jobFi().then((f) => f.brief(j, w)), stations: (wo) => stns().then((s) => s.open(wo)) })).catch((e) => { boardMod = null; toast("That page didn't load. Try again."); throw e; }));
 let quickMod = null; const quickM = () => (quickMod ??= import(`./quickquote.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, money2, sales: () => sales() })).catch((e) => { quickMod = null; toast("That page didn't load. Try again."); throw e; }));
-let mvMod = null; const mvM = () => (mvMod ??= import(`./mv.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, openJob: (id) => { tab("jobs"); return openJob(id); }, openTab: () => tab("mv"), build: BUILD })).catch((e) => { mvMod = null; toast("That page didn't load. Try again."); throw e; }));
+let mvMod = null; const mvM = () => (mvMod ??= import(`./mv.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, openJob: (id) => { tab("jobs"); return openJob(id); }, openTab: () => tab("mv"), build: BUILD, sb })).catch((e) => { mvMod = null; toast("That page didn't load. Try again."); throw e; }));
 let webMod = null; const webM = () => (webMod ??= import(`./weborder.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, quick: quickM, sales: () => sales() })).catch((e) => { webMod = null; toast("That page didn't load. Try again."); throw e; }));
 let salesMod = null; const sales = () => (salesMod ??= import(`./sales.js?v=${BUILD}`).then((m) => m.default({ BUILD, sb, openWrite, talkOn, story: (o) => import(`./story.js?v=${BUILD}`).then((x) => x.default({ $, el, fill, rpc, toast, sb, openTxn, openPaper: (id) => jobFi().then((f) => f.openFile(id)), ...o })), $, el, fill, rpc, toast, money, money2, when, day: aDay, openJob, files: jobFi, quick: quickM, follow: (box, id, again) => extra().then((x) => x.lead(box, id, again)).catch(() => {}) })).catch((e) => { salesMod = null; toast("That page didn't load. Try again."); throw e; }));
 let coMod = null; const changes = () => (coMod ??= import(`./changes.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, when, day: aDay, openJob, sales, files: jobFi })).catch((e) => { coMod = null; throw e; }));

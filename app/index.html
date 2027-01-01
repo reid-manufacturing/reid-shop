@@ -4,18 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Reid portal</title>
-<meta name="build" content="20261230zzf">
+<meta name="build" content="20261230zzg">
 <meta name="robots" content="noindex">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@700&family=Red+Hat+Text:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=20261230zzf">
-<link rel="stylesheet" href="jobs.css?v=20261230zzf">
-<link rel="stylesheet" href="quick.css?v=20261230zzf">
-<link rel="stylesheet" href="day.css?v=20261230zzf">
-<link rel="stylesheet" href="flow.css?v=20261230zzf">
-<link rel="stylesheet" href="comm.css?v=20261230zzf">
-<link rel="stylesheet" href="cab.css?v=20261230zzf">
-<link rel="stylesheet" href="worth.css?v=20261230zzf">
+<link rel="stylesheet" href="app.css?v=20261230zzg">
+<link rel="stylesheet" href="jobs.css?v=20261230zzg">
+<link rel="stylesheet" href="quick.css?v=20261230zzg">
+<link rel="stylesheet" href="day.css?v=20261230zzg">
+<link rel="stylesheet" href="flow.css?v=20261230zzg">
+<link rel="stylesheet" href="comm.css?v=20261230zzg">
+<link rel="stylesheet" href="cab.css?v=20261230zzg">
+<link rel="stylesheet" href="worth.css?v=20261230zzg">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#13204a">
 <link rel="apple-touch-icon" href="icon-512.png">
@@ -42,6 +42,7 @@
   <button data-tab="mine" class="on" title="My tasks"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg><span class="lbl">My tasks</span></button>
   <button data-tab="needs" title="Needs you"><svg viewBox="0 0 24 24"><path d="M12 3l9 16H3zM12 10v4M12 16.5v.5"/></svg><span class="lbl">Needs you</span> <span id="needsN" class="count" hidden></span></button>
   <button data-tab="msgs" title="Messages"><svg viewBox="0 0 24 24"><path d="M3 6h18v12H3zM3 7l9 7 9-7"/></svg><span class="lbl">Messages</span></button>
+  <button data-tab="oldmail" id="oldmailTab" hidden title="Old email"><svg viewBox="0 0 24 24"><path d="M3 5h18v4H3zM5 9v11h14V9M10 13h4"/></svg><span class="lbl">Old email</span></button>
   <button data-tab="calls" id="callsTab" hidden title="Calls and texts"><svg viewBox="0 0 24 24"><path d="M5 4h4l2 5-2.500 1.500a11 11 0 0 0 5 5L15 13l5 2v4a1 1 0 0 1-1 1A15 15 0 0 1 4 5a1 1 0 0 1 1-1z"/></svg><span class="lbl">Calls and texts</span></button>
   <button data-tab="cal" title="Calendar"><svg viewBox="0 0 24 24"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg><span class="lbl">Calendar</span></button>
   </div>
@@ -143,6 +144,7 @@
   <section id="profit" hidden></section>
   <section id="worth" hidden></section>
   <section id="profitm" hidden></section>
+  <section id="oldmail" hidden></section>
   <section id="pay" hidden></section>
   <section id="checks" hidden></section>
   <section id="supply" hidden></section>
@@ -795,6 +797,6 @@
 </dialog>
 
 <div id="toast" class="toast" hidden></div>
-<script type="module" src="app.js?v=20261230zzf"></script>
+<script type="module" src="app.js?v=20261230zzg"></script>
 </body>
 </html>

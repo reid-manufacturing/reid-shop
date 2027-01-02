@@ -13,7 +13,8 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb, scan, la
   let cvx = null; const CV = async () => (cvx ??= (await import(`./cvision.js?v=${build}`)).default({ el, fill, rpc, toast, sb, inch, num, many, day, openJob }));
   let enx = null; const EN = async () => (enx ??= (await import(`./enroute.js?v=${build}`)).default({ el, fill, rpc, toast, sb, inch, num, many, day, openJob }));
   let rbx = null; const RB = async () => (rbx ??= (await import(`./rules.js?v=${build}`)).default({ el, fill, rpc, toast, inch, num }));
-  const views = el("div", { className: "chips" }), VIEWS = [["orders", "Work orders"], ["drawn", "Drawn on jobs"], ["library", "Library"], ["materials", "Materials"], ["files", "Files"], ["cv", "Cabinet Vision"], ["en", "EnRoute"], ["rules", "Rule book"]], scanBtn = scan ? el("button", { className: "chip", textContent: "Scan a part", onclick: () => scan() }) : null;
+  let jcx = null; const JC = async () => (jcx ??= (await import(`./jobcalc.js?v=${build}`)).default({ el, fill, rpc, toast, inch, num, day, openJob }));
+  const views = el("div", { className: "chips" }), VIEWS = [["orders", "Work orders"], ["drawn", "Drawn on jobs"], ["library", "Library"], ["materials", "Materials"], ["files", "Files"], ["cv", "Cabinet Vision"], ["en", "EnRoute"], ["rules", "Rule book"], ["calc", "Calculator"]], scanBtn = scan ? el("button", { className: "chip", textContent: "Scan a part", onclick: () => scan() }) : null;
   const look = (v) => { view = v; list(); }, lazy = (label, go) => { const b = el("div"), d = el("details", { className: "mvx-in", ontoggle: () => { if (d.open && !b.childNodes.length) X().then((x) => go(x, b)).catch((e) => toast(e.message)); } }, el("summary", { className: "small" }, label), b); return d; };
 
   // Job files made here for a person to import.
@@ -33,7 +34,7 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb, scan, la
   const box = el("div", { className: "mv-list" }), chips = el("div", { className: "chips" }), top = el("p", { className: "soft small" });
   function list() {
     cur = null; fill(views, ...VIEWS.map(([k, t]) => el("button", { className: `chip${view === k ? " on" : ""}`, ariaPressed: String(view === k), textContent: t, onclick: () => look(k) })), scanBtn);
-    if (view !== "orders") { const v = view, at = el("div"); fill(root, el("h2", { textContent: "Microvellum" }), views, at); return void (v === "rules" ? RB().then((x) => x.open(at)) : v === "cv" || v === "en" ? (v === "cv" ? CV() : EN()).then((x) => x.search(at)) : X().then((x) => x.V[v](at))).catch((e) => toast(e.message)); }
+    if (view !== "orders") { const v = view, at = el("div"); fill(root, el("h2", { textContent: "Microvellum" }), views, at); return void (v === "rules" ? RB().then((x) => x.open(at)) : v === "calc" ? JC().then((x) => x.open(at)) : v === "cv" || v === "en" ? (v === "cv" ? CV() : EN()).then((x) => x.search(at)) : X().then((x) => x.V[v](at))).catch((e) => toast(e.message)); }
     const w = words(q), m = d.orders.filter((o) => hit(o.k, w)), F = [["", "All", () => true], ["job", "On a job", (o) => o.job], ["no", "No job number", (o) => !o.job]], s = m.filter(F.find((f) => f[0] === only)[2]); top.textContent = status();
     fill(chips, ...F.map(([k, t, f]) => el("button", { className: `chip${only === k ? " on" : ""}`, ariaPressed: String(only === k), textContent: `${t} (${m.filter(f).length})`, onclick: () => { only = k; max = 40; list(); } })));
     fill(box, ...s.slice(0, max).map(row), s.length ? null : soft("Nothing matches that."), s.length > max ? el("button", { className: "btn ghost", textContent: `Show more (${s.length - max} left)`, onclick: () => { max += 60; list(); } }) : null);

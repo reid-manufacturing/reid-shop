@@ -10,7 +10,7 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb, scan, la
 
   // The other views live in mvmore.js and load when first opened.
   let extra = null, view = "orders"; const X = async () => (extra ??= (await import(`./mvmore.js?v=${build}`)).default({ el, fill, rpc, toast, sb, inch, num, many, day, plain, openJob }));
-  let cvx = null; const CV = async () => (cvx ??= (await import(`./cvision.js?v=${build}`)).default({ el, fill, rpc, toast, inch, num, many, day, openJob }));
+  let cvx = null; const CV = async () => (cvx ??= (await import(`./cvision.js?v=${build}`)).default({ el, fill, rpc, toast, sb, inch, num, many, day, openJob }));
   const views = el("div", { className: "chips" }), VIEWS = [["orders", "Work orders"], ["drawn", "Drawn on jobs"], ["library", "Library"], ["materials", "Materials"], ["files", "Files"], ["cv", "Cabinet Vision"]], scanBtn = scan ? el("button", { className: "chip", textContent: "Scan a part", onclick: () => scan() }) : null;
   const look = (v) => { view = v; list(); }, lazy = (label, go) => { const b = el("div"), d = el("details", { className: "mvx-in", ontoggle: () => { if (d.open && !b.childNodes.length) X().then((x) => go(x, b)).catch((e) => toast(e.message)); } }, el("summary", { className: "small" }, label), b); return d; };
 

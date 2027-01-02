@@ -1,5 +1,5 @@
 // Microvellum: every work order in it, with its products, parts, cut layouts, hardware and edge banding. Read only. (Tyler 12/31/2026)
-export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb }) => {
+export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb, scan }) => {
   const root = $("mv"), BIG = { sheets: 12 }; let d = null, q = "", max = 40, only = "", cur = null, tabNow = "products", tm = 0;
   const num = (n) => Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 }), many = (n, w) => `${num(n)} ${w}${Number(n) === 1 ? "" : "s"}`, plain = (s) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ");
   const day = (t) => (t ? new Date(`${t.slice(0, 10)}T12:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : ""), clock = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -10,7 +10,7 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb }) => {
 
   // The other views live in mvmore.js and load when first opened.
   let extra = null, view = "orders"; const X = async () => (extra ??= (await import(`./mvmore.js?v=${build}`)).default({ el, fill, rpc, toast, sb, inch, num, many, day, plain, openJob }));
-  const views = el("div", { className: "chips" }), VIEWS = [["orders", "Work orders"], ["drawn", "Drawn on jobs"], ["library", "Library"], ["materials", "Materials"], ["files", "Files"]];
+  const views = el("div", { className: "chips" }), VIEWS = [["orders", "Work orders"], ["drawn", "Drawn on jobs"], ["library", "Library"], ["materials", "Materials"], ["files", "Files"]], scanBtn = scan ? el("button", { className: "chip", textContent: "Scan a part", onclick: () => scan() }) : null;
   const look = (v) => { view = v; list(); }, lazy = (label, go) => { const b = el("div"), d = el("details", { className: "mvx-in", ontoggle: () => { if (d.open && !b.childNodes.length) X().then((x) => go(x, b)).catch((e) => toast(e.message)); } }, el("summary", { className: "small" }, label), b); return d; };
 
   // Job files made here for a person to import.
@@ -29,7 +29,7 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb }) => {
   const status = () => [d.left ? `Still copying ${many(d.left, "work order")}.` : "", d.as_of ? `Last checked ${clock(d.as_of)}.` : "", d.live ? "" : "The reader is off, so new changes are waiting."].filter(Boolean).join(" ");
   const box = el("div", { className: "mv-list" }), chips = el("div", { className: "chips" }), top = el("p", { className: "soft small" });
   function list() {
-    cur = null; fill(views, ...VIEWS.map(([k, t]) => el("button", { className: `chip${view === k ? " on" : ""}`, ariaPressed: String(view === k), textContent: t, onclick: () => look(k) })));
+    cur = null; fill(views, ...VIEWS.map(([k, t]) => el("button", { className: `chip${view === k ? " on" : ""}`, ariaPressed: String(view === k), textContent: t, onclick: () => look(k) })), scanBtn);
     if (view !== "orders") { const v = view, at = el("div"); fill(root, el("h2", { textContent: "Microvellum" }), views, at); return void X().then((x) => x.V[v](at)).catch((e) => toast(e.message)); }
     const w = words(q), m = d.orders.filter((o) => hit(o.k, w)), F = [["", "All", () => true], ["job", "On a job", (o) => o.job], ["no", "No job number", (o) => !o.job]], s = m.filter(F.find((f) => f[0] === only)[2]); top.textContent = status();
     fill(chips, ...F.map(([k, t, f]) => el("button", { className: `chip${only === k ? " on" : ""}`, ariaPressed: String(only === k), textContent: `${t} (${m.filter(f).length})`, onclick: () => { only = k; max = 40; list(); } })));
@@ -75,6 +75,6 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb }) => {
     const k = s.p.filter((p) => !p[5]).length; return el("figure", { className: "mv-sheet" }, v, el("figcaption", {}, el("b", { textContent: s.n }), el("span", { className: "small soft", textContent: [`${inch(s.l)} × ${inch(s.w)}`, many(k, "piece"), s.y ? `${Math.round(s.y * 100)}% used` : "", s.f && `file ${s.f}`].filter(Boolean).join(" · ") })));
   }
   // On a job's page: its Microvellum work orders, if it has any.
-  async function job(at, id) { if (!at) return; fill(at); const r = await rpc("mv_list", { p_job: id }); if (!at.isConnected) return; const mkBtn = r?.can_make ? el("button", { className: "chip", textContent: "+ Make a Microvellum job file", onclick: async () => { try { const j = (await rpc("jobs_list", { p_all: true })).find((x) => x.id === id); at.closest("dialog")?.close(); cur = "file"; openTab(); mk(null, j); } catch (e) { toast(e.message); } } }) : null; if (!r?.orders?.length) return fill(at, mkBtn); const go = (o) => { const b = row(o); b.onclick = () => { at.closest("dialog")?.close(); cur = o.id; openTab(); open(o.id); }; return b; }; fill(at, el("details", { className: "card" }, el("summary", {}, el("b", { textContent: `In Microvellum (${many(r.orders.length, "work order")})` })), ...r.orders.map(go)), mkBtn); }
-  return { load, open, job };
+  async function job(at, id) { if (!at) return; fill(at); const r = await rpc("mv_list", { p_job: id }); if (!at.isConnected) return; const mkBtn = r?.can_make ? el("button", { className: "chip", textContent: "+ Make a Microvellum job file", onclick: async () => { try { const j = (await rpc("jobs_list", { p_all: true })).find((x) => x.id === id); at.closest("dialog")?.close(); cur = "file"; openTab(); mk(null, j); } catch (e) { toast(e.message); } } }) : null; const fl = el("div"); X().then((x) => x.jobFiles(fl, id)).catch(() => {}); if (!r?.orders?.length) return fill(at, fl, mkBtn); const go = (o) => { const b = row(o); b.onclick = () => { at.closest("dialog")?.close(); cur = o.id; openTab(); open(o.id); }; return b; }; fill(at, el("details", { className: "card" }, el("summary", {}, el("b", { textContent: `In Microvellum (${many(r.orders.length, "work order")})` })), ...r.orders.map(go)), fl, mkBtn); }
+  return { load, open, job, part: async (at, l) => (await X()).part(at, l), openFile: async (f, b) => (await X()).openFile(f, b) };
 };

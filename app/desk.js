@@ -2,7 +2,7 @@
 // Full screen is the Room (1/1/2027): every chat side by side in columns, a list of saved chats, what the others just said, and the foreman.
 // As many chats as you need, all with the same company knowledge, saved in our own database. Each one can be working while you use another. It sees the screen you're on, looks things up, opens screens and gets work ready.
 // Anything that changes the books, picks bills or makes a task is a button here, and the app's own checks still run behind it.
-export default ({ $, el, rpc, sb, url, toast, money2, where, label, tab, openTxn, txnKey, openJob, openTask, openFile, openEntry, openReport, billJob, receive, refresh, SR, appfix, writeMail, finishTask }) => {
+export default ({ $, el, rpc, sb, url, toast, money2, where, label, tab, openTxn, txnKey, openJob, openTask, openFile, openEntry, openReport, billJob, receive, refresh, SR, appfix, writeMail, finishTask, openMv }) => {
   const NARROW = matchMedia("(max-width:1099px)"), KEY = "reidDesk", save = (v) => { try { localStorage.setItem(KEY, v); } catch {} }, was = () => { try { return localStorage.getItem(KEY); } catch { return null; } };
   const bar = el("div", { className: "dk-chats", role: "tablist", ariaLabel: "Chats" }), at = el("span", { className: "soft small dk-at" }), cols = el("div", { className: "rm-cols", tabIndex: -1 });
   const big = el("button", { className: "dk-b wide", type: "button", title: "See all your chats side by side", textContent: "⤢ The Room" }), shut = el("button", { className: "dk-b", type: "button", title: "Put it away", ariaLabel: "Put Claude away", textContent: "✕" });
@@ -99,6 +99,7 @@ export default ({ $, el, rpc, sb, url, toast, money2, where, label, tab, openTxn
   function card(c) {
     if (c.k === "saved") return el("div", { className: "pill ok small", textContent: `📌 Saved: ${c.label}` });
     if (c.k === "crew") return el("button", { className: "chip", type: "button", textContent: `The crew is on it: ${c.label}`, onclick: () => { clear(); show(); tab("crew", c.id); } });
+    if (c.k === "mvfile") return el("button", { className: "chip", type: "button", textContent: `Open ${c.label}`, onclick: (e) => openMv(c, e.currentTarget).catch((x) => toast(x.message)) });
     if (c.k === "go") return el("button", { className: "chip", type: "button", textContent: `Open ${c.label}`, onclick: () => open(c).catch((e) => toast(e.message)) });
     const box = (t, s, b, note) => el("div", { className: "card dk-card" }, el("b", { textContent: t }), s ? el("div", { className: "small", textContent: s }) : null, note ? el("div", { className: "soft small", textContent: note }) : null, b);
     if (c.k === "entry") return box(c.label, `${KIND[c.doc.kind] ?? "Entry"}${c.doc.total ? `, ${money2(c.doc.total)}` : ""}`, act("Open it filled in", async () => { const d = await rpc("acct_doc_save", { p: c.doc }); clear(); show(); await openEntry(c.doc.kind, d.id); }), "Saved as a draft when you open it. It isn't in the books until you save it there.");

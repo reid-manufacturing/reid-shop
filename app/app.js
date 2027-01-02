@@ -4,7 +4,7 @@
 
 // Page and code must be the same build. After an update a browser can still hold the old page: load it fresh, once a minute at most.
 // Change this together with the "build" tag and both ?v= in index.html on every push.
-const BUILD = "20261230zzzd";
+const BUILD = "20261230zzze";
 if (document.querySelector('meta[name="build"]')?.content !== BUILD && !document.title.startsWith("mock")) {
   if (Date.now() - Number(sessionStorage.getItem("reidFresh") ?? 0) > 60000) { sessionStorage.setItem("reidFresh", Date.now()); await fetch(location.pathname, { cache: "reload" }).catch(() => {}); location.reload(); await new Promise(() => {}); }
 }
@@ -1709,7 +1709,7 @@ async function openScan(mode = "go") {
     scanStream = s; $("scanVid").srcObject = s; await $("scanVid").play(); const det = await scanReader();
     if (run !== scanRun) return; $("scanHint").textContent = "Point it at the code on a card, bin label or box.";
     while (run === scanRun) {
-      try { const hit = (await det.detect($("scanVid")))[0]; if (run !== scanRun) return;
+      try { const seen = await det.detect($("scanVid")), hit = seen.find((x) => x.rawValue?.startsWith(APP_URL)) ?? seen[0]; /* our own code wins when a label has several */ if (run !== scanRun) return;
         if (hit?.rawValue && !(hit.rawValue === scanLast && Date.now() - scanAt < 3000)) { scanLast = hit.rawValue; scanAt = Date.now(); navigator.vibrate?.(60); await scanGot(hit.rawValue); } } catch {}
       await new Promise((r) => setTimeout(r, 180));
     }
@@ -1739,6 +1739,7 @@ async function scanGot(raw) {
   if (scanMode === "wo") return outFound(link.get("wo") ?? link.get("job") ?? t);
   if (scanMode === "station") return (await stns()).scanned(link.get("wo") ?? link.get("job") ?? t, $("scanFound"), $("scanMsg"));
   if (scanMode === "step") return (await board()).scanned(link.get("wo") ?? link.get("job") ?? t, $("scanFound"), $("scanMsg"));
+  if (link.get("piece") && scanMode === "go") { if (await (await rmM()).exact(link.get("piece"))) return done(); $("scanMsg").textContent = "That part isn't in Microvellum anymore."; return; }
   if (scanMode === "place" && !(binId && binId === binIt.id)) {
     const at = isSpot ? spot : inv.locations.find((l) => l.id === binId && !l.box)?.at; // a shelf label, or a bin that lives on that shelf
     if (binId && !at) { const other = (await rpc("box_labels", { p_receipt: null, p_bin: binId }))[0]; if (other?.full) return scanPlace(other); }
@@ -1992,7 +1993,8 @@ let cabMod = null; const cab = () => (cabMod ??= import(`./cab.js?v=${BUILD}`).t
 const acct = () => (acctMod ??= import(`./acct.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, sb, toast, money, money2, when, aDay, aTile, aFresh, aSection, openJob, invoice, goTab: tab, openEntry: (k, id, start) => bks().then((b) => b.openEntry(k, id, start)) })).then((a) => { txnOpen = a.txnKey; return a; }).catch((e) => { acctMod = null; toast("That page didn't load. Try again."); throw e; }));
 let bksMod = null; const bks = () => (bksMod ??= import(`./books.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, money2, aFresh, aSection, goTab: (t) => { scrollTo(0, 0); return tab(t); }, invoice, acct, billReady: (box) => plans().then((p) => p.ready(box)), links: () => acctLinks, me: () => acctMe })).catch((e) => { bksMod = null; toast("That page didn't load. Try again."); throw e; }));
 const openTxn = (k) => acct().then((a) => a.openTxn(k));
-let rmMod = null; const rmM = () => (rmMod ??= import(`./remake.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, openTask, openJob: (id) => { tab("jobs"); return openJob(id); }, drawPart: (at, l) => mvM().then((x) => x.part(at, l)) })).catch((e) => { rmMod = null; toast(e.message); throw e; }));
+let lbMod = null; const partLabels = (wo, part) => (lbMod ??= import(`./labels.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, url: APP_URL })).catch((e) => { lbMod = null; throw e; })).then((m) => m.open(wo, part)).catch((e) => toast(e.message));
+let rmMod = null; const rmM = () => (rmMod ??= import(`./remake.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, openTask, openJob: (id) => { tab("jobs"); return openJob(id); }, drawPart: (at, l) => mvM().then((x) => x.part(at, l)), labels: partLabels })).catch((e) => { rmMod = null; toast(e.message); throw e; }));
 let pcMod = null; const pcM = () => (pcMod ??= import(`./pieces.js?v=${BUILD}`).then((m) => m.default({ el, fill, rpc, toast, openTask, remake: (w, p) => rmM().then((r) => r.open(w, p)) })).catch((e) => { pcMod = null; toast(e.message); throw e; }));
 let omMod = null; const omM = () => (omMod ??= import(`./oldmail.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast })).catch((e) => { omMod = null; toast(e.message); throw e; }));
 let crMod = null, crewId = null; const crM = () => (crMod ??= import(`./crew.js?v=${BUILD}`).then((m) => m.default({ $, el, fill, rpc, toast, openTask, desk: () => desk })).catch((e) => { crMod = null; toast(e.message); throw e; }));
@@ -2108,6 +2110,7 @@ function openFromLink() {
   else if (p.get("list")) openList(p.get("list"));
   else if (p.get("mat")) { tab("lists"); ml().then((s) => s.open(p.get("mat"))).catch((e) => toast(e.message)); }
   else if (p.get("wo")) rpc("pull_list").then((r) => { const o = r?.orders?.find((x) => `mv:${x.id}` === p.get("wo")); if (!o) return toast("To use a work order code, scan the part first and tap Check out."); return tab("pulls").then(() => openPull(o)); }).catch((e) => toast(e.message));
+  else if (p.get("piece")) rmM().then((m) => m.exact(p.get("piece"))).then((ok) => { if (!ok) toast("That part isn't in Microvellum anymore."); }).catch((e) => toast(e.message));
   else if (p.get("loc")) openLoc(p.get("loc")).catch((e) => toast(e.message));
   else if (p.get("bin")) openBin(p.get("bin")).catch((e) => toast(e.message));
   else if (p.get("part")) invFor(p.get("part")).catch((e) => toast(e.message));

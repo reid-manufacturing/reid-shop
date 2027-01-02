@@ -1,5 +1,5 @@
 // Microvellum: every work order in it, with its products, parts, cut layouts, hardware and edge banding. Read only. (Tyler 12/31/2026)
-export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb, scan }) => {
+export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb, scan, labels }) => {
   const root = $("mv"), BIG = { sheets: 12 }; let d = null, q = "", max = 40, only = "", cur = null, tabNow = "products", tm = 0;
   const num = (n) => Number(n ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 }), many = (n, w) => `${num(n)} ${w}${Number(n) === 1 ? "" : "s"}`, plain = (s) => (s ?? "").toLowerCase().replace(/[^a-z0-9]+/g, " ");
   const day = (t) => (t ? new Date(`${t.slice(0, 10)}T12:00`).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }) : ""), clock = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -59,7 +59,7 @@ export default ({ $, el, fill, rpc, toast, openJob, openTab, build, sb, scan }) 
     };
     const draw = () => { fill(tabs, ...T.map(([k, t]) => el("button", { className: `chip${tabNow === k ? " on" : ""}`, ariaPressed: String(tabNow === k), textContent: t, onclick: () => { tabNow = k; draw(); } }))); fill(body, ...V[tabNow](words(f))); };
     fill(root, el("button", { className: "link", textContent: "‹ All work orders", onclick: back }), el("h2", { textContent: o.name || o.id }), el("p", { className: "small soft", textContent: [o.made && `Last processed ${day(o.made)}`, o.project && `Microvellum project: ${o.project}`, o.note].filter(Boolean).join(" · ") }),
-      o.job_id ? el("button", { className: "link", textContent: `Open job ${o.job} ${o.job_name ?? ""}`, onclick: () => openJob(o.job_id) }) : null, tabs, search, body); draw();
+      o.job_id ? el("button", { className: "link", textContent: `Open job ${o.job} ${o.job_name ?? ""}`, onclick: () => openJob(o.job_id) }) : null, labels && o.parts.length ? el("div", { className: "row wrap" }, el("button", { className: "btn ghost", textContent: "Print part labels", onclick: () => labels(o.id) })) : null, tabs, search, body); draw();
   }
   // One run of the optimizer. The newest is open and the earlier ones are folded. A work order can be run in pieces, so all of them stay.
   function run(r, i, w) {
